@@ -218,11 +218,14 @@ Reads `GET /api/mcp/tasks/{ticket-or-task-id}/agent-activity` without changing t
 ## Authentication
 
 ```bash
+hypertask login --name 'Build agent'
 hypertask login --code ABCD-2345
 hypertask login --token '<jwt>'
 hypertask status
 hypertask logout
 ```
+
+`hypertask login` prints one browser approval link and waits up to five minutes. Open the link on any device to approve sign-in. Use `--name` to name the agent, or let the CLI use its hostname. JSON mode prints an approval status immediately, followed by the saved-login result after approval. Use `--human` for a readable link and guide.
 
 `hypertask login --code` signs an agent in with the five-minute code from https://app.hypertask.ai/login/agent. You approve that code in the browser before the agent receives its new board. A copied token still works: obtain a JWT in the Hypertask web app, then pass it to `login --token`. Saved user tokens refresh automatically during their final seven days, including legacy tokens issued before refresh support.
 

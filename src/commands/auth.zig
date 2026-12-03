@@ -4,15 +4,21 @@ const config = @import("../config.zig");
 const json = @import("../json_util.zig");
 const output = @import("../output.zig");
 const http = @import("../http.zig");
+const device_login = @import("device_login.zig");
 
 const saved_login = "{\"success\":true,\"saved\":true,\"configPath\":\"~/.hypertask/config.json\"}";
 
 pub fn login(context: *const Context) !void {
-    const device_token = if (context.args.get("code")) |code| try @import("device_login.zig").login(context, code) else null;
+    const device_token = if (context.args.get("code")) |code|
+        try device_login.login(context, code)
+    else if (context.args.get("token") == null)
+        try browserLogin(context)
+    else
+        null;
     defer if (device_token) |issued| context.allocator.free(issued);
-    const login_token = device_token orelse context.args.get("token") orelse return output.invalidOptions("Create or open an agent at https://app.hypertask.ai/agents, copy its token, then run: hypertask login --token <token>");
+    const login_token = device_token orelse context.args.get("token").?;
     try config.saveToken(context.cfg, login_token, context.cfg.api_url);
-    if (device_token != null) try @import("device_login.zig").acknowledge(context, login_token);
+    if (device_token != null) try device_login.acknowledge(context, login_token);
     var timer = std.time.Timer.start() catch return context.print(saved_login);
     const deadline_ns = 1500 * std.time.ns_per_ms;
     const job = LoginGuideJob.init(context, login_token) catch return context.print(saved_login);
@@ -36,6 +42,137 @@ pub fn login(context: *const Context) !void {
     const guide = job.guide orelse return context.print(saved_login);
     // Human guidance is already formatted, not a JSON response to render.
     try output.print(guide);
+}
+
+const BrowserApproval = struct {
+    id: []const u8,
+    approvalUrl: []const u8,
+    expiresAt: []const u8,
+    interval: u64 = 5,
+};
+
+const BrowserPoll = struct {
+    interval: u64,
+
+    fn accept(self: *BrowserPoll, status_code: std.http.Status, document: std.json.Value) !?[]const u8 {
+        if (status_code == .ok) {
+            const issued = json.stringField(document, "token") orelse return error.DeviceLoginUnavailable;
+            if (issued.len == 0) return error.DeviceLoginUnavailable;
+            return issued;
+        }
+        const code = json.stringField(document, "error") orelse return error.DeviceLoginUnavailable;
+        if (status_code == .bad_request and std.mem.eql(u8, code, "authorization_pending")) return null;
+        if (status_code == .too_many_requests and std.mem.eql(u8, code, "slow_down")) {
+            self.interval = @min(self.interval + 5, 300);
+            return null;
+        }
+        if (status_code == .forbidden and std.mem.eql(u8, code, "access_denied")) return error.DeviceLoginDenied;
+        if (status_code == .bad_request and std.mem.eql(u8, code, "expired_token")) return error.DeviceLoginExpired;
+        return error.DeviceLoginRejected;
+    }
+};
+
+fn browserDeviceUrl(allocator: std.mem.Allocator, api_url: []const u8, endpoint: []const u8) ![]u8 {
+    var uri = try std.Uri.parse(api_url);
+    var buffer: [std.Uri.host_name_max]u8 = undefined;
+    const host = try uri.getHost(&buffer);
+    if (std.ascii.eqlIgnoreCase(host, "api.hypertask.ai")) uri.host = .{ .raw = "app.hypertask.ai" };
+    return std.fmt.allocPrint(allocator, "{f}/api/cli/device/{s}", .{ uri.fmt(.{ .scheme = true, .authority = true }), endpoint });
+}
+
+fn clientName(value: []const u8) ![]const u8 {
+    const trimmed = std.mem.trim(u8, value, " \t\r\n");
+    if (trimmed.len == 0 or trimmed.len > 60) return output.invalidOptions("--name must contain 1 to 60 printable characters.");
+    for (trimmed) |byte| {
+        if (!std.ascii.isPrint(byte)) return output.invalidOptions("--name must contain 1 to 60 printable characters.");
+    }
+    return trimmed;
+}
+
+fn browserPost(context: *const Context, url: []const u8, body: []const u8, timeout: u64) !http.Response {
+    if (context.request_recorder) |recorder| return recorder.fetch(.POST, url, body);
+    return device_login.boundedRequest(context.allocator, url, .POST, body, null, timeout);
+}
+
+fn printApproval(context: *const Context, approval: BrowserApproval) !void {
+    const uri = std.Uri.parse(approval.approvalUrl) catch return error.DeviceLoginUnavailable;
+    if (uri.host == null or (!std.mem.eql(u8, uri.scheme, "https") and !std.mem.eql(u8, uri.scheme, "http"))) return error.DeviceLoginUnavailable;
+    for (approval.approvalUrl) |byte| {
+        if (byte <= ' ' or byte == 0x7f) return error.DeviceLoginUnavailable;
+    }
+    if (context.json) {
+        var object = try json.Object.init(context.allocator);
+        defer object.deinit();
+        try object.string("status", "authorization_pending");
+        try object.string("approvalUrl", approval.approvalUrl);
+        try object.string("expiresAt", approval.expiresAt);
+        return context.print(try object.finish());
+    }
+    const message = try std.fmt.allocPrint(context.allocator, "Open this link to approve sign-in: {s}", .{approval.approvalUrl});
+    defer context.allocator.free(message);
+    if (context.request_recorder) |recorder| return recorder.notePrinted(message);
+    // output.print writes directly to the file descriptor, including when piped.
+    try output.print(message);
+}
+
+fn browserLogin(context: *const Context) ![]u8 {
+    const allocator = context.allocator;
+    const claimant = device_login.secret();
+    const verifier = device_login.secret();
+    const proof = device_login.challenge(&verifier);
+    var hostname: [60]u8 = undefined;
+    const default_name: []const u8 = name: {
+        if (@import("builtin").os.tag != .windows) {
+            var buffer: [std.posix.HOST_NAME_MAX]u8 = undefined;
+            const host = std.posix.gethostname(&buffer) catch break :name "hypertask-cli";
+            const short = std.mem.trim(u8, host, " \t\r\n");
+            if (short.len == 0) break :name "hypertask-cli";
+            for (short) |byte| if (!std.ascii.isPrint(byte)) break :name "hypertask-cli";
+            const len = @min(short.len, hostname.len);
+            @memcpy(hostname[0..len], short[0..len]);
+            break :name hostname[0..len];
+        }
+        break :name "hypertask-cli";
+    };
+    const name = try clientName(context.args.get("name") orelse default_name);
+    var request = try json.Object.init(allocator);
+    defer request.deinit();
+    try request.string("claimant", &claimant);
+    try request.string("challenge", &proof);
+    try request.string("clientName", name);
+    const request_url = try browserDeviceUrl(allocator, context.cfg.api_url, "request");
+    defer allocator.free(request_url);
+    const poll_url = try browserDeviceUrl(allocator, context.cfg.api_url, "token");
+    defer allocator.free(poll_url);
+    var timer = try std.time.Timer.start();
+    const deadline = 300 * std.time.ns_per_s;
+    var response = browserPost(context, request_url, try request.finish(), 8 * std.time.ns_per_s) catch return error.DeviceLoginUnavailable;
+    defer response.deinit();
+    if (!response.isSuccess()) return error.DeviceLoginUnavailable;
+    const parsed = std.json.parseFromSlice(BrowserApproval, allocator, response.body, .{ .ignore_unknown_fields = true }) catch return error.DeviceLoginUnavailable;
+    defer parsed.deinit();
+    const approval = parsed.value;
+    if (approval.id.len == 0) return error.DeviceLoginUnavailable;
+    try printApproval(context, approval);
+
+    var poll = try json.Object.init(allocator);
+    defer poll.deinit();
+    try poll.string("id", approval.id);
+    try poll.string("claimant", &claimant);
+    try poll.string("verifier", &verifier);
+    const body = try poll.finish();
+    var state = BrowserPoll{ .interval = std.math.clamp(approval.interval, 1, 300) };
+    var attempts: usize = 0;
+    while (timer.read() < deadline and attempts < 300) : (attempts += 1) {
+        if (context.request_recorder == null) std.Thread.sleep(@min(state.interval * std.time.ns_per_s, deadline -| timer.read()));
+        if (timer.read() >= deadline) break;
+        var polled = browserPost(context, poll_url, body, @min(8 * std.time.ns_per_s, deadline -| timer.read())) catch continue;
+        defer polled.deinit();
+        const document = std.json.parseFromSlice(std.json.Value, allocator, polled.body, .{}) catch return error.DeviceLoginUnavailable;
+        defer document.deinit();
+        if (try state.accept(polled.status, document.value)) |issued| return allocator.dupe(u8, issued);
+    }
+    return error.DeviceLoginExpired;
 }
 
 const LoginGuideJob = struct {
@@ -372,6 +509,130 @@ const agent_guide =
     \\Or just ask your agent: "What's on my Hypertask board?"
     \\
 ;
+
+test "browser login secrets are independent 32-byte base64url values with S256 proof" {
+    const claimant = device_login.secret();
+    const verifier = device_login.secret();
+    try std.testing.expect(!std.mem.eql(u8, &claimant, &verifier));
+    for ([_][]const u8{ &claimant, &verifier }) |value| {
+        try std.testing.expectEqual(@as(usize, 43), value.len);
+        for (value) |byte| try std.testing.expect(std.ascii.isAlphanumeric(byte) or byte == '-' or byte == '_');
+        var decoded: [32]u8 = undefined;
+        try std.base64.url_safe_no_pad.Decoder.decode(&decoded, value);
+    }
+    try std.testing.expectEqualStrings("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", &device_login.challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"));
+}
+
+test "browser login builds request and poll URLs from the configured API" {
+    const cases = [_]struct { api: []const u8, origin: []const u8 }{
+        .{ .api = config.default_api_url, .origin = "https://app.hypertask.ai" },
+        .{ .api = "https://API.HYPERTASK.AI:443/api/", .origin = "https://app.hypertask.ai:443" },
+        .{ .api = "http://api.hypertask.ai/api", .origin = "http://app.hypertask.ai" },
+        .{ .api = "https://app.hypertask.ai/api/", .origin = "https://app.hypertask.ai" },
+        .{ .api = "http://localhost:3000/api", .origin = "http://localhost:3000" },
+        .{ .api = "https://staging.example/", .origin = "https://staging.example" },
+        .{ .api = "https://api.hypertask.ai.example/api", .origin = "https://api.hypertask.ai.example" },
+    };
+    for (cases) |case| {
+        for ([_][]const u8{ "request", "token" }) |endpoint| {
+            const url = try browserDeviceUrl(std.testing.allocator, case.api, endpoint);
+            defer std.testing.allocator.free(url);
+            const expected = try std.fmt.allocPrint(std.testing.allocator, "{s}/api/cli/device/{s}", .{ case.origin, endpoint });
+            defer std.testing.allocator.free(expected);
+            try std.testing.expectEqualStrings(expected, url);
+        }
+    }
+}
+
+test "browser login names are trimmed printable and bounded" {
+    try std.testing.expectEqualStrings("Build agent", try clientName(" \tBuild agent\r\n"));
+    try std.testing.expectEqual(@as(usize, 60), (try clientName("a" ** 60)).len);
+    for ([_][]const u8{ "", "  ", "a" ** 61, "agent\nname", "agent\x1bname", "agent\x7f" }) |invalid| {
+        try std.testing.expectError(error.InvalidOptions, clientName(invalid));
+    }
+}
+
+const browser_approval = "{\"id\":\"12345678-1234-4234-8234-123456789012\",\"approvalUrl\":\"https://app.hypertask.ai/login/agent?device=fixture\",\"expiresAt\":\"2030-01-01T00:05:00.000Z\"}";
+
+fn testBrowserLogin(responses: []const []const u8, statuses: []const std.http.Status, expected_error: ?anyerror) !void {
+    const allocator = std.testing.allocator;
+    var parsed = try @import("../args.zig").parse(allocator, &.{ "login", "--name", " Build agent ", "--json" });
+    defer parsed.deinit();
+    try @import("../option_validate.zig").rejectUnknownOptions(allocator, &parsed);
+    try parsed.requireValues();
+    var cfg = config.Config{ .allocator = allocator };
+    defer cfg.deinit();
+    var recorder = @import("../command_context.zig").RequestRecorder.init(allocator);
+    defer recorder.deinit();
+    recorder.responses = responses;
+    recorder.response_statuses = statuses;
+    var client = std.http.Client{ .allocator = allocator };
+    defer client.deinit();
+    const context = Context{ .client = &client, .allocator = allocator, .args = &parsed, .cfg = &cfg, .json = true, .request_recorder = &recorder };
+    const result = browserLogin(&context);
+    if (expected_error) |err| {
+        try std.testing.expectError(err, result);
+    } else {
+        const issued = try result;
+        defer allocator.free(issued);
+        try std.testing.expectEqualStrings("issued-token", issued);
+    }
+    try std.testing.expectEqual(responses.len, recorder.responses_index);
+    try std.testing.expectEqualStrings("", cfg.token);
+    const announced = try std.json.parseFromSlice(std.json.Value, allocator, recorder.printed.?, .{});
+    defer announced.deinit();
+    try std.testing.expectEqualStrings("https://app.hypertask.ai/login/agent?device=fixture", json.stringField(announced.value, "approvalUrl").?);
+    const request = recorder.calls.items[0];
+    try std.testing.expectEqual(std.http.Method.POST, request.method);
+    try std.testing.expectEqualStrings("https://app.hypertask.ai/api/cli/device/request", request.path);
+    const requested = try std.json.parseFromSlice(std.json.Value, allocator, request.body.?, .{});
+    defer requested.deinit();
+    try std.testing.expectEqualStrings("Build agent", json.stringField(requested.value, "clientName").?);
+    try std.testing.expectEqual(@as(usize, 3), requested.value.object.count());
+    const claimant = json.stringField(requested.value, "claimant").?;
+    for (recorder.calls.items[1..]) |poll| {
+        try std.testing.expectEqual(std.http.Method.POST, poll.method);
+        try std.testing.expectEqualStrings("https://app.hypertask.ai/api/cli/device/token", poll.path);
+        const polled = try std.json.parseFromSlice(std.json.Value, allocator, poll.body.?, .{});
+        defer polled.deinit();
+        try std.testing.expectEqualStrings("12345678-1234-4234-8234-123456789012", json.stringField(polled.value, "id").?);
+        try std.testing.expectEqualStrings(claimant, json.stringField(polled.value, "claimant").?);
+        const verifier = json.stringField(polled.value, "verifier").?;
+        try std.testing.expectEqual(@as(usize, 43), verifier.len);
+        try std.testing.expect(!std.mem.eql(u8, claimant, verifier));
+        try std.testing.expectEqualStrings(&device_login.challenge(verifier), json.stringField(requested.value, "challenge").?);
+        try std.testing.expectEqual(@as(usize, 3), polled.value.object.count());
+    }
+}
+
+test "browser login announces approval then polls pending and slowdown until approved" {
+    try testBrowserLogin(&.{ browser_approval, "{\"error\":\"authorization_pending\"}", "{\"error\":\"slow_down\"}", "{\"token\":\"issued-token\"}" }, &.{ .ok, .bad_request, .too_many_requests, .ok }, null);
+}
+
+test "browser login stops on denial expiry or malformed token without changing credentials" {
+    try testBrowserLogin(&.{ browser_approval, "{\"error\":\"access_denied\"}" }, &.{ .ok, .forbidden }, error.DeviceLoginDenied);
+    try testBrowserLogin(&.{ browser_approval, "{\"error\":\"expired_token\"}" }, &.{ .ok, .bad_request }, error.DeviceLoginExpired);
+    try testBrowserLogin(&.{ browser_approval, "{\"token\":\"\"}" }, &.{ .ok, .ok }, error.DeviceLoginUnavailable);
+}
+
+test "browser login defaults to five seconds and adds five on slowdown" {
+    const parsed = try std.json.parseFromSlice(BrowserApproval, std.testing.allocator, browser_approval, .{});
+    defer parsed.deinit();
+    var state = BrowserPoll{ .interval = parsed.value.interval };
+    try std.testing.expectEqual(@as(u64, 5), state.interval);
+    const pending = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, "{\"error\":\"authorization_pending\"}", .{});
+    defer pending.deinit();
+    try std.testing.expectEqual(@as(?[]const u8, null), try state.accept(.bad_request, pending.value));
+    try std.testing.expectEqual(@as(u64, 5), state.interval);
+    const slow = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, "{\"error\":\"slow_down\"}", .{});
+    defer slow.deinit();
+    try std.testing.expectEqual(@as(?[]const u8, null), try state.accept(.too_many_requests, slow.value));
+    try std.testing.expectEqual(@as(u64, 10), state.interval);
+    _ = try state.accept(.too_many_requests, slow.value);
+    try std.testing.expectEqual(@as(u64, 15), state.interval);
+    try std.testing.expectEqual(@as(u8, 4), output.exitCode(error.DeviceLoginDenied));
+    try std.testing.expectEqual(@as(u8, 4), output.exitCode(error.DeviceLoginExpired));
+}
 
 test "login worker copies normalized API URL and login token instead of raw arguments" {
     const allocator = std.testing.allocator;

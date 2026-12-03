@@ -24,7 +24,7 @@ pub fn officialOrigin(url: []const u8) bool {
 
 const device_api_url = "https://app.hypertask.ai/api";
 
-fn secret() [43]u8 {
+pub fn secret() [43]u8 {
     var bytes: [32]u8 = undefined;
     std.crypto.random.bytes(&bytes);
     var result: [43]u8 = undefined;
@@ -32,7 +32,7 @@ fn secret() [43]u8 {
     return result;
 }
 
-fn challenge(verifier: []const u8) [43]u8 {
+pub fn challenge(verifier: []const u8) [43]u8 {
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(verifier, &digest, .{});
     var result: [43]u8 = undefined;
@@ -100,7 +100,7 @@ const RequestJob = struct {
     }
 };
 
-fn boundedRequest(allocator: std.mem.Allocator, url: []const u8, method: std.http.Method, body: ?[]const u8, token: ?[]const u8, timeout: u64) !http.Response {
+pub fn boundedRequest(allocator: std.mem.Allocator, url: []const u8, method: std.http.Method, body: ?[]const u8, token: ?[]const u8, timeout: u64) !http.Response {
     if (timeout == 0) return error.DeviceLoginRequestTimeout;
     const job = try RequestJob.create(url, method, body, token);
     const worker = std.Thread.spawn(.{}, RequestJob.run, .{job}) catch |err| {

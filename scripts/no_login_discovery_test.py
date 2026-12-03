@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""HTPR-7119: discovery commands work with no token; login says where to get one."""
+"""Discovery works without a token; headless login prints browser approval."""
 
 import json
 import os
@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 from htpr_7323_url_formats_test import EXPECTED_URL_FORMATS
+from headless_login_test import test_headless_login
 
 URL = "https://app.hypertask.ai/agents"
 
@@ -29,14 +30,11 @@ def main():
             if "--json" in args:
                 assert json.loads(result.stdout)["urlFormats"] == EXPECTED_URL_FORMATS
             passed += 1
-        login = run(binary, home, "login")
-        assert login.returncode != 0
-        assert URL in login.stderr and "hypertask login --token" in login.stderr, login.stderr
-        passed += 1
         status = run(binary, home, "task", "list")
         assert status.returncode == 2, status.returncode
         assert URL in status.stderr, status.stderr
         passed += 1
+    passed += test_headless_login(binary)
     print(f"no-login discovery passed: {passed} passed, 0 failed")
 
 
