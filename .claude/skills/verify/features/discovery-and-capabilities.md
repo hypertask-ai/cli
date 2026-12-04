@@ -1,0 +1,41 @@
+# Discovery and capabilities
+
+Before any token exists, a user or a newly installed agent asks the binary what it is and what it can do. Version, capability catalogue, help and an unknown command all have to work with no credential and no network.
+
+## Sub-features
+
+- `version` prints one line with the version and the implementation, and exits 0.
+- `capabilities-json` returns the full embedded command catalogue as JSON.
+- `help-no-token` prints usage without asking for a token.
+- `unknown-command` names the command it could not find, lists the real ones, and exits 1.
+
+## How to get to it (user POV)
+
+- Run `hypertask --version` in a terminal.
+- Run `hypertask capabilities --json` and pipe it into any JSON tool.
+- Run `hypertask --help`, or plain `hypertask`, on a machine where nobody has logged in.
+- Run `hypertask <typo>` such as `hypertask bogus-command`.
+
+Requires artifact: any released build, 0.2.68 or later.
+
+## Driving it with the shipped binary
+
+Preconditions:
+
+- `export FEATURE=discovery-and-capabilities` before the first drive, so evidence lands in `$EVIDENCE_DIR/discovery-and-capabilities/`.
+- The doctor in `../SKILL.md` printed a `hypertask ... (zig)` version and a command count above 20.
+- `$VERIFY_HOME` has no `.hypertask/config.json`.
+
+- **Version.** Run `drive version --version`. `$EVIDENCE_DIR/discovery-and-capabilities/version.exit` reads `exit=0` and `version.stdout` matches one line of `hypertask <major>.<minor>.<patch> (zig)`. When the artifact is the branch build, that version equals `repo_version` in `doctor.txt`.
+- **Catalogue.** Run `drive capabilities-json capabilities --json`. Exit 0, and the stdout parses as JSON with `name` equal to `hypertask`, `commands` containing at least `capabilities`, `login`, `status`, `task` and `project`, and a `urlFormats` member.
+- **Help without a token.** Run `drive help-no-token --help`. Exit 0, stdout contains `capabilities --json`, and `help-no-token.stderr` does not contain `authentication token is missing`.
+- **Unknown command.** Run `drive unknown-command bogus-command`. Exit 1. The first line of `unknown-command.stderr` is `unknown command: bogus-command`, a `valid commands:` line follows, and stdout is empty.
+- **Proof.** Keep all four `.stdout`, `.stderr` and `.exit` files. The pair `doctor.txt` plus `artifact.sha256` is what makes the run reproducible on another host.
+
+## Gotchas
+
+- The `--help` banner prints a version of its own that does not track the release version. Assert `--version`, never the banner, when the journey is about identity.
+- `capabilities` without `--json` prints a rendered table. Assert only on the `--json` form.
+- An unknown command exits 1, while a missing token exits 2. Both are failures, so assert the number, not `not zero`.
+- A typo inside a real command, such as `hypertask task bogus`, is reported by the same contract. Drive the top-level typo for this journey and leave the subcommand case to `src/router.zig` tests.
+- The chained-command shell function means `exit=...` is captured from the binary, not from a pipe. Never wrap a drive in a pipeline and then read `$?`.
