@@ -338,10 +338,28 @@ fn create(context: *const Context) !void {
     // Refuse before description notices or preparatory lookups.
     try @import("../helper_guard.zig").check(context.allocator, .POST, "/mcp/tasks/create");
     const project = try common.positiveInt(try context.args.require("project"), "project");
+    const compose = context.args.has("compose");
+    if (!compose and (context.args.get("prompt") != null or context.args.get("instructions") != null)) {
+        std.debug.print("Error: --prompt and --instructions need --compose\n", .{});
+        return error.InvalidOptions;
+    }
     var body = try json.Object.init(context.allocator);
     defer body.deinit();
     try body.integer("project_id", project);
-    try body.string("title", try context.args.require("title"));
+    if (context.args.get("title")) |title| {
+        try body.string("title", title);
+    } else if (!compose) {
+        _ = try context.args.require("title");
+    } else if (!hasComposeSource(context)) {
+        // Compose still needs words to write from, or the ticket has no content.
+        std.debug.print("Error: --compose needs --title, --prompt or --description\n", .{});
+        return error.MissingArgument;
+    }
+    if (compose) {
+        try body.boolean("compose", true);
+        if (context.args.get("prompt")) |prompt| try body.string("prompt", prompt);
+        if (context.args.get("instructions")) |instructions| try body.string("custom_instructions", instructions);
+    }
     var resolved_task: ?resolve.Task = null;
     _ = try applyCommonFields(context, &body, project, null, &resolved_task);
     const labels = try resolveLabelIds(context, try common.optionList(context, "labels"), project, true);
@@ -1371,6 +1389,12 @@ fn clearTaskAssignees(context: *const Context, identifier: []const u8) !void {
 }
 
 /// Reads --description-file if given (taking precedence), otherwise returns --description.
+fn hasComposeSource(context: *const Context) bool {
+    return context.args.get("prompt") != null or
+        context.args.get("description") != null or
+        context.args.get("description-file") != null;
+}
+
 fn descriptionValue(context: *const Context) !?[]const u8 {
     const value = if (context.args.get("description-file")) |path|
         try common.readFile(context.allocator, path, 2 * 1024 * 1024)

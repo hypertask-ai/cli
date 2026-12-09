@@ -170,12 +170,13 @@ fn isBoolean(name: []const u8) bool {
         "help",              "version",          "json",         "human",
         "force",             "all",              "all-boards",   "enabled",
         "disabled",          "confirm",          "clear",        "restore",
-        "stdin",             "off",              "has-due-date", "summary",
-        "markdown",          "clear-due",        "clear-parent", "comment",
-        "html",              "canvas",           "dry-run",      "apply",
-        "clear-description", "running",          "default",      "clear-labels",
-        "clear-assignees",   "add",              "self",         "yes",
-        "improve",           "include-activity", "once",
+        "create",            "stdin",            "off",          "has-due-date",
+        "summary",           "markdown",         "clear-due",    "clear-parent",
+        "comment",           "compose",          "html",         "canvas",
+        "dry-run",           "apply",            "clear-description", "running",
+        "default",           "clear-labels",     "clear-assignees", "add",
+        "self",              "yes",              "improve",      "include-activity",
+        "once",
     };
     for (names) |candidate| {
         if (std.mem.eql(u8, name, candidate)) return true;

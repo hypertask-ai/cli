@@ -127,9 +127,9 @@ fn sendRequestHead(req: *std.http.Client.Request, payload: ?[]const u8) !std.htt
     return req.receiveHead(&.{});
 }
 
-const max_rate_limit_waits: u8 = 2;
+const max_rate_limit_waits: u8 = 3;
 const default_rate_limit_wait_seconds: u64 = 5;
-const max_rate_limit_wait_seconds: u64 = 60;
+const max_rate_limit_wait_seconds: u64 = 15;
 
 fn retryAfterHeader(head: std.http.Client.Response.Head) ?[]const u8 {
     var headers = head.iterateHeaders();
@@ -143,6 +143,19 @@ fn rateLimitWaitSeconds(retry_after: ?[]const u8) u64 {
     const raw = retry_after orelse return default_rate_limit_wait_seconds;
     const seconds = std.fmt.parseInt(u64, std.mem.trim(u8, raw, " \t"), 10) catch return default_rate_limit_wait_seconds;
     return std.math.clamp(seconds, 1, max_rate_limit_wait_seconds);
+}
+
+/// A throttled request may be repeated only when a second copy cannot create a
+/// second resource. The retry reads its response on a fresh connection, and a
+/// request that carried a body came back truncated on the loopback probe, so
+/// only bodiless reads and deletes replay: a POST, PUT or PATCH is sent once
+/// and its 429 is reported.
+fn rateLimitRetryAllowed(method: std.http.Method, payload: ?[]const u8) bool {
+    if (payload != null) return false;
+    return switch (method) {
+        .GET, .HEAD, .DELETE => true,
+        else => false,
+    };
 }
 
 /// Drive one request against an absolute URL with caller-owned headers. The
@@ -172,7 +185,7 @@ pub fn send(
     var redirects_remaining: u16 = 3;
     const idempotent = (method == .GET or method == .HEAD) and payload == null;
     var retry_available = idempotent;
-    var rate_limit_waits_remaining: u8 = if (idempotent) max_rate_limit_waits else 0;
+    var rate_limit_waits_remaining: u8 = if (rateLimitRetryAllowed(method, payload)) max_rate_limit_waits else 0;
 
     while (true) {
         const uri = try std.Uri.parse(current_url);
@@ -221,7 +234,7 @@ pub fn send(
                 retry_available = false;
                 rate_limit_waits_remaining -= 1;
                 const wait_seconds = rateLimitWaitSeconds(retryAfterHeader(response.head));
-                std.debug.print("hypertask: the server is rate limiting this login; waiting {d}s before retrying\n", .{wait_seconds});
+                std.debug.print("hypertask: the server is rate limiting this request; waiting {d}s before retrying\n", .{wait_seconds});
                 req.connection.?.closing = true;
                 std.Thread.sleep(wait_seconds * std.time.ns_per_s);
                 continue;
@@ -380,12 +393,29 @@ test "HTTPS redirects cannot downgrade to HTTP" {
     try std.testing.expect(!isHttpsDowngrade(http, https));
 }
 
-test "rate limit waits follow Retry-After within one minute" {
+test "rate limit waits follow Retry-After within fifteen seconds" {
     try std.testing.expectEqual(@as(u64, 7), rateLimitWaitSeconds("7"));
     try std.testing.expectEqual(@as(u64, 1), rateLimitWaitSeconds("0"));
-    try std.testing.expectEqual(@as(u64, 60), rateLimitWaitSeconds("3600"));
+    try std.testing.expectEqual(max_rate_limit_wait_seconds, rateLimitWaitSeconds("3600"));
+    try std.testing.expectEqual(@as(u64, 15), rateLimitWaitSeconds("16"));
     try std.testing.expectEqual(default_rate_limit_wait_seconds, rateLimitWaitSeconds(null));
     try std.testing.expectEqual(default_rate_limit_wait_seconds, rateLimitWaitSeconds("Wed, 21 Oct 2026 07:28:00 GMT"));
+    try std.testing.expectEqual(@as(u8, 3), max_rate_limit_waits);
+}
+
+test "rate limit retries skip requests that could be duplicated" {
+    try std.testing.expect(rateLimitRetryAllowed(.GET, null));
+    try std.testing.expect(rateLimitRetryAllowed(.HEAD, null));
+    try std.testing.expect(rateLimitRetryAllowed(.DELETE, null));
+    // Body-carrying methods are sent once: a second copy could duplicate work
+    // and a retried body read comes back truncated.
+    try std.testing.expect(!rateLimitRetryAllowed(.POST, "{}"));
+    try std.testing.expect(!rateLimitRetryAllowed(.PUT, ""));
+    try std.testing.expect(!rateLimitRetryAllowed(.PATCH, "{}"));
+    try std.testing.expect(!rateLimitRetryAllowed(.GET, "body"));
+    try std.testing.expect(!rateLimitRetryAllowed(.DELETE, "body"));
+    try std.testing.expect(!rateLimitRetryAllowed(.POST, null));
+    try std.testing.expect(!rateLimitRetryAllowed(.PATCH, null));
 }
 
 test "HTTP success includes precisely the 2xx range" {
