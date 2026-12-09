@@ -29,6 +29,7 @@ fn improve(context: *const Context) !void {
 
 fn write(context: *const Context) !void {
     const prompt = try context.args.requirePositional(2, "prompt");
+    if (context.args.has("create")) return createFromPrompt(context, prompt);
     var task_ids: []const []const u8 = &.{};
     var one_task_id: [1][]const u8 = undefined;
     var task_id: ?i64 = null;
@@ -95,6 +96,23 @@ fn write(context: *const Context) !void {
 
     if (!applied.isSuccess()) return output.finish(&applied);
     try context.print(try json.mergeRawField(context.allocator, generated.body, "applied", "true"));
+}
+
+/// One forgiving call: the board context and the rough note go up together and
+/// the server writes the ticket, so no `--task` and no second call are needed.
+fn createFromPrompt(context: *const Context, prompt: []const u8) !void {
+    if (context.args.get("task") != null or context.args.has("apply")) {
+        std.debug.print("Error: ai write --create files a new ticket; drop --task and --apply\n", .{});
+        return error.InvalidOptions;
+    }
+    const project = try common.positiveInt(try context.args.require("project"), "project");
+    var body = try json.Object.init(context.allocator);
+    defer body.deinit();
+    try body.integer("project_id", project);
+    try body.boolean("compose", true);
+    try body.string("prompt", prompt);
+    try body.string("custom_instructions", context.args.get("instructions") orelse "");
+    try context.call(.POST, "/mcp/tasks/create", try body.finish());
 }
 
 fn writerMode(value: []const u8) error{InvalidOptions}![]const u8 {

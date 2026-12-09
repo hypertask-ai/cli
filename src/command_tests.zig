@@ -1653,6 +1653,107 @@ test "comment add --improve-command posts the requested rewrite" {
     );
 }
 
+test "task create composes from a rough note without a title" {
+    try expectRequest(
+        &.{ "task", "create", "--project", "15", "--compose", "--prompt", "broken pdf link" },
+        .POST,
+        "/mcp/tasks/create",
+        "{\"project_id\":15,\"compose\":true,\"prompt\":\"broken pdf link\"}",
+    );
+    try expectRequest(
+        &.{ "task", "create", "--project", "15", "--compose", "--prompt", "broken pdf link", "--title", "Report link", "--instructions", "keep it short", "--priority", "high" },
+        .POST,
+        "/mcp/tasks/create",
+        "{\"project_id\":15,\"title\":\"Report link\",\"compose\":true,\"prompt\":\"broken pdf link\",\"custom_instructions\":\"keep it short\",\"priority\":2}",
+    );
+    try expectRequest(
+        &.{ "task", "create", "--project", "15", "--compose", "--description", "<p>broken pdf link</p>" },
+        .POST,
+        "/mcp/tasks/create",
+        "{\"project_id\":15,\"compose\":true,\"description\":\"<p>broken pdf link</p>\"}",
+    );
+    // The plain path is untouched: a title is required and no compose field is sent.
+    try expectRequest(
+        &.{ "task", "create", "--project", "15", "--title", "Foo" },
+        .POST,
+        "/mcp/tasks/create",
+        "{\"project_id\":15,\"title\":\"Foo\"}",
+    );
+    try expectDispatchError(error.MissingOption, &.{ "task", "create", "--project", "15" });
+    try expectDispatchError(error.MissingArgument, &.{ "task", "create", "--project", "15", "--compose" });
+    try expectDispatchError(error.MissingArgument, &.{ "task", "create", "--project", "15", "--compose", "--instructions", "keep it short" });
+    try expectDispatchError(error.InvalidOptions, &.{ "task", "create", "--project", "15", "--title", "Foo", "--prompt", "note" });
+}
+
+test "ai write creates a composed ticket in one call" {
+    try expectRequest(
+        &.{ "ai", "write", "--project", "15", "--create", "rough messy note" },
+        .POST,
+        "/mcp/tasks/create",
+        "{\"project_id\":15,\"compose\":true,\"prompt\":\"rough messy note\",\"custom_instructions\":\"\"}",
+    );
+    try expectRequest(
+        &.{ "ai", "write", "rough messy note", "--project", "15", "--create", "--instructions", "keep it short" },
+        .POST,
+        "/mcp/tasks/create",
+        "{\"project_id\":15,\"compose\":true,\"prompt\":\"rough messy note\",\"custom_instructions\":\"keep it short\"}",
+    );
+    try expectDispatchError(error.InvalidOptions, &.{ "ai", "write", "note", "--project", "15", "--create", "--task", "HTPR-4650" });
+    try expectDispatchError(error.InvalidOptions, &.{ "ai", "write", "note", "--project", "15", "--create", "--apply" });
+    try expectDispatchError(error.MissingOption, &.{ "ai", "write", "note", "--create" });
+    // The existing task path still drafts and applies through the Task Writer.
+    try expectRequestCountWithResponses(
+        &.{ "ai", "write", "tighten this", "--task", "HTPR-4650", "--project", "15", "--apply" },
+        &.{
+            "{\"tasks\":[{\"id\":35007,\"projectId\":15,\"title\":\"Report\",\"description\":\"Body\"}]}",
+            "{\"mode\":\"task_writer\",\"html\":\"<p>tight</p>\",\"title\":\"Report link\"}",
+            "{\"success\":true,\"task\":{\"id\":35007}}",
+        },
+        3,
+        .POST,
+        "/mcp/tasks/update",
+        "{\"task_id\":35007,\"description\":\"<p>tight</p>\",\"title\":\"Report link\"}",
+    );
+}
+
+test "the catalog advertises compose create and ai write --create" {
+    const catalog = @embedFile("capabilities.json");
+    var parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, catalog, .{});
+    defer parsed.deinit();
+    var task_options: ?[]std.json.Value = null;
+    var ai_options: ?[]std.json.Value = null;
+    for ((parsed.value.object.get("commands") orelse return error.TestUnexpectedResult).array.items) |command| {
+        const parent = (command.object.get("name") orelse continue).string;
+        for ((command.object.get("commands") orelse continue).array.items) |subcommand| {
+            const name = (subcommand.object.get("name") orelse continue).string;
+            const options = subcommand.object.get("options") orelse continue;
+            if (std.mem.eql(u8, parent, "task") and std.mem.eql(u8, name, "create")) task_options = options.array.items;
+            if (std.mem.eql(u8, parent, "ai") and std.mem.eql(u8, name, "write")) ai_options = options.array.items;
+        }
+    }
+    const create_options = task_options orelse return error.TestUnexpectedResult;
+    for ([_][]const u8{ "--compose", "--prompt <text>", "--instructions <text>" }) |flag| {
+        try std.testing.expect(optionsInclude(create_options, flag));
+    }
+    // A plain create still needs words: --title drops to optional only through --compose.
+    for (create_options) |option| {
+        const flags = (option.object.get("flags") orelse continue).string;
+        if (!std.mem.eql(u8, flags, "--title <text>")) continue;
+        try std.testing.expect(!(option.object.get("required") orelse return error.TestUnexpectedResult).bool);
+    }
+    const write_options = ai_options orelse return error.TestUnexpectedResult;
+    try std.testing.expect(optionsInclude(write_options, "--create"));
+    try std.testing.expect(!optionsInclude(write_options, "--compose"));
+}
+
+fn optionsInclude(options: []std.json.Value, wanted: []const u8) bool {
+    for (options) |option| {
+        const flags = (option.object.get("flags") orelse continue).string;
+        if (std.mem.eql(u8, flags, wanted)) return true;
+    }
+    return false;
+}
+
 test "comment add and task descriptions wrap bare text in HTML paragraphs" {
     try expectRequest(
         &.{ "comment", "add", "HTPR-6501", "--text", "First paragraph\n\nSecond paragraph" },

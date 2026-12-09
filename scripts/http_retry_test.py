@@ -151,8 +151,12 @@ def main():
                 except AssertionError as error:
                     failures.append(f"GET {mode}: {error}")
             for method, mode, attempts, succeeds in (("GET", "limited-once", 2, True),
-                                                     ("GET", "limited-always", 3, False),
-                                                     ("POST", "limited-always", 1, False)):
+                                                     ("DELETE", "limited-once", 2, True),
+                                                     ("GET", "limited-always", 4, False),
+                                                     ("DELETE", "limited-always", 4, False),
+                                                     ("POST", "limited-always", 1, False),
+                                                     ("PUT", "limited-always", 1, False),
+                                                     ("PATCH", "limited-always", 1, False)):
                 Handler.requests = []
                 args = [str(CLI), "--token", "offline-fixture", "--api-url", base,
                         "--json", "raw", method, f"/{mode}"]
@@ -168,7 +172,7 @@ def main():
                         assert "waiting 1s before retrying" in result.stderr, result.stderr
                     else:
                         assert result.returncode == 4, (result.returncode, result.stderr)
-                        assert "rate limiting this login" in result.stderr, result.stderr
+                        assert "rate limiting this request" in result.stderr, result.stderr
                         assert "could not complete the command" not in result.stderr, result.stderr
                 except AssertionError as error:
                     failures.append(f"{method} {mode}: {error}")
