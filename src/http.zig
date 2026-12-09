@@ -146,16 +146,27 @@ fn rateLimitWaitSeconds(retry_after: ?[]const u8) u64 {
 }
 
 /// A throttled request may be repeated only when a second copy cannot create a
-/// second resource. The retry reads its response on a fresh connection, and a
-/// request that carried a body came back truncated on the loopback probe, so
-/// only bodiless reads and deletes replay: a POST, PUT or PATCH is sent once
-/// and its 429 is reported.
+/// second resource, so only bodiless reads and deletes replay: a POST, PUT or
+/// PATCH is sent once and its 429 is reported.
+
 fn rateLimitRetryAllowed(method: std.http.Method, payload: ?[]const u8) bool {
     if (payload != null) return false;
     return switch (method) {
         .GET, .HEAD, .DELETE => true,
         else => false,
     };
+}
+
+/// Whether a response to this method and status carries a body at all.
+///
+/// Zig 0.15.2's `http.Method.responseHasBody` lists PUT and TRACE as bodiless
+/// responses, so `Response.reader` hands back an empty reader and a server's
+/// 4xx body for a PUT is dropped. Decide from the status line instead: only
+/// HEAD, 1xx, 204 and 304 are bodyless by the HTTP specification.
+fn responseHasBody(method: std.http.Method, status: std.http.Status) bool {
+    if (method == .HEAD) return false;
+    if (status.class() == .informational) return false;
+    return status != .no_content and status != .not_modified;
 }
 
 /// Drive one request against an absolute URL with caller-owned headers. The
@@ -276,8 +287,9 @@ pub fn send(
             };
             defer if (decompress_buffer.len != 0) allocator.free(decompress_buffer);
             var transfer_buffer: [64]u8 = undefined;
-            const reader = response.reader(&transfer_buffer);
             const body_error: ?anyerror = read_body: {
+                if (!responseHasBody(method, response.head.status)) break :read_body null;
+                const reader = req.reader.bodyReader(&transfer_buffer, response.head.transfer_encoding, response.head.content_length);
                 const written = reader.streamRemaining(&response_buffer.writer) catch |err| switch (err) {
                     error.ReadFailed => break :read_body response.bodyErr() orelse (req.connection.?.getReadError() orelse error.HttpTransferFailed),
                     else => |e| return e,
@@ -401,6 +413,17 @@ test "rate limit waits follow Retry-After within fifteen seconds" {
     try std.testing.expectEqual(default_rate_limit_wait_seconds, rateLimitWaitSeconds(null));
     try std.testing.expectEqual(default_rate_limit_wait_seconds, rateLimitWaitSeconds("Wed, 21 Oct 2026 07:28:00 GMT"));
     try std.testing.expectEqual(@as(u8, 3), max_rate_limit_waits);
+}
+
+test "response bodies follow the status line rather than the method table" {
+    try std.testing.expect(responseHasBody(.PUT, .too_many_requests));
+    try std.testing.expect(responseHasBody(.PUT, .ok));
+    try std.testing.expect(responseHasBody(.GET, .ok));
+    try std.testing.expect(responseHasBody(.POST, .bad_request));
+    try std.testing.expect(!responseHasBody(.HEAD, .ok));
+    try std.testing.expect(!responseHasBody(.GET, .no_content));
+    try std.testing.expect(!responseHasBody(.GET, .not_modified));
+    try std.testing.expect(!responseHasBody(.GET, .@"continue"));
 }
 
 test "rate limit retries skip requests that could be duplicated" {
