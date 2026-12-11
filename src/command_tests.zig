@@ -1173,6 +1173,45 @@ test "agent owner rejects user-only hello" {
     try expectDispatchErrorWithResponses(&.{ "agent", "owner" }, &.{hello}, error.InvalidOptions);
 }
 
+test "agent join adds the active agent to the positional board" {
+    const hello = "{\"success\":true,\"user\":{\"id\":6,\"displayName\":\"Maria Lopez\"},\"agent\":{\"id\":\"agent-1\",\"displayName\":\"Claude Code\"},\"boards\":[]}";
+    const joined = "{\"success\":true,\"projectId\":15,\"member\":{\"id\":6}}";
+    try expectRequestCountWithResponses(
+        &.{ "agent", "join", "15" },
+        &.{ hello, joined },
+        2,
+        .POST,
+        "/mcp/projects/15/members",
+        "{\"userToAdd\":\"agent-1\"}",
+    );
+}
+
+test "agent join takes the board as --project or --board" {
+    const hello = "{\"success\":true,\"user\":{\"id\":6,\"displayName\":\"Maria Lopez\"},\"agent\":{\"id\":\"agent-1\",\"displayName\":\"Claude Code\"},\"boards\":[]}";
+    const joined = "{\"success\":true,\"projectId\":16,\"member\":{\"id\":6}}";
+    for ([_][]const []const u8{ &.{ "--project", "16" }, &.{ "--board", "16" } }) |flag| {
+        try expectRequestCountWithResponses(
+            &.{ "agent", "join", flag[0], flag[1] },
+            &.{ hello, joined },
+            2,
+            .POST,
+            "/mcp/projects/16/members",
+            "{\"userToAdd\":\"agent-1\"}",
+        );
+    }
+}
+
+test "agent join refuses a user login and names project invite" {
+    const hello = "{\"success\":true,\"user\":{\"id\":6,\"displayName\":\"Maria\"},\"boards\":[]}";
+    try expectDispatchErrorWithResponses(&.{ "agent", "join", "15" }, &.{hello}, error.InvalidOptions);
+}
+
+test "agent join refuses two boards in one call" {
+    try expectDispatchError(error.InvalidOptions, &.{ "agent", "join", "15", "--project", "16" });
+    try expectDispatchError(error.InvalidOptions, &.{ "agent", "join", "--project", "15", "--board", "16" });
+    try expectDispatchError(error.MissingProject, &.{ "agent", "join" });
+}
+
 test "task waiting-on requires a ticket and a valid user before HTTP" {
     try expectDispatchError(error.MissingArgument, &.{ "task", "waiting-on", "--user", "6" });
     try expectDispatchError(error.MissingOption, &.{ "task", "waiting-on", "HTPR-7723" });
