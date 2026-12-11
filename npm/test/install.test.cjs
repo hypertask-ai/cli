@@ -32,6 +32,13 @@ function releaseServer(checksum = digest, stallBinary = false) {
   });
 }
 
+test('keeps npm BINARY_VERSION aligned with src/version.zig', async () => {
+  const source = await fs.readFile(path.join(__dirname, '..', '..', 'src', 'version.zig'), 'utf8');
+  const match = source.match(/pub const number = "([^"]+)";/);
+  assert.ok(match, 'src/version.zig must declare a version number');
+  assert.equal(BINARY_VERSION, match[1]);
+});
+
 test('maps every released platform to its native binary', () => {
   assert.equal(assetFor('linux', 'x64'), 'hypertask-linux-x86_64');
   assert.equal(assetFor('linux', 'arm64'), 'hypertask-linux-aarch64');
