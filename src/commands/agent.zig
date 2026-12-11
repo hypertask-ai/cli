@@ -37,6 +37,7 @@ pub fn run(context: *const Context, subcommand: []const u8) !void {
     if (std.mem.eql(u8, subcommand, "poll")) return poll(context);
     if (std.mem.eql(u8, subcommand, "new-tickets")) return newTickets(context);
     if (std.mem.eql(u8, subcommand, "hand")) return hand(context);
+    if (std.mem.eql(u8, subcommand, "join")) return join(context);
     if (std.mem.eql(u8, subcommand, "dev") or std.mem.eql(u8, subcommand, "replay")) return agent_dev.run(context, subcommand);
     return error.UnknownCommand;
 }
@@ -87,6 +88,57 @@ fn owner(context: *const Context) !void {
     try writer.writeByte('\n');
     if (agent_name) |name| try writer.print("Agent: {s}\n", .{name});
     try output.print(text.written());
+}
+
+fn joinBoardId(context: *const Context) !i64 {
+    const project = context.args.get("project");
+    const board = context.args.get("board");
+    const positional = context.args.positionalAt(2);
+    if (project != null and board != null and !std.mem.eql(u8, project.?, board.?)) {
+        return output.invalidOptions("--project and --board disagree");
+    }
+    const chosen = project orelse board;
+    if (chosen != null and positional != null and !std.mem.eql(u8, chosen.?, positional.?)) {
+        return output.invalidOptions("--project and the positional board id disagree");
+    }
+    return common.positiveInt(chosen orelse positional orelse return error.MissingProject, "project");
+}
+
+fn join(context: *const Context) !void {
+    const board = try joinBoardId(context);
+    var hello = try context.fetch(.GET, "/mcp/hello", null);
+    defer hello.deinit();
+    if (!hello.isSuccess()) return context.finish(&hello);
+    const document = try std.json.parseFromSlice(std.json.Value, context.allocator, hello.body, .{});
+    defer document.deinit();
+    const agent = json.objectField(document.value, "agent");
+    const agent_id = if (agent) |value| json.stringField(value, "id") else null;
+    if (agent_id == null) return refuseUserLogin(context, board);
+    const agent_name = if (agent) |value| json.stringField(value, "displayName") else null;
+
+    var body = try json.Object.init(context.allocator);
+    defer body.deinit();
+    try body.string("userToAdd", agent_id.?);
+    const path = try std.fmt.allocPrint(context.allocator, "/mcp/projects/{d}/members", .{board});
+    var response = try context.fetch(.POST, path, try body.finish());
+    defer response.deinit();
+    try requireSuccess(context, &response);
+    if (context.json) return context.print(response.body);
+
+    var text: std.Io.Writer.Allocating = .init(context.allocator);
+    defer text.deinit();
+    const writer = &text.writer;
+    if (agent_name) |name| {
+        try writer.print("Joined board {d} as {s} ({s})\n", .{ board, name, agent_id.? });
+    } else {
+        try writer.print("Joined board {d} as {s}\n", .{ board, agent_id.? });
+    }
+    try output.print(text.written());
+}
+
+fn refuseUserLogin(context: *const Context, board: i64) !void {
+    return output.invalidOptions(try std.fmt.allocPrint(context.allocator,
+        "agent join needs an agent token. A human login adds the agent with: hypertask project invite {d} --user <agent-id>", .{board}));
 }
 
 fn say(context: *const Context) !void {
