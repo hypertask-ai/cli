@@ -1,5 +1,10 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const json = @import("json_util.zig");
+
+pub const testing = if (builtin.is_test) struct {
+    pub var config_path: ?[]const u8 = null;
+} else struct {};
 
 pub const default_api_url = "https://api.hypertask.ai/api";
 const legacy_api_url = "https://app.hypertask.ai/api";
@@ -16,15 +21,21 @@ pub const Config = struct {
     error_reports: bool = true,
     management_key: []const u8 = "",
     api_url: []const u8 = default_api_url,
+    mission: []const u8 = "",
+    profile: []const u8 = "",
     allocator: std.mem.Allocator,
     owned_token: ?[]u8 = null,
     owned_management_key: ?[]u8 = null,
     owned_api_url: ?[]u8 = null,
+    owned_mission: ?[]u8 = null,
+    owned_profile: ?[]u8 = null,
 
     pub fn deinit(self: *Config) void {
         if (self.owned_token) |value| self.allocator.free(value);
         if (self.owned_management_key) |value| self.allocator.free(value);
         if (self.owned_api_url) |value| self.allocator.free(value);
+        if (self.owned_mission) |value| self.allocator.free(value);
+        if (self.owned_profile) |value| self.allocator.free(value);
         self.* = undefined;
     }
 
@@ -49,6 +60,8 @@ const FileConfig = struct {
     token: ?[]const u8 = null,
     managementKey: ?[]const u8 = null,
     apiUrl: ?[]const u8 = null,
+    mission: ?[]const u8 = null,
+    profile: ?[]const u8 = null,
     error_reports: bool = true,
 };
 
@@ -116,6 +129,8 @@ fn loadFile(allocator: std.mem.Allocator, path: []const u8, result: *Config) !vo
     if (parsed.value.token) |value| try setOwned(allocator, &result.owned_token, &result.token, value);
     if (parsed.value.managementKey) |value| try setOwned(allocator, &result.owned_management_key, &result.management_key, value);
     if (parsed.value.apiUrl) |value| try setOwned(allocator, &result.owned_api_url, &result.api_url, value);
+    if (parsed.value.mission) |value| try setOwned(allocator, &result.owned_mission, &result.mission, value);
+    if (parsed.value.profile) |value| try setOwned(allocator, &result.owned_profile, &result.profile, value);
 }
 
 fn environmentVariable(allocator: std.mem.Allocator, name: []const u8) !?[]u8 {
@@ -155,6 +170,9 @@ fn setOwned(allocator: std.mem.Allocator, owned: *?[]u8, target: *[]const u8, va
 }
 
 pub fn configPath(allocator: std.mem.Allocator) ![]u8 {
+    if (builtin.is_test) {
+        if (testing.config_path) |path| return allocator.dupe(u8, path);
+    }
     const home = try homeDirectory(allocator);
     defer allocator.free(home);
     return std.fs.path.join(allocator, &.{ home, ".hypertask", "config.json" });
@@ -172,27 +190,31 @@ fn homeDirectory(allocator: std.mem.Allocator) ![]u8 {
 }
 
 pub fn saveToken(existing: *const Config, token: []const u8, api_url: ?[]const u8) !void {
-    try writeConfig(existing.allocator, token, existing.management_key, api_url orelse existing.api_url, existing.error_reports);
+    try writeConfig(existing.allocator, token, existing.management_key, api_url orelse existing.api_url, existing.error_reports, existing.mission, existing.profile);
+}
+
+pub fn saveSetup(existing: *const Config, token: []const u8, api_url: []const u8, mission: []const u8, profile: []const u8) !void {
+    try writeConfig(existing.allocator, token, existing.management_key, api_url, existing.error_reports, mission, profile);
 }
 
 pub fn saveManagementKey(allocator: std.mem.Allocator, management_key: []const u8) !void {
     var existing = try load(allocator, null, null, null);
     defer existing.deinit();
-    try writeConfig(allocator, existing.token, management_key, existing.api_url, existing.error_reports);
+    try writeConfig(allocator, existing.token, management_key, existing.api_url, existing.error_reports, existing.mission, existing.profile);
 }
 
 pub fn clear(allocator: std.mem.Allocator) !void {
     var existing = try loadAllowingEmptyToken(allocator, null, null, null);
     defer existing.deinit();
-    try writeConfig(allocator, "", "", default_api_url, existing.error_reports);
+    try writeConfig(allocator, "", "", default_api_url, existing.error_reports, "", "");
 }
 
-fn writeConfig(allocator: std.mem.Allocator, token: []const u8, management_key: []const u8, api_url: []const u8, error_reports: bool) !void {
+fn writeConfig(allocator: std.mem.Allocator, token: []const u8, management_key: []const u8, api_url: []const u8, error_reports: bool, mission: []const u8, profile: []const u8) !void {
     const path = try configPath(allocator);
     defer allocator.free(path);
     const directory = std.fs.path.dirname(path) orelse return error.NoHome;
     try secureConfigDirectory(directory);
-    try writeConfigFile(allocator, path, token, management_key, api_url, error_reports);
+    try writeConfigFile(allocator, path, token, management_key, api_url, error_reports, mission, profile);
 }
 
 fn secureConfigDirectory(path: []const u8) !void {
@@ -204,12 +226,14 @@ fn secureConfigDirectory(path: []const u8) !void {
     }
 }
 
-fn writeConfigFile(allocator: std.mem.Allocator, path: []const u8, token: []const u8, management_key: []const u8, api_url: []const u8, error_reports: bool) !void {
+fn writeConfigFile(allocator: std.mem.Allocator, path: []const u8, token: []const u8, management_key: []const u8, api_url: []const u8, error_reports: bool, mission: []const u8, profile: []const u8) !void {
     var object = try json.Object.init(allocator);
     defer object.deinit();
     if (token.len != 0) try object.string("token", token);
     if (management_key.len != 0) try object.string("managementKey", management_key);
     try object.string("apiUrl", api_url);
+    if (mission.len != 0) try object.string("mission", mission);
+    if (profile.len != 0) try object.string("profile", profile);
     try object.boolean("error_reports", error_reports);
     const body = try object.finish();
 
@@ -237,7 +261,7 @@ test "config file round trips saved values" {
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "config.json" });
     defer std.testing.allocator.free(path);
 
-    try writeConfigFile(std.testing.allocator, path, "saved-token", "management-key", "https://example.test/api", false);
+    try writeConfigFile(std.testing.allocator, path, "saved-token", "management-key", "https://example.test/api", false, "", "");
     var loaded = Config{ .allocator = std.testing.allocator };
     defer loaded.deinit();
     try loadFile(std.testing.allocator, path, &loaded);
@@ -269,7 +293,7 @@ test "config writes repair permissive file and directory modes" {
     permissive_file.close();
 
     try secureConfigDirectory(directory_path);
-    try writeConfigFile(std.testing.allocator, config_path, "saved-token", "management-key", default_api_url, true);
+    try writeConfigFile(std.testing.allocator, config_path, "saved-token", "management-key", default_api_url, true, "", "");
 
     var secured_directory = try std.fs.openDirAbsolute(directory_path, .{ .iterate = true });
     defer secured_directory.close();

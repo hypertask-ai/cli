@@ -167,16 +167,16 @@ fn canonicalName(name: []const u8) []const u8 {
 
 fn isBoolean(name: []const u8) bool {
     const names = [_][]const u8{
-        "help",              "version",          "json",         "human",
-        "force",             "all",              "all-boards",   "enabled",
-        "disabled",          "confirm",          "clear",        "restore",
-        "create",            "stdin",            "off",          "has-due-date",
-        "summary",           "markdown",         "clear-due",    "clear-parent",
-        "comment",           "compose",          "html",         "canvas",
-        "dry-run",           "apply",            "clear-description", "running",
-        "default",           "clear-labels",     "clear-assignees", "add",
-        "self",              "yes",              "improve",      "include-activity",
-        "once",
+        "help",     "version",      "json",              "human",
+        "force",    "all",          "all-boards",        "enabled",
+        "disabled", "confirm",      "clear",             "restore",
+        "create",   "stdin",        "off",               "has-due-date",
+        "summary",  "markdown",     "clear-due",         "clear-parent",
+        "comment",  "compose",      "html",              "canvas",
+        "dry-run",  "apply",        "clear-description", "running",
+        "default",  "clear-labels", "clear-assignees",   "add",
+        "self",     "yes",          "improve",           "include-activity",
+        "once",     "print-token",
     };
     for (names) |candidate| {
         if (std.mem.eql(u8, name, candidate)) return true;

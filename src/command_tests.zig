@@ -2053,6 +2053,136 @@ test "agents update refuses to mix --name with project changes" {
     );
 }
 
+test "agents setup help lists flags and example" {
+    try router.validateCommandPath(std.testing.allocator, &.{ "agents", "setup" }, true);
+    var out: [16384]u8 = undefined;
+    const printed = try expectHelpRequest(&.{ "agents", "setup", "--help" }, &out);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "Usage: hypertask agents setup [options]") != null);
+    for ([_][]const u8{ "--name <display-name> (required)", "--project <id>", "--mission <text>", "--management-key <htmk>", "--base-url <url>", "--profile <name>", "--print-token" }) |flag| {
+        try std.testing.expect(std.mem.indexOf(u8, printed, flag) != null);
+    }
+    try std.testing.expect(std.mem.indexOf(u8, printed, "Example:\n  hypertask agents setup --name <display-name>") != null);
+}
+
+test "agents setup rejects missing and invalid inputs before any request" {
+    const posix = std.posix;
+    const cases = [_]struct { argv: []const []const u8, expected: []const u8 }{
+        .{ .argv = &.{ "agents", "setup" }, .expected = "--name <display-name>" },
+        .{ .argv = &.{ "agents", "setup", "--name", "   " }, .expected = "--name must contain 1 to 60 printable characters" },
+        .{ .argv = &.{ "agents", "setup", "--name", "Agent", "--project", "0" }, .expected = "--project must be a positive integer" },
+        .{ .argv = &.{ "agents", "setup", "--name", "Agent", "--project", "abc" }, .expected = "--project must be a positive integer" },
+        .{ .argv = &.{ "agents", "setup", "--name", "Agent", "--base-url", "ftp://example.test" }, .expected = "--base-url must be an http or https URL" },
+        .{ .argv = &.{ "agents", "setup", "--name", "Agent", "--mission", "   " }, .expected = "--mission must contain text" },
+        .{ .argv = &.{ "agents", "setup", "--name", "Agent", "--profile", "a" ** 61 }, .expected = "--profile must contain 1 to 60 printable characters" },
+    };
+    for (cases) |case| {
+        const pipe = try posix.pipe();
+        {
+            defer posix.close(pipe[1]);
+            const saved_stderr = try posix.dup(2);
+            defer posix.close(saved_stderr);
+            try posix.dup2(pipe[1], 2);
+            defer posix.dup2(saved_stderr, 2) catch {};
+            try expectDispatchError(error.InvalidOptions, case.argv);
+        }
+        var captured: [2048]u8 = undefined;
+        const printed = try posix.read(pipe[0], &captured);
+        posix.close(pipe[0]);
+        try std.testing.expect(std.mem.indexOf(u8, captured[0..printed], case.expected) != null);
+    }
+
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    var parsed = try args.parse(allocator, &.{ "agents", "setup", "--name", "Agent" });
+    defer parsed.deinit();
+    var cfg = config.Config{ .allocator = allocator };
+    defer cfg.deinit();
+    var recorder = command_context.RequestRecorder.init(allocator);
+    defer recorder.deinit();
+    var client = std.http.Client{ .allocator = allocator };
+    defer client.deinit();
+    const context = command_context.Context{ .client = &client, .allocator = allocator, .args = &parsed, .cfg = &cfg, .json = true, .request_recorder = &recorder };
+    const pipe = try posix.pipe();
+    {
+        defer posix.close(pipe[1]);
+        const saved_stderr = try posix.dup(2);
+        defer posix.close(saved_stderr);
+        try posix.dup2(pipe[1], 2);
+        defer posix.dup2(saved_stderr, 2) catch {};
+        try std.testing.expectError(error.InvalidOptions, router.dispatch(&context));
+    }
+    var captured: [2048]u8 = undefined;
+    const printed = try posix.read(pipe[0], &captured);
+    posix.close(pipe[0]);
+    try std.testing.expect(std.mem.indexOf(u8, captured[0..printed], "--management-key <htmk_...>") != null);
+    try std.testing.expectEqual(@as(usize, 0), recorder.responses_index);
+}
+
+test "agents setup creates an agent, saves its token, and verifies sign-in" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const directory = try tmp.dir.realpathAlloc(allocator, ".");
+    const config_path = try std.fs.path.join(allocator, &.{ directory, "config.json" });
+    config.testing.config_path = config_path;
+    defer config.testing.config_path = null;
+
+    const argv = [_][]const u8{ "agents", "setup", "--name", "Release Agent", "--project", "15,42", "--project", "15", "--mission", "Ship releases", "--profile", "release", "--management-key", "htmk_test", "--base-url", "https://example.test/api/" };
+    var parsed = try args.parse(allocator, &argv);
+    defer parsed.deinit();
+    var cfg = config.Config{ .allocator = allocator, .token = "old-token", .management_key = "htmk_test" };
+    defer cfg.deinit();
+    var recorder = command_context.RequestRecorder.init(allocator);
+    defer recorder.deinit();
+    recorder.responses = &.{
+        "{\"success\":true,\"agent\":{\"id\":\"agent-1\",\"display_name\":\"Release Agent\"},\"token\":\"new-agent-token\"}",
+        "{\"success\":true,\"user\":{\"id\":6,\"displayName\":\"Maria Lopez\",\"email\":\"m@example.com\"},\"agent\":{\"id\":\"agent-1\",\"displayName\":\"Release Agent\"},\"boards\":[{\"id\":15,\"title\":\"Product Launch\",\"name\":\"Product Launch\",\"boardUrl\":\"https://app.hypertask.ai/project?id=15\"},{\"id\":42,\"title\":\"Docs\",\"name\":\"Docs\",\"boardUrl\":\"https://app.hypertask.ai/project?id=42\"}],\"boardsTotal\":2}",
+    };
+    var client = std.http.Client{ .allocator = allocator };
+    defer client.deinit();
+    const context = command_context.Context{ .client = &client, .allocator = allocator, .args = &parsed, .cfg = &cfg, .json = true, .request_recorder = &recorder };
+    try @import("option_validate.zig").rejectUnknownOptions(allocator, &parsed);
+    try router.dispatch(&context);
+
+    try std.testing.expectEqual(@as(usize, 2), recorder.calls.items.len);
+    try std.testing.expectEqual(std.http.Method.POST, recorder.calls.items[0].method);
+    try std.testing.expectEqualStrings("/mcp/admin/agents", recorder.calls.items[0].path);
+    try std.testing.expectEqualStrings("{\"display_name\":\"Release Agent\",\"project_ids\":[15,42],\"role\":\"write\"}", recorder.calls.items[0].body.?);
+    try std.testing.expectEqual(std.http.Method.GET, recorder.calls.items[1].method);
+    try std.testing.expectEqualStrings("/mcp/hello", recorder.calls.items[1].path);
+
+    const json_util = @import("json_util.zig");
+    const printed = recorder.printed orelse return error.TestUnexpectedResult;
+    try std.testing.expect(std.mem.indexOf(u8, printed, "new-agent-token") == null);
+    const output_doc = try std.json.parseFromSlice(std.json.Value, allocator, printed, .{});
+    defer output_doc.deinit();
+    try std.testing.expectEqualStrings("Release Agent", json_util.stringField(output_doc.value, "name").?);
+    try std.testing.expectEqualStrings("agent-1", json_util.stringField(output_doc.value, "id").?);
+    const boards = json_util.arrayField(output_doc.value, "boards").?;
+    try std.testing.expectEqual(@as(usize, 2), boards.len);
+    try std.testing.expectEqual(@as(i64, 15), json_util.integerField(boards[0], "id", true).?);
+    try std.testing.expectEqualStrings("Product Launch", json_util.stringField(boards[0], "title").?);
+
+    const raw = try tmp.dir.readFileAlloc(allocator, "config.json", 4096);
+    const saved = try std.json.parseFromSlice(std.json.Value, allocator, raw, .{});
+    defer saved.deinit();
+    try std.testing.expectEqualStrings("new-agent-token", json_util.stringField(saved.value, "token").?);
+    try std.testing.expectEqualStrings("https://example.test/api", json_util.stringField(saved.value, "apiUrl").?);
+    try std.testing.expectEqualStrings("htmk_test", json_util.stringField(saved.value, "managementKey").?);
+    try std.testing.expectEqualStrings("Ship releases", json_util.stringField(saved.value, "mission").?);
+    try std.testing.expectEqualStrings("release", json_util.stringField(saved.value, "profile").?);
+
+    var printed_args = try args.parse(allocator, &.{ "agents", "setup", "--name", "Release Agent", "--project", "15", "--print-token" });
+    defer printed_args.deinit();
+    recorder.responses_index = 0;
+    const printed_context = command_context.Context{ .client = &client, .allocator = allocator, .args = &printed_args, .cfg = &cfg, .json = true, .request_recorder = &recorder };
+    try router.dispatch(&printed_context);
+    try std.testing.expect(std.mem.indexOf(u8, recorder.printed.?, "new-agent-token") != null);
+}
+
 // The refused-sharing answer the user actually reads is the server's error
 // body, so assert it reaches stdout before the exit code is chosen.
 test "a refused visibility change prints the server error body" {

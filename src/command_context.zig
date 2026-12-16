@@ -133,6 +133,16 @@ pub const Context = struct {
         defer response.deinit();
         try self.finish(&response);
     }
+
+    pub fn fetchWithToken(self: *const Context, token: []const u8, method: std.http.Method, path: []const u8, body: ?[]const u8) !http.Response {
+        if (token.len == 0) return error.NoToken;
+        var response = if (self.request_recorder) |recorder| try recorder.fetch(method, path, body) else try http.requestWithToken(self.client, self.allocator, self.cfg.api_url, token, method, path, body);
+        if (!output.responseReportsFailure(self.allocator, response.body)) return response;
+        defer response.deinit();
+        if (self.request_recorder != null) return error.CommandFailed;
+        try output.finish(&response);
+        return error.ApiFailure;
+    }
 };
 
 pub fn int(value: []const u8, label: []const u8) !i64 {
