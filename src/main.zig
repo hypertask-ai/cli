@@ -47,10 +47,11 @@ fn run() !void {
 
     const root = parsed.positional[0];
     const needs_no_token = std.mem.eql(u8, root, "capabilities") or std.mem.eql(u8, root, "commands") or std.mem.eql(u8, root, "login") or std.mem.eql(u8, root, "status") or std.mem.eql(u8, root, "update") or std.mem.eql(u8, root, "agents");
+    const api_url = parsed.get("api-url") orelse parsed.get("base-url");
     var cfg = if (needs_no_token)
-        try config.loadAllowingEmptyToken(allocator, parsed.get("token"), parsed.get("api-url"), parsed.get("management-key"))
+        try config.loadAllowingEmptyToken(allocator, parsed.get("token"), api_url, parsed.get("management-key"))
     else
-        try config.load(allocator, parsed.get("token"), parsed.get("api-url"), parsed.get("management-key"));
+        try config.load(allocator, parsed.get("token"), api_url, parsed.get("management-key"));
     defer cfg.deinit();
     const device_login = std.mem.eql(u8, root, "login") and (parsed.has("code") or !parsed.has("token"));
     errdefer |err| if (!device_login) error_reports.report(allocator, &parsed, &cfg, err, version);
