@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Drive any compiled hypertask binary (Zig or Rust) in a throwaway HOME and save redacted proof."""
+import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+STUB_TOKEN = "e30.e30.cli-verify-stub-secret"
+BAD_TOKEN = "e30.e30.cli-verify-bad-secret"
+SECRETS = [STUB_TOKEN, BAD_TOKEN, *filter(None, map(os.environ.get, ("HT_TOKEN", "HYPERTASKS_JWT_TOKEN", "HYPERTASK_QA_TOKEN")))]
+TASK = {"id": 9001, "ticketNumber": "VRFY-7", "title": "Verify stub task", "projectId": 4242, "section": "Doing"}
+STUB = {  # path -> body; any other path is 404 and any write is 405, so a pass means the CLI read these
+    "/mcp/hello": {"success": True, "user": {"displayName": "Verify Bot"}},
+    "/mcp/user/context": {"success": True, "user": {"displayName": "Verify Bot"}, "teams": []},
+    "/mcp/projects": {"success": True, "projects": [{"id": 4242, "title": "Verify Board"}], "total": 1},
+    "/mcp/projects/4242/manifest": {"success": True, "projectId": 4242, "sections": [{"id": 1, "title": "Verify Manifest Column"}]},
+    "/mcp/projects/4242/sections": {"sections": [{"id": 1, "section_title": "Verify Section Column"}]},
+    "/mcp/projects/4242/labels": {"success": True, "labels": [{"id": "lbl-1", "name": "verify-label"}]},
+    "/mcp/view": {"success": True, "views": [{"id": 77, "name": "Verify view"}], "total": 1},
+    "/mcp/tasks": {"success": True, "tasks": [TASK], "total": 1},
+    "/mcp/comments": {"success": True, "comments": [{"id": 31337, "text": "verify stub comment"}], "total": 1},
+}
+QUERY = {"/mcp/view": ("projectId=4242",), "/mcp/comments": ("ticket_number=VRFY-7",),
+         "/mcp/tasks": ("project_id=4242", "ticket_number=VRFY-7")}  # a wrong query key is a 400
+REQUIRED_COMMANDS = {"capabilities", "login", "status", "project", "task", "comment", "view"}
+
+class Stub(BaseHTTPRequestHandler):
+    seen = []
+
+    def do_GET(self):
+        url = urlsplit(self.path)
+        path = url.path.removeprefix("/api")
+        self.seen.append(f"{self.command} {path}?{url.query}".rstrip("?"))
+        body, code = STUB.get(path), 200
+        if self.headers.get("Authorization") != f"Bearer {STUB_TOKEN}":
+            body, code = {"success": False, "error": "Unauthorized"}, 401
+        elif self.command != "GET":
+            body, code = {"success": False, "error": "cli-verify stub is read-only"}, 405
+        elif body is None:
+            body, code = {"success": False, "error": f"cli-verify stub has no route {path}"}, 404
+        elif path in QUERY and not any(q in url.query.split("&") for q in QUERY[path]):
+            body, code = {"success": False, "error": f"cli-verify stub needs {QUERY[path]}"}, 400
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_POST = do_PUT = do_PATCH = do_DELETE = do_GET
+    log_message = lambda self, *args: None
+
+def redact(text):
+    for secret in SECRETS:
+        text = text.replace(secret, "[REDACTED]")
+    return re.sub(r"(Bearer\s+|eyJ)[\w.-]+", "[REDACTED]", text)
+
+class Run:
+    def __init__(self, binary, home, api_url, token):
+        self.binary, self.home, self.api_url, self.token, self.steps = binary, home, api_url, token, []
+
+    def cli(self, name, argv, code=0, token=True, json_out=True, want=None):
+        env = {"HOME": self.home, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HYPERTASK_NO_ERROR_REPORTS": "1",
+               "HYPERTASKS_API_URL": self.api_url}
+        if token:
+            env.update(HYPERTASKS_JWT_TOKEN=token if isinstance(token, str) else self.token or "")
+        step = {"name": name, "argv": ["hypertask", *argv], "exit": None, "problems": []}
+        self.steps.append(step)
+        try:
+            proc = subprocess.run([self.binary, *argv], env=env, capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            step["problems"].append(f"could not run: {error}")
+            return None, ""
+        step.update(exit=proc.returncode, stdout=proc.stdout[:3000], stderr=proc.stderr[:1500])
+        self.expect(proc.returncode == code, f"exit {proc.returncode}, expected {code}")
+        self.expect(code == 0 or proc.stderr.strip(), "failure printed nothing on stderr")
+        self.expect(not want or self.token != STUB_TOKEN or want in proc.stdout, f"stdout lacks stub value {want!r}")
+        doc = None
+        if json_out:
+            try:
+                doc = json.loads(proc.stdout)
+            except ValueError:
+                self.expect(False, "stdout is not one JSON document")
+        return doc, proc.stdout + proc.stderr
+
+    def expect(self, condition, problem):
+        if not condition:
+            self.steps[-1]["problems"].append(problem)
+        return condition
+
+def first(doc, key, field):
+    rows = doc.get(key) if isinstance(doc, dict) else None
+    return rows[0].get(field) if isinstance(rows, list) and rows and isinstance(rows[0], dict) else None
+
+def doctor(run):
+    _, out = run.cli("version", ["--version"], token=None, json_out=False)
+    run.expect(re.match(r"hypertask \d+\.\d+\.\d+", out), "--version does not start with 'hypertask X.Y.Z'")
+    run.cli("help", ["--help"], token=None, json_out=False)
+    caps, _ = run.cli("capabilities", ["capabilities", "--json"], token=None)
+    run.expect(caps and caps.get("commands"), "capabilities --json has no commands")
+    status, _ = run.cli("status", ["status", "--json"])
+    run.expect(status and status.get("authenticated") is True, "status --json is not authenticated")
+    return {"version": out.strip()[:80], "commands": len((caps or {}).get("commands") or [])}
+
+def parity_discovery(run):
+    run.cli("version", ["--version"], token=None, json_out=False)
+    for name, argv in (("capabilities", ["capabilities", "--json"]), ("commands", ["commands", "--json"])):
+        caps, _ = run.cli(name, argv, token=None)
+        names = {c.get("name") for c in (caps or {}).get("commands") or []}
+        run.expect(REQUIRED_COMMANDS <= names, f"missing commands {sorted(REQUIRED_COMMANDS - names)}")
+        run.expect(caps and "urlFormats" in caps, "no urlFormats")
+    _, out = run.cli("help-no-token", ["--help"], token=None, json_out=False)
+    run.expect("token is missing" not in out, "--help asked for a token")
+    _, out = run.cli("unknown-command", ["bogus-command"], code=1, token=None, json_out=False)
+    run.expect(out.startswith("unknown command: bogus-command"), "unknown command left stdout non-empty or unnamed")
+    _, out = run.cli("no-token", ["task", "list", "--json"], code=2, token=None, json_out=False)
+    run.expect("https://app.hypertask.ai/agents" in out, "missing-token error does not point at /agents")
+
+def auth_context(run):
+    doc, _ = run.cli("status-no-token", ["status", "--json"], code=2, token=None)
+    run.expect(doc and doc.get("status") == "missing_token", "status is not missing_token")
+    run.expect(doc and str(doc.get("configPath", "")).startswith(run.home), "configPath is outside the temp HOME")
+    doc, _ = run.cli("status-bad-token", ["status", "--json"], code=4, token=BAD_TOKEN)
+    run.expect(doc and doc.get("status") == "invalid_token", "status is not invalid_token")
+    doc, _ = run.cli("status", ["status", "--json"])
+    run.expect(doc and doc.get("authenticated") is True, "status is not authenticated")
+    doc, _ = run.cli("context", ["context", "--json"])
+    run.expect(doc and isinstance(doc.get("projects"), list) and "urlFormats" in doc, "context lacks projects or urlFormats")
+    run.expect(not os.path.exists(os.path.join(run.home, ".hypertask", "config.json")), "an env token was written to disk")
+
+def first_project(run):
+    doc, _ = run.cli("project-list", ["project", "list", "--json"])
+    project = first(doc, "projects", "id")
+    run.expect(project is not None, "no project visible to this token")
+    return str(project) if project is not None else None
+
+def tasks_comments(run):
+    project = first_project(run)
+    doc, _ = run.cli("task-list", ["task", "list", "--project", project or "0", "--limit", "5", "--json"])
+    ticket = first(doc, "tasks", "ticketNumber")
+    if not run.expect(ticket, "task list returned no ticketNumber"):
+        return
+    _, out = run.cli("task-get", ["task", "get", ticket, "--json"])
+    run.expect(ticket in out, f"task get does not return {ticket}")
+    doc, _ = run.cli("comment-list", ["comment", "list", ticket, "--json"], want="verify stub comment")
+    run.expect(doc and isinstance(doc.get("comments"), list), "comment list has no comments array")
+
+def boards_views(run):
+    project = first_project(run) or "0"
+    for name, argv, want in (("manifest", ["project", "manifest"], "Verify Manifest Column"),
+                             ("sections", ["project", "sections"], "Verify Section Column"),
+                             ("labels", ["labels", "list"], "verify-label"), ("views", ["view", "list"], "Verify view")):
+        run.cli(name, [*argv, "--project", project, "--json"], want=want)
+
+AREAS = {"parity-discovery": parity_discovery, "auth-context": auth_context,
+         "tasks-comments": tasks_comments, "boards-views": boards_views}
+
+def main():
+    ap = argparse.ArgumentParser(prog="cli-verify", description=__doc__)
+    ap.add_argument("command", choices=["doctor", "drive"])
+    ap.add_argument("area", nargs="?", choices=sorted(AREAS))
+    ap.add_argument("--bin", required=True, help="hypertask binary to drive: Zig, Rust, release or branch build")
+    target = ap.add_mutually_exclusive_group()
+    target.add_argument("--api-url", help="live API; token from HYPERTASK_QA_TOKEN or HYPERTASKS_JWT_TOKEN")
+    target.add_argument("--stub", action="store_true", help="loopback stub on 127.0.0.1 (default)")
+    ap.add_argument("--out", help="evidence directory; survives cleanup")
+    args = ap.parse_args()
+    if (args.command == "drive") != bool(args.area):
+        ap.error("drive takes exactly one area; doctor takes none")
+    binary, name = os.path.abspath(args.bin), args.area or "doctor"
+    result = {"command": f"{args.command} {args.area or ''}".strip(), "ok": False, "binary": binary,
+              "target": args.api_url or "stub", "data": None, "evidence": None, "error": None}
+    home, server, run = tempfile.mkdtemp(prefix="cli-verify-home-"), None, None
+    try:
+        if args.api_url:
+            token = os.environ.get("HYPERTASK_QA_TOKEN") or os.environ.get("HYPERTASKS_JWT_TOKEN")
+            SECRETS.append(token or STUB_TOKEN)
+            url = args.api_url
+        else:
+            server = ThreadingHTTPServer(("127.0.0.1", 0), Stub)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            url, token = f"http://127.0.0.1:{server.server_port}/api", STUB_TOKEN
+        if not (os.path.isfile(binary) and os.access(binary, os.X_OK)):
+            raise RuntimeError(f"not an executable file: {binary}")
+        run = Run(binary, home, url, token)
+        extra = doctor(run) if args.command == "doctor" else AREAS[args.area](run)
+        with open(binary, "rb") as handle:
+            sha = hashlib.sha256(handle.read()).hexdigest()
+        failed = [f"{s['name']}: {p}" for s in run.steps for p in s["problems"]]
+        result.update(ok=not failed, error="; ".join(failed) or None, data={"sha256": sha, **(extra or {}),
+                      "steps": [{k: s[k] for k in ("name", "exit", "problems")} for s in run.steps]})
+    except Exception as error:
+        result["error"] = f"{type(error).__name__}: {error}"
+    finally:
+        if server:
+            server.shutdown(), server.server_close()
+        shutil.rmtree(home, ignore_errors=True)
+    if args.out:
+        os.makedirs(args.out, exist_ok=True)
+        result["evidence"] = os.path.abspath(os.path.join(args.out, f"{name}.json"))
+        proof = {**result, "steps": run.steps if run else [], "stub_requests": Stub.seen, "home_removed": not os.path.exists(home)}
+        with open(result["evidence"], "w") as handle:
+            handle.write(redact(json.dumps(proof, indent=2)) + "\n")
+    print(redact(json.dumps(result)))
+    return 0 if result["ok"] else 1
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,4 +1,4 @@
-# Discovery and capabilities
+# Parity and discovery
 
 Before any token exists, a user or a newly installed agent asks the binary what it is and what it can do. Version, capability catalogue, help and an unknown command all have to work with no credential and no network.
 
@@ -18,15 +18,18 @@ Before any token exists, a user or a newly installed agent asks the binary what 
 
 Requires artifact: any released build, 0.2.68 or later.
 
-## Driving it with the shipped binary
+## Driving it with cli-verify
+
+`cli-verify drive parity-discovery --bin "$HYPERTASK_BIN" --out "$EVIDENCE_DIR"` runs every journey below with no token and no network, and saves `parity-discovery.json`. Run it against the Zig and the Rust binary; both must pass unchanged. The by-hand journeys follow.
+
 
 Preconditions:
 
-- `export FEATURE=discovery-and-capabilities` before the first drive, so evidence lands in `$EVIDENCE_DIR/discovery-and-capabilities/`.
-- The doctor in `../SKILL.md` printed a `hypertask ... (zig)` version and a command count above 20.
+- `export FEATURE=parity-discovery` before the first drive, so evidence lands in `$EVIDENCE_DIR/parity-discovery/`.
+- The doctor in `../SKILL.md` printed a `hypertask X.Y.Z` version and a command count above 20.
 - `$VERIFY_HOME` has no `.hypertask/config.json`.
 
-- **Version.** Run `drive version --version`. `$EVIDENCE_DIR/discovery-and-capabilities/version.exit` reads `exit=0` and `version.stdout` matches one line of `hypertask <major>.<minor>.<patch> (zig)`. When the artifact is the branch build, that version equals `repo_version` in `doctor.txt`.
+- **Version.** Run `drive version --version`. `$EVIDENCE_DIR/parity-discovery/version.exit` reads `exit=0` and `version.stdout` matches one line of `hypertask <major>.<minor>.<patch>` followed by the implementation, such as `(zig)`. When the artifact is the branch build, that version equals `repo_version` in `doctor.txt`.
 - **Catalogue.** Run `drive capabilities-json capabilities --json`. Exit 0, and the stdout parses as JSON with `name` equal to `hypertask`, `commands` containing at least `capabilities`, `login`, `status`, `task` and `project`, and a `urlFormats` member.
 - **Help without a token.** Run `drive help-no-token --help`. Exit 0, stdout contains `capabilities --json`, and `help-no-token.stderr` does not contain `authentication token is missing`.
 - **Unknown command.** Run `drive unknown-command bogus-command`. Exit 1. The first line of `unknown-command.stderr` is `unknown command: bogus-command`, a `valid commands:` line follows, and stdout is empty.

@@ -6,7 +6,7 @@ This directory is the maintained source for proving the shipped `hypertask` bina
 
 - An artifact exists at `$HYPERTASK_BIN`, by default the fleet destination `~/.local/bin/hypertask`. Its `sha256sum` is saved in `$EVIDENCE_DIR/artifact.sha256`.
 - `HOME="$VERIFY_HOME"` is a fresh directory inside `$EVIDENCE_DIR`. No token, no `~/.hypertask/config.json` and no `HT_TOKEN` from the host reaches a drive.
-- `python3` 3.8 or later is on `PATH` for the JSON assertions and the loopback login stub.
+- `python3` 3.9 or later is on `PATH` for the JSON assertions and the loopback login stub.
 - Network journeys reach `https://api.hypertask.ai/api`. The device login journey uses only `127.0.0.1`.
 - No `zig build` and no `zig build test` anywhere in a verification run. This repo compiles on GitHub-hosted CI; the VPS runs the released binary.
 
@@ -28,11 +28,12 @@ This directory is the maintained source for proving the shipped `hypertask` bina
 
 ## Feature entry contract
 
-Each feature file opens with an H1 and one paragraph of user-visible behaviour, then exactly four H2 sections in this order: `Sub-features`, `How to get to it (user POV)`, `Driving it with the shipped binary`, `Gotchas`. The driving section starts with `Preconditions:` and pairs each user action with an exact command and an observable result.
+Each feature file opens with an H1 and one paragraph of user-visible behaviour, then exactly four H2 sections in this order: `Sub-features`, `How to get to it (user POV)`, `Driving it with cli-verify`, `Gotchas`. `fleet-install.md` drives scripts, not the binary, so its third H2 is `Driving it with the shipped binary`. The driving section names its `cli-verify` area first, then `Preconditions:` for the by-hand journeys, and pairs each user action with an exact command and an observable result.
 
 ## Features
 
-- [Discovery and capabilities](./discovery-and-capabilities.md) covers `--version`, the capability catalogue, help without a token, and the unknown-command contract.
-- [Auth and status](./auth-and-status.md) covers browser login, `--json` and `--code` login, saved-token login, `status --json`, and the loopback approval stub.
-- [Board and tasks](./board-and-tasks.md) covers read-only board reads: project manifest, task list, task get, task search.
+- [Parity and discovery](./parity-discovery.md) covers `--version`, the capability catalogue, help without a token, and the unknown-command and missing-token contracts.
+- [Auth and context](./auth-context.md) covers `status --json` in every token state, `context --json`, login, and the loopback approval stub.
+- [Tasks and comments](./tasks-comments.md) covers read-only ticket reads: task list, task get, task search, comment list.
+- [Boards and views](./boards-views.md) covers board reads: manifest, sections, labels, saved views.
 - [Fleet install](./fleet-install.md) covers the fleet installer, the release pull timer, and dry-run safety.
