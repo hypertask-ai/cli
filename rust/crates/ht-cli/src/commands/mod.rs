@@ -219,7 +219,7 @@ mod tests {
         assert_eq!(both("", "4242").resolve().unwrap().get().get(), 4242);
         assert!(both("15", "16").resolve().is_err() && both("", "").resolve().is_err());
         assert_eq!(option_list(&["a, b".into(), " ,c".into()]), ["a", "b", "c"]);
-        assert!(option_list(&[",".into()]).is_empty());
+        assert_eq!(option_list(&[",".into()]), Vec::<String>::new());
         assert_eq!(positive("7", "after").unwrap(), 7);
         assert!(positive("0", "after").is_err() && positive("x", "after").is_err());
     }

@@ -417,8 +417,8 @@ mod tests {
             (&["github", "15"], "/mcp/projects/15/github"),
         ];
         for (args, path) in cases {
-            let argv = [&["hypertask", "project"][..], args].concat();
-            assert_eq!(request(&argv), ("GET".into(), path.into(), None), "{args:?}");
+            let full = [&["hypertask", "project"][..], args].concat();
+            assert_eq!(request(&full), ("GET".into(), path.into(), None), "{args:?}");
         }
         let (result, calls) = run(&["hypertask", "project", "manifest", "15", "--project", "16"], &[]);
         assert_eq!((result.unwrap_err().exit_code(), calls.len()), (2, 0));
@@ -476,8 +476,8 @@ mod tests {
             ),
         ];
         for (args, method, path, body) in cases {
-            let argv = [&["hypertask", "project"][..], args].concat();
-            assert_eq!(request(&argv), (method.into(), path.into(), Some(body)), "{args:?}");
+            let full = [&["hypertask", "project"][..], args].concat();
+            assert_eq!(request(&full), (method.into(), path.into(), Some(body)), "{args:?}");
         }
         let cleared = request(&["hypertask", "project", "playbook", "15", "--clear"]);
         assert_eq!(cleared.2, Some(json!({})));
