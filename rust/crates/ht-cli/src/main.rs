@@ -118,7 +118,7 @@ fn main() -> ExitCode {
         Command::Search(args) => commands::task::list::search(&api, &args).map(|reply| render(&reply)),
         Command::Comment { command } => commands::comment::run(&api, &command, cli.json),
         Command::Activity { command } => commands::comment::run_activity(&api, &command, cli.json),
-        Command::Blockers(args) => commands::blockers::run(&api, &args, cli.json),
+        Command::Blockers(args) => commands::blockers::run(&api, &args).map(|reply| render(&reply)),
     };
     match result {
         Ok(output) => {
