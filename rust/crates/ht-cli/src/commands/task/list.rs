@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use clap::Args;
 use ht_core::query::encode;
 use ht_core::{Api, CliError, Query};
@@ -118,10 +120,10 @@ fn all_pages(api: &dyn Api, base: &str, statuses: &[&str]) -> Result<Value, CliE
         loop {
             let mut path = base.to_owned();
             if !status.is_empty() {
-                path.push_str(&format!("&status={status}"));
+                let _ = write!(path, "&status={status}");
             }
             if let Some(cursor) = &cursor {
-                path.push_str(&format!("&cursor={}", encode(cursor)));
+                let _ = write!(path, "&cursor={}", encode(cursor));
             }
             let mut page = api.get(&path)?;
             let rows = page["tasks"].as_array_mut().ok_or_else(|| invalid("the task page has no tasks array"))?;

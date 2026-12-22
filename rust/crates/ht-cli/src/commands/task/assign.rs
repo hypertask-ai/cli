@@ -350,7 +350,7 @@ fn is_agent_id(value: &str) -> bool {
 mod tests {
     use serde_json::json;
 
-    use super::super::tests::{Sent, get, last, post, refused, run, sent};
+    use super::super::tests::{Case, Sent, get, last, post, refused, run, sent};
 
     const FOUND: &str = r#"{"tasks":[{"id":38870,"projectId":15,"ticketNumber":"HTPR-6136"}]}"#;
     const MEMBERS: &str = r#"{"success":true,"members":[{"id":6,"displayName":"Valentin Yeo"},{"id":"agent-1","displayName":"Runner 3"}]}"#;
@@ -362,7 +362,7 @@ mod tests {
 
     #[test]
     fn assign_sends_self_users_and_agents() {
-        let cases: [(&[&str], &[(u16, &str)], serde_json::Value); 5] = [
+        let cases: [Case<serde_json::Value>; 5] = [
             (
                 &["assign", "HTPR-6136", "--self"],
                 &[],
@@ -402,7 +402,7 @@ mod tests {
     fn assign_refuses_unclear_people_before_writing() {
         let twins =
             r#"{"members":[{"id":"agent-1","displayName":"Runner 3"},{"id":"agent-2","displayName":"runner 3"}]}"#;
-        let cases: [(&[&str], &[(u16, &str)], usize); 8] = [
+        let cases: [Case<usize>; 8] = [
             (&["assign", "HTPR-6136", "--agent", "No Such Agent"], &[(200, FOUND), (200, MEMBERS)], 2),
             (&["assign", "HTPR-6136", "--agent", "Runner 3"], &[(200, FOUND), (200, twins)], 2),
             (&["assign", "HTPR-6136", "--agent", "Valentin Yeo"], &[(200, FOUND), (200, MEMBERS)], 2),

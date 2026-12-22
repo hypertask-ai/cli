@@ -260,6 +260,7 @@ pub mod tests {
     use crate::{Cli, Command};
 
     pub type Sent = (String, String, Option<Value>);
+    pub type Case<'a, T> = (&'a [&'a str], &'a [(u16, &'a str)], T);
 
     pub fn run(args: &[&str], replies: &[(u16, &str)]) -> (Result<Value, ht_core::CliError>, Vec<Sent>) {
         let api = FakeApi::new(replies);

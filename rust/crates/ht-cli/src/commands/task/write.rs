@@ -462,7 +462,7 @@ fn readback_shows(reply: &Value, task_id: i64, section: i64) -> bool {
 mod tests {
     use serde_json::json;
 
-    use super::super::tests::{get, last, post, refused, run, sent};
+    use super::super::tests::{Case, get, last, post, refused, run, sent};
 
     const TASK: &str = r#"{"tasks":[{"id":35007,"projectId":15}]}"#;
 
@@ -552,7 +552,7 @@ mod tests {
 
     #[test]
     fn update_sends_fields_and_label_edits() {
-        let cases: [(&[&str], &[(u16, &str)], serde_json::Value); 6] = [
+        let cases: [Case<serde_json::Value>; 6] = [
             (
                 &["update", "HTPR-5899", "--pull-request", "https://github.com/hypertask-ai/hypertask/pull/149"],
                 &[],
