@@ -108,12 +108,11 @@ fn create_from_prompt(api: &dyn Api, args: &WriteArgs) -> Result<Value, CliError
 
 fn write(api: &dyn Api, args: &WriteArgs) -> Result<Value, CliError> {
     let mode = writer_mode(args.mode.as_deref().unwrap_or("task-writer"))?;
-    let context = match &args.task {
-        Some(ticket) => task_context(api, ticket, args.project.as_deref())?,
-        None => {
-            let project = board_id(args.project.as_deref())?;
-            TaskContext { id: None, project, title: String::new(), description: String::new() }
-        }
+    let context = if let Some(ticket) = &args.task {
+        task_context(api, ticket, args.project.as_deref())?
+    } else {
+        let project = board_id(args.project.as_deref())?;
+        TaskContext { id: None, project, title: String::new(), description: String::new() }
     };
     let apply_to = match (args.apply, context.id) {
         (true, None) => return Err(missing("--task <ticket> for --apply")),
