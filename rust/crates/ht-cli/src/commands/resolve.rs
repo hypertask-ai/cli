@@ -2,7 +2,7 @@
 use ht_core::http::decode;
 use ht_core::ids::BoardId;
 use ht_core::{Api, CliError, Method, Query};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::{positive, usage};
 
@@ -23,7 +23,7 @@ fn invalid_response(what: &str) -> CliError {
     CliError::Server(format!("the server reply has no {what}"))
 }
 
-fn access_denied(status: u16, body: &str) -> bool {
+pub fn access_denied(status: u16, body: &str) -> bool {
     let reply: Value = serde_json::from_str(body).unwrap_or_default();
     status == 403
         || ["error", "message"].iter().filter_map(|field| reply[field].as_str()).any(|message| {
@@ -51,6 +51,12 @@ pub fn section_id(api: &dyn Api, board: &BoardId, value: &str) -> Result<u64, Cl
     }
     let titles: Vec<&str> = columns.map(|(title, _)| title).collect();
     Err(CliError::NotFound(format!("section not found: {value}; sections on this board: {}", titles.join(", "))))
+}
+
+pub fn identifier<'a>(positional: Option<&'a str>, flag: Option<&'a str>) -> Result<&'a str, CliError> {
+    positional
+        .or(flag)
+        .ok_or_else(|| usage("required argument: ticket-or-task-id (or --task / --ticket <id-or-ticket>)"))
 }
 
 /// How a task was named: a ticket link, `id:<n>`, bare digits or a ticket key.
@@ -113,6 +119,37 @@ impl TaskRef {
         }
         Ok(())
     }
+
+    pub fn add_body(&self, body: &mut Map<String, Value>, project: Option<&str>) -> Result<(), CliError> {
+        match self {
+            Self::Link { project: linked, number } => {
+                if project.is_some_and(|project| project != linked) {
+                    return Err(usage("--project and the ticket link name different boards"));
+                }
+                body.insert("unique_index".into(), positive(number, "ticket")?.into());
+                body.insert("project_id".into(), positive(linked, "project")?.into());
+            }
+            Self::Internal(id) => {
+                body.insert("task_id".into(), positive(id, "task-id")?.into());
+            }
+            Self::Bare(number) => match project {
+                Some(project) => {
+                    body.insert("unique_index".into(), positive(number, "ticket")?.into());
+                    body.insert("project_id".into(), positive(project, "project")?.into());
+                }
+                None => {
+                    body.insert("task_id".into(), positive(number, "task-id")?.into());
+                }
+            },
+            Self::Ticket(ticket) => {
+                body.insert("ticket_number".into(), ticket.clone().into());
+                if let Some(project) = project {
+                    body.insert("project_id".into(), positive(project, "project")?.into());
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// `https://app.hypertask.ai/detail/project-15/8341` gives the board `15` and the ticket number `8341`.
@@ -130,7 +167,7 @@ fn ticket_link(text: &str) -> Option<(&str, &str)> {
 }
 
 /// `htpr-12` becomes `HTPR-12`: a letter, letters, digits or `_`, one dash, then digits.
-fn normalized_ticket(text: &str) -> Option<String> {
+pub fn normalized_ticket(text: &str) -> Option<String> {
     let text = text.trim();
     let (prefix, number) = text.split_once('-')?;
     let prefix_ok = prefix.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -164,21 +201,52 @@ pub fn task(api: &dyn Api, reference: &TaskRef, project: Option<&str>) -> Result
             if let Some(project) = project {
                 return on_board(api, number, project);
             }
-            let found = fetch(api, "task_id", number, None)?.ok_or_else(|| {
-                CliError::NotFound(format!(
-                    "no task has id {number}. A bare number is a task id on any board; pass the ticket key, or --project with the board, when it is a ticket number"
-                ))
-            })?;
-            eprintln!(
-                "{number} is task id {}: {} on {}. A bare number is an internal id on any board; pass the ticket number, or --project with the board, when the board matters",
-                found.id,
-                found.ticket_number.as_deref().unwrap_or("an untitled task"),
-                found.board.as_deref().unwrap_or("a board the token can see"),
-            );
+            let found = fetch(api, "task_id", number, None)?.ok_or_else(|| CliError::NotFound(miss_note(number)))?;
+            eprintln!("{}", note(number, found.id, found.ticket_number.as_deref(), found.board.as_deref()));
             Ok(found)
         }
         TaskRef::Ticket(ticket) => fetch(api, "ticket_number", ticket, project)?.ok_or_else(not_found),
     }
+}
+
+fn note(number: &str, id: i64, ticket: Option<&str>, board: Option<&str>) -> String {
+    format!(
+        "{number} is task id {id}: {} on {}. A bare number is an internal id on any board; pass the ticket number, or --project with the board, when the board matters",
+        ticket.unwrap_or("an untitled task"),
+        board.unwrap_or("a board the token can see"),
+    )
+}
+
+pub fn miss_note(number: &str) -> String {
+    format!(
+        "no task has id {number}. A bare number is a task id on any board; pass the ticket key, or --project with the board, when it is a ticket number"
+    )
+}
+
+pub fn read_note(number: &str, reply: &Value) -> Option<String> {
+    match reply["tasks"].as_array() {
+        Some(tasks) if tasks.is_empty() => Some(miss_note(number)),
+        Some(tasks) => {
+            let row = &tasks[0];
+            Some(note(number, integer_field(row, "id")?, row["ticketNumber"].as_str(), row["boardTitle"].as_str()))
+        }
+        None => reply["error"].as_str().filter(|error| error.contains("not found")).map(|_| miss_note(number)),
+    }
+}
+
+pub fn refuse_bare_write(api: &dyn Api, reference: &TaskRef, project: Option<&str>) -> Result<(), CliError> {
+    let TaskRef::Bare(number) = reference else { return Ok(()) };
+    if project.is_some() {
+        return Ok(());
+    }
+    let Ok(Some(found)) = fetch(api, "task_id", number, None) else { return Ok(()) };
+    Err(usage(format!(
+        "nothing was written: {number} is task id {}: {} on {}. Pass the ticket number to write to the ticket, or id:{} to write to that task",
+        found.id,
+        found.ticket_number.as_deref().unwrap_or("an unnamed task"),
+        found.board.as_deref().unwrap_or("another board"),
+        found.id
+    )))
 }
 
 /// A bare number on a named board: the board index and the internal id must not name two different tasks.

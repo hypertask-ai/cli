@@ -21,6 +21,11 @@ impl CliError {
         self.parts().0
     }
 
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        self.parts().1
+    }
+
     /// The Zig CLI's `hypertask: <message>` line, or one JSON object for `--json`.
     #[must_use]
     pub fn render(&self, json: bool) -> String {
