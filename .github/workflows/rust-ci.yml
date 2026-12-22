@@ -1,0 +1,37 @@
+name: Rust CI
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: rust-ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            rust/target
+          key: rust-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: rust-${{ runner.os }}-
+      - run: cargo fmt --manifest-path rust/Cargo.toml --all --check
+      - run: cargo clippy --manifest-path rust/Cargo.toml --all-targets --locked -- -D warnings
+      - run: cargo test --manifest-path rust/Cargo.toml --all-targets --locked
+      - run: cargo build --manifest-path rust/Cargo.toml --release --locked
+      - name: Check binary runs on baseline x86_64
+        run: |
+          objdump -d rust/target/release/hypertask > "$RUNNER_TEMP/hypertask-rust.disassembly"
+          if grep -q '%zmm' "$RUNNER_TEMP/hypertask-rust.disassembly"; then echo "::error::AVX-512 registers in the Rust binary; baseline x86_64 is required"; exit 1; fi
+      - name: Smoke test release CLI
+        run: |
+          rust/target/release/hypertask capabilities --json | cmp - src/capabilities.json
+          code=0; HOME="$RUNNER_TEMP" rust/target/release/hypertask status || code=$?; test "$code" -eq 2

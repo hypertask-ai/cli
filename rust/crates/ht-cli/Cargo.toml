@@ -1,0 +1,17 @@
+[package]
+name = "ht-cli"
+version = "0.2.71"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "hypertask"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+ht-core = { path = "../ht-core" }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[lints]
+workspace = true
