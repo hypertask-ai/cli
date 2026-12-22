@@ -1,0 +1,226 @@
+//! Board-structure commands: `project`, `section`, `labels`, `fields` and `view`.
+pub mod fields;
+pub mod labels;
+pub mod project;
+pub mod resolve;
+pub mod section;
+pub mod view;
+
+use std::cell::OnceCell;
+
+use clap::Args;
+use ht_core::ids::BoardId;
+use ht_core::{Api, ApiClient, CliError, Config, Method, Query};
+use serde_json::Value;
+
+/// Builds the API client on the first request, so bad input is reported before a missing token.
+pub struct LazyClient<'a> {
+    config: &'a Config,
+    client: OnceCell<ApiClient>,
+}
+
+impl<'a> LazyClient<'a> {
+    #[must_use]
+    pub fn new(config: &'a Config) -> Self {
+        Self { config, client: OnceCell::new() }
+    }
+
+    fn client(&self) -> Result<&ApiClient, CliError> {
+        if let Some(client) = self.client.get() {
+            return Ok(client);
+        }
+        let token = self.config.require_token()?.clone();
+        Ok(self.client.get_or_init(|| ApiClient::new(&self.config.api_url, token)))
+    }
+}
+
+impl Api for LazyClient<'_> {
+    fn request(&self, method: Method, path: &str, body: Option<&Value>) -> Result<(u16, String), CliError> {
+        self.client()?.request(method, path, body)
+    }
+}
+
+/// The text a command prints: the JSON reply, or nothing for an empty success.
+#[must_use]
+pub fn render(value: &Value) -> String {
+    if value.is_null() { String::new() } else { value.to_string() }
+}
+
+pub fn usage(message: impl Into<String>) -> CliError {
+    CliError::Usage(message.into())
+}
+
+pub fn missing(what: &str) -> CliError {
+    usage(format!("required command input is missing: {what}"))
+}
+
+pub fn board(text: &str) -> Result<BoardId, CliError> {
+    BoardId::parse(text)
+}
+
+/// A positive integer, like the Zig CLI's `positiveInt`.
+pub fn positive(text: &str, label: &str) -> Result<u64, CliError> {
+    text.trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|value| *value > 0)
+        .ok_or_else(|| usage(format!("{label} must be a positive integer")))
+}
+
+/// Repeated, comma-separated values flattened into one list, blanks dropped.
+#[must_use]
+pub fn option_list(values: &[String]) -> Vec<String> {
+    values
+        .iter()
+        .flat_map(|value| value.split(','))
+        .map(|piece| piece.trim_matches([' ', '\t', '\r', '\n']))
+        .filter(|piece| !piece.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A board named as `--project <id>` or as the positional id; naming two different boards is an error.
+#[derive(Args, Debug)]
+pub struct BoardArg {
+    #[arg(value_name = "project-id", help = "Project ID")]
+    positional: Option<String>,
+    #[arg(long, value_name = "id", help = "Project ID")]
+    project: Option<String>,
+}
+
+impl BoardArg {
+    pub fn resolve(&self) -> Result<BoardId, CliError> {
+        if matches!((&self.project, &self.positional), (Some(flag), Some(positional)) if flag != positional) {
+            return Err(usage("--project and the positional project id disagree"));
+        }
+        board(self.project.as_deref().or(self.positional.as_deref()).ok_or_else(|| missing("--project <id>"))?)
+    }
+}
+
+/// The shared list flags: `--query`, `--filter`, `--sort`, `--fields`, `--limit`, `--cursor`.
+#[derive(Args, Debug, Default)]
+pub struct ListArgs {
+    #[arg(long, allow_hyphen_values = true, value_name = "text", help = "Free-text search")]
+    query: Option<String>,
+    #[arg(
+        long,
+        value_name = "key=value",
+        help = "Structured filter (repeatable). Keys: section, label, assignee, status, updated_since, has_pr"
+    )]
+    filter: Vec<String>,
+    #[arg(long, value_name = "field", help = "Sort as field or field:asc|desc")]
+    sort: Option<String>,
+    #[arg(long, value_name = "names", help = "Comma-separated projection, for example title,url")]
+    fields: Option<String>,
+    #[arg(long, value_name = "n", help = "Maximum rows to return")]
+    pub limit: Option<String>,
+    #[arg(long, value_name = "token", help = "Opaque cursor from the previous page")]
+    cursor: Option<String>,
+}
+
+impl ListArgs {
+    /// Appends the flags in the Zig CLI's order. A filter is `key=value` or a raw JSON object.
+    pub fn apply(&self, path: &mut Query) -> Result<(), CliError> {
+        path.add_opt("query", self.query.as_deref())
+            .add_opt("sort", self.sort.as_deref())
+            .add_opt("fields", self.fields.as_deref())
+            .add_opt("limit", self.limit.as_deref())
+            .add_opt("cursor", self.cursor.as_deref());
+        for filter in &self.filter {
+            if filter.starts_with('{') {
+                path.add("filter", filter);
+                continue;
+            }
+            let invalid = || usage(format!("invalid filter {filter:?}: use key=value"));
+            let (key, value) = filter.split_once('=').ok_or_else(invalid)?;
+            if key.is_empty() || value.is_empty() || key.len() > 57 {
+                return Err(invalid());
+            }
+            path.add(&format!("filter.{key}"), value);
+        }
+        Ok(())
+    }
+}
+
+/// An API double that records each request and replays scripted replies, then `{}`.
+#[cfg(test)]
+pub mod fake {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+
+    use ht_core::{Api, CliError, Method};
+    use serde_json::Value;
+
+    pub type Call = (Method, String, Option<Value>);
+
+    #[derive(Default)]
+    pub struct FakeApi {
+        calls: RefCell<Vec<Call>>,
+        replies: RefCell<VecDeque<(u16, String)>>,
+    }
+
+    impl FakeApi {
+        pub fn new(replies: &[(u16, &str)]) -> Self {
+            let replies = replies.iter().map(|&(status, body)| (status, body.to_owned())).collect();
+            Self { calls: RefCell::default(), replies: RefCell::new(replies) }
+        }
+
+        pub fn calls(&self) -> Vec<Call> {
+            self.calls.borrow().clone()
+        }
+
+        /// The method and path of every request, as `GET /mcp/...`.
+        pub fn lines(&self) -> Vec<String> {
+            self.calls.borrow().iter().map(|(method, path, _)| format!("{} {path}", method.as_str())).collect()
+        }
+    }
+
+    impl Api for FakeApi {
+        fn request(&self, method: Method, path: &str, body: Option<&Value>) -> Result<(u16, String), CliError> {
+            self.calls.borrow_mut().push((method, path.to_owned(), body.cloned()));
+            Ok(self.replies.borrow_mut().pop_front().unwrap_or((200, "{}".to_owned())))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ht_core::Query;
+
+    use super::{BoardArg, ListArgs, option_list, positive};
+
+    #[test]
+    fn list_flags_become_query_params_in_zig_order() {
+        let list = ListArgs {
+            query: Some("review".into()),
+            filter: vec!["section=AI Review".into(), "has_pr=red".into()],
+            sort: Some("updatedAt:desc".into()),
+            fields: Some("title,url".into()),
+            limit: Some("20".into()),
+            cursor: Some("abc".into()),
+        };
+        let mut path = Query::new("/mcp/tasks");
+        list.apply(&mut path).unwrap();
+        assert_eq!(
+            path.as_str(),
+            "/mcp/tasks?query=review&sort=updatedAt%3Adesc&fields=title%2Curl&limit=20&cursor=abc&filter.section=AI%20Review&filter.has_pr=red"
+        );
+        let bad = ListArgs { filter: vec!["=x".into()], ..ListArgs::default() };
+        assert_eq!(bad.apply(&mut Query::new("/x")).unwrap_err().exit_code(), 2);
+    }
+
+    #[test]
+    fn boards_option_lists_and_positive_ids() {
+        let both = |positional: &str, project: &str| BoardArg {
+            positional: Some(positional.into()).filter(|v: &String| !v.is_empty()),
+            project: Some(project.into()).filter(|v: &String| !v.is_empty()),
+        };
+        assert_eq!(both("15", "15").resolve().unwrap().get().get(), 15);
+        assert_eq!(both("", "4242").resolve().unwrap().get().get(), 4242);
+        assert!(both("15", "16").resolve().is_err() && both("", "").resolve().is_err());
+        assert_eq!(option_list(&["a, b".into(), " ,c".into()]), ["a", "b", "c"]);
+        assert!(option_list(&[",".into()]).is_empty());
+        assert_eq!(positive("7", "after").unwrap(), 7);
+        assert!(positive("0", "after").is_err() && positive("x", "after").is_err());
+    }
+}

@@ -1,18 +1,27 @@
-//! The native `hypertask` binary: global flags and the first Rust commands.
+//! The native `hypertask` binary: global flags, login checks and the board-structure commands.
+mod commands;
+
 use std::io::{self, Write};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use ht_core::config::{RECOVERY_HINT, config_path};
-use ht_core::{ApiClient, CliError, Config};
+use ht_core::{Api, ApiClient, CliError, Config};
 use serde_json::{Value, json};
+
+use commands::fields::FieldsCommand;
+use commands::labels::LabelsCommand;
+use commands::project::{CreateBoardArgs, ProjectCommand};
+use commands::section::SectionCommand;
+use commands::view::ViewCommand;
+use commands::{LazyClient, render};
 
 const CAPABILITIES: &str = include_str!("../../../../src/capabilities.json");
 const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (rust)");
 
 #[derive(Parser)]
 #[command(name = "hypertask", version = VERSION, about = "CLI tool for HyperTask task management")]
-#[command(arg_required_else_help = true)]
+#[command(arg_required_else_help = true, args_override_self = true)]
 struct Cli {
     #[arg(long, global = true, help = "Display raw output as JSON")]
     json: bool,
@@ -34,16 +43,52 @@ enum Command {
     Status,
     /// Show the signed-in user, teams, boards and URL formats
     Context,
+    #[command(alias = "projects", about = "Manage projects/boards")]
+    Project {
+        #[command(subcommand)]
+        command: ProjectCommand,
+    },
+    #[command(aliases = ["sections", "column", "columns"], about = "Manage sections/columns")]
+    Section {
+        #[command(subcommand)]
+        command: SectionCommand,
+    },
+    #[command(alias = "label", about = "Manage project labels")]
+    Labels {
+        #[command(subcommand)]
+        command: LabelsCommand,
+    },
+    #[command(alias = "custom-fields", about = "Manage custom fields (Number/Text/Select/Date) on a project's tasks")]
+    Fields {
+        #[command(subcommand)]
+        command: FieldsCommand,
+    },
+    #[command(name = "create-board", hide = true, about = "Shorthand for project create-board")]
+    CreateBoard(CreateBoardArgs),
+    #[command(alias = "views", about = "Manage views for projects")]
+    View {
+        #[command(subcommand)]
+        command: ViewCommand,
+    },
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let config = Config::load(cli.token.clone(), cli.api_url.clone());
+    let api = LazyClient::new(&config);
     let result = match cli.command {
         Command::Version => Ok(format!("hypertask {VERSION}")),
         Command::Capabilities => Ok(CAPABILITIES.to_owned()),
         Command::Status => status(&config),
         Command::Context => context(&config),
+        Command::Project { command } => commands::project::run(&api, command).map(|reply| render(&reply)),
+        Command::Section { command } => commands::section::run(&api, &command).map(|reply| render(&reply)),
+        Command::Labels { command } => commands::labels::run(&api, &command).map(|reply| render(&reply)),
+        Command::Fields { command } => commands::fields::run(&api, &command).map(|reply| render(&reply)),
+        Command::CreateBoard(args) => {
+            commands::project::run(&api, ProjectCommand::CreateBoard(args)).map(|reply| render(&reply))
+        }
+        Command::View { command } => commands::view::run(&api, &command).map(|reply| render(&reply)),
     };
     match result {
         Ok(output) => {
@@ -131,5 +176,45 @@ mod tests {
         assert_eq!(kind(&["hypertask", "--help"]), Some(ErrorKind::DisplayHelp));
         assert_eq!(kind(&["hypertask", "-V"]), Some(ErrorKind::DisplayVersion));
         assert_eq!(kind(&["hypertask", "nope"]), Some(ErrorKind::InvalidSubcommand));
+        let shorthand = Cli::try_parse_from(["hypertask", "create-board", "--team", "t1", "--title", "B"]).unwrap();
+        assert!(matches!(shorthand.command, Command::CreateBoard(_)));
+    }
+
+    #[test]
+    fn board_commands_match_the_capabilities_catalogue() {
+        let catalog: Value = serde_json::from_str(CAPABILITIES).unwrap();
+        let root = Cli::command();
+        for group in ["project", "section", "labels", "fields", "view"] {
+            let entry = catalog["commands"].as_array().unwrap().iter().find(|entry| entry["name"] == group).unwrap();
+            assert_catalogued(&root, entry, "hypertask");
+        }
+    }
+
+    /// Every catalogued subcommand, alias, long flag and positional of `entry` exists in clap.
+    fn assert_catalogued(parent: &clap::Command, entry: &Value, trail: &str) {
+        let name = entry["name"].as_str().unwrap();
+        let trail = format!("{trail} {name}");
+        let command = parent.get_subcommands().find(|command| command.get_name() == name);
+        let command = command.unwrap_or_else(|| panic!("{trail} is missing"));
+        let aliases: Vec<&str> = command.get_all_aliases().collect();
+        for alias in entry["aliases"].as_array().unwrap() {
+            assert!(aliases.contains(&alias.as_str().unwrap()), "{trail} lacks alias {alias}");
+        }
+        for option in entry["options"].as_array().unwrap() {
+            let long = option["flags"].as_str().unwrap().trim_start_matches("--").split(' ').next().unwrap();
+            assert!(command.get_arguments().any(|arg| arg.get_long() == Some(long)), "{trail} lacks --{long}");
+        }
+        for argument in entry["arguments"].as_array().unwrap() {
+            let want = argument["name"].as_str().unwrap();
+            let has_value_name =
+                |arg: &clap::Arg| arg.get_value_names().is_some_and(|names| names.iter().any(|n| n.as_str() == want));
+            assert!(
+                command.get_arguments().any(|arg| arg.is_positional() && has_value_name(arg)),
+                "{trail} lacks <{want}>"
+            );
+        }
+        for sub in entry["commands"].as_array().unwrap() {
+            assert_catalogued(command, sub, &trail);
+        }
     }
 }
