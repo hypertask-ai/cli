@@ -152,7 +152,8 @@ fn task_context(api: &dyn Api, ticket: &str, project: Option<&str>) -> Result<Ta
 }
 
 fn apply(api: &dyn Api, mut generated: Value, task: i64, mode: &str) -> Result<Value, CliError> {
-    let produced = generated.get("mode").and_then(Value::as_str).ok_or_else(|| invalid("the AI writer sent no mode"))?;
+    let produced =
+        generated.get("mode").and_then(Value::as_str).ok_or_else(|| invalid("the AI writer sent no mode"))?;
     if produced != mode {
         return Err(invalid("the AI writer answered in a different mode"));
     }
