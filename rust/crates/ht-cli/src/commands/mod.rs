@@ -2,15 +2,19 @@
 pub mod admin;
 pub mod ai;
 pub mod attachments;
+pub mod auth;
 pub mod blockers;
+pub mod chat;
 pub mod comment;
 pub mod decision;
+pub mod device_login;
 pub mod draft;
 pub mod feedback;
 pub mod fields;
 pub mod inbox;
 pub mod labels;
 pub mod messages;
+pub mod meta;
 pub mod pages;
 pub mod project;
 pub mod report;
@@ -241,7 +245,8 @@ pub mod fake {
     impl Api for FakeApi {
         fn request(&self, method: Method, path: &str, body: Option<&Value>) -> Result<(u16, String), CliError> {
             self.calls.borrow_mut().push((method, path.to_owned(), body.cloned()));
-            Ok(self.replies.borrow_mut().pop_front().unwrap_or((200, "{}".to_owned())))
+            let (status, text) = self.replies.borrow_mut().pop_front().unwrap_or((200, "{}".to_owned()));
+            if status == 0 { Err(CliError::Network(text)) } else { Ok((status, text)) }
         }
     }
 }

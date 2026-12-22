@@ -2,7 +2,7 @@ use serde_json::json;
 
 const NO_ACCESS: &str = "this token does not have the required access";
 
-/// A command failure. Each variant exits with its own fixed code, from 2 to 9.
+/// A command failure with a fixed exit code from 2 to 9; `Rejected` shares 4 with the Zig CLI.
 #[derive(Debug, PartialEq, Eq)]
 pub enum CliError {
     Usage(String),
@@ -13,6 +13,7 @@ pub enum CliError {
     Server(String),
     Network(String),
     Config(String),
+    Rejected(String),
 }
 
 impl CliError {
@@ -24,6 +25,11 @@ impl CliError {
     #[must_use]
     pub fn kind(&self) -> &'static str {
         self.parts().1
+    }
+
+    #[must_use]
+    pub fn message(&self) -> &str {
+        self.parts().2
     }
 
     /// The Zig CLI's `hypertask: <message>` line, or one JSON object for `--json`.
@@ -58,19 +64,21 @@ impl CliError {
             Self::Server(m) => (7, "server", m),
             Self::Network(m) => (8, "network", m),
             Self::Config(m) => (9, "config", m),
+            Self::Rejected(m) => (4, "rejected", m),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::CliError::{self, Auth, Config, Network, NotFound, Permission, RateLimited, Server, Usage};
+    use super::CliError::{self, Auth, Config, Network, NotFound, Permission, RateLimited, Rejected, Server, Usage};
 
     #[test]
     fn exit_codes_are_fixed_and_render_as_text_or_json() {
-        let all: [fn(String) -> CliError; 8] =
-            [Usage, Auth, NotFound, Permission, RateLimited, Server, Network, Config];
-        assert_eq!(all.map(|make| make(String::new()).exit_code()), [2, 3, 4, 5, 6, 7, 8, 9]);
+        let all: [fn(String) -> CliError; 9] =
+            [Usage, Auth, NotFound, Permission, RateLimited, Server, Network, Config, Rejected];
+        assert_eq!(all.map(|make| make(String::new()).exit_code()), [2, 3, 4, 5, 6, 7, 8, 9, 4]);
+        assert_eq!((Rejected("gone".into()).kind(), Rejected("gone".into()).message()), ("rejected", "gone"));
         let mapped = [400, 401, 403, 404, 422, 429, 503].map(|status| CliError::from_status(status, "").exit_code());
         assert_eq!(mapped, [2, 3, 5, 4, 2, 6, 7]);
         let error = CliError::from_status(401, "revoked");

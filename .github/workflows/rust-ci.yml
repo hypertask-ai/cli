@@ -40,6 +40,7 @@ jobs:
           .claude/skills/verify/bin/cli-verify doctor --bin rust/target/release/hypertask --stub
           .claude/skills/verify/bin/cli-verify drive boards-views --bin rust/target/release/hypertask --stub --out "$RUNNER_TEMP/cli-verify-evidence"
           .claude/skills/verify/bin/cli-verify drive tasks-comments --bin rust/target/release/hypertask --stub --out "$RUNNER_TEMP/cli-verify-evidence"
+          .claude/skills/verify/bin/cli-verify drive auth-context --bin rust/target/release/hypertask --stub --out "$RUNNER_TEMP/cli-verify-evidence"
       - name: Show cli-verify evidence
         if: failure()
         run: cat "$RUNNER_TEMP"/cli-verify-evidence/*.json || true
