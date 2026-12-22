@@ -15,7 +15,7 @@ pub fn integer_field(row: &Value, name: &str) -> Option<i64> {
     }
 }
 
-fn is_numeric(text: &str) -> bool {
+pub fn is_numeric(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
