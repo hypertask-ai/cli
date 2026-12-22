@@ -9,15 +9,28 @@ use ht_core::config::{RECOVERY_HINT, config_path};
 use ht_core::{Api, ApiClient, CliError, Config};
 use serde_json::{Value, json};
 
+use commands::admin::AdminCommand;
+use commands::ai::AiCommand;
 use commands::blockers::BlockersArgs;
 use commands::comment::CommentCommand;
+use commands::decision::DecisionCommand;
+use commands::draft::DraftCommand;
+use commands::feedback::FeedbackArgs;
 use commands::fields::FieldsCommand;
+use commands::inbox::InboxCommand;
 use commands::labels::LabelsCommand;
+use commands::messages::MessagesCommand;
+use commands::pages::PagesCommand;
 use commands::project::{CreateBoardArgs, ProjectCommand};
+use commands::report::ReportCommand;
 use commands::section::SectionCommand;
+use commands::skills::SkillsCommand;
 use commands::task::TaskCommand;
 use commands::task::list::SearchArgs;
+use commands::time::TimeCommand;
+use commands::user::UserCommand;
 use commands::view::ViewCommand;
+use commands::webhook::WebhookCommand;
 use commands::{LazyClient, render};
 
 const CAPABILITIES: &str = include_str!("../../../../src/capabilities.json");
@@ -95,6 +108,72 @@ enum Command {
     },
     #[command(about = "List blockers waiting on me (alias for inbox list --waiting-on me)")]
     Blockers(BlockersArgs),
+    #[command(about = "Manage notifications")]
+    Inbox {
+        #[command(subcommand)]
+        command: InboxCommand,
+    },
+    #[command(about = "Poll messages addressed to the authenticated identity")]
+    Messages {
+        #[command(subcommand)]
+        command: MessagesCommand,
+    },
+    #[command(about = "Track time")]
+    Time {
+        #[command(subcommand)]
+        command: TimeCommand,
+    },
+    #[command(alias = "page", about = "Manage task pages")]
+    Pages {
+        #[command(subcommand)]
+        command: PagesCommand,
+    },
+    #[command(alias = "drafts", about = "Create and manage comment/description drafts for tasks")]
+    Draft {
+        #[command(subcommand)]
+        command: DraftCommand,
+    },
+    #[command(alias = "decisions", about = "Create and resolve durable human decision requests")]
+    Decision {
+        #[command(subcommand)]
+        command: DecisionCommand,
+    },
+    #[command(alias = "reports", about = "Manage saved board reports")]
+    Report {
+        #[command(subcommand)]
+        command: ReportCommand,
+    },
+    #[command(alias = "skill", about = "Manage personal and project skills")]
+    Skills {
+        #[command(subcommand)]
+        command: SkillsCommand,
+    },
+    #[command(about = "Run the AI Task Writer, Write with AI, and text rewrites")]
+    Ai {
+        #[command(subcommand)]
+        command: AiCommand,
+    },
+    #[command(
+        about = "File AI feedback with a kind and a short note, one note per call. There is no list command: filed feedback appears on the board as an ai-feedback ticket."
+    )]
+    Feedback(FeedbackArgs),
+    #[command(alias = "webhooks", about = "Manage signed mention and assignment webhooks for an agent")]
+    Webhook {
+        #[command(subcommand)]
+        command: WebhookCommand,
+    },
+    #[command(about = "Manage user profile")]
+    User {
+        #[command(subcommand)]
+        command: UserCommand,
+    },
+    #[command(about = "Manage administrative resources")]
+    Admin {
+        #[arg(long, global = true, value_name = "htmk", help = "Management key for this request")]
+        management_key: Option<String>,
+        #[command(subcommand)]
+        command: AdminCommand,
+    },
 }
 
 fn main() -> ExitCode {
@@ -118,7 +197,23 @@ fn main() -> ExitCode {
         Command::Search(args) => commands::task::list::search(&api, &args).map(|reply| render(&reply)),
         Command::Comment { command } => commands::comment::run(&api, &command, cli.json),
         Command::Activity { command } => commands::comment::run_activity(&api, &command, cli.json),
-        Command::Blockers(args) => commands::blockers::run(&api, &args).map(|reply| render(&reply)),
+        Command::Blockers(args) => commands::blockers::run(&api, &args, cli.json),
+        Command::Inbox { command } => commands::inbox::run(&api, &command, cli.json),
+        Command::Messages { command } => commands::messages::run(&api, &command),
+        Command::Time { command } => commands::time::run(&api, &command).map(|reply| render(&reply)),
+        Command::Pages { command } => commands::pages::run(&api, &command).map(|reply| render(&reply)),
+        Command::Draft { command } => commands::draft::run(&api, &command).map(|reply| render(&reply)),
+        Command::Decision { command } => commands::decision::run(&api, &command).map(|reply| render(&reply)),
+        Command::Report { command } => commands::report::run(&api, &command).map(|reply| render(&reply)),
+        Command::Skills { command } => commands::skills::run(&api, &command).map(|reply| render(&reply)),
+        Command::Ai { command } => commands::ai::run(&api, &command).map(|reply| render(&reply)),
+        Command::Feedback(args) => commands::feedback::run(&api, &args, cli.json),
+        Command::Webhook { command } => commands::webhook::run(&api, &command).map(|reply| render(&reply)),
+        Command::User { command } => commands::user::run(&api, &command).map(|reply| render(&reply)),
+        Command::Admin { management_key, command } => {
+            let admin = config.for_management(management_key.as_deref());
+            commands::admin::run(&LazyClient::new(&admin), &command).map(|reply| render(&reply))
+        }
     };
     match result {
         Ok(output) => {
@@ -187,6 +282,11 @@ mod tests {
 
     use super::{CAPABILITIES, Cli, Command};
 
+    const BOARD_GROUPS: [&str; 9] =
+        ["project", "section", "labels", "fields", "view", "task", "search", "comment", "blockers"];
+    const WORKSPACE_GROUPS: [&str; 11] =
+        ["inbox", "messages", "time", "pages", "draft", "report", "skills", "ai", "feedback", "webhook", "user"];
+
     #[test]
     fn capabilities_and_version_match_the_zig_cli() {
         let catalog: Value = serde_json::from_str(CAPABILITIES).unwrap();
@@ -213,10 +313,18 @@ mod tests {
     #[test]
     fn board_commands_match_the_capabilities_catalogue() {
         let catalog: Value = serde_json::from_str(CAPABILITIES).unwrap();
-        let root = Cli::command();
-        for group in ["project", "section", "labels", "fields", "view", "task", "search", "comment", "blockers"] {
-            let entry = catalog["commands"].as_array().unwrap().iter().find(|entry| entry["name"] == group).unwrap();
+        let mut root = Cli::command();
+        root.build();
+        for group in BOARD_GROUPS.iter().chain(&WORKSPACE_GROUPS) {
+            let entry = catalog["commands"].as_array().unwrap().iter().find(|entry| entry["name"] == *group).unwrap();
             assert_catalogued(&root, entry, "hypertask");
+        }
+        for group in ["decision", "admin"] {
+            let entry = catalog["commands"].as_array().unwrap().iter().find(|entry| entry["name"] == group).unwrap();
+            let command = root.find_subcommand(group).unwrap();
+            for sub in entry["commands"].as_array().unwrap() {
+                assert_catalogued(command, sub, &format!("hypertask {group}"));
+            }
         }
     }
 

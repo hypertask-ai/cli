@@ -1,17 +1,31 @@
 //! Board-structure commands: `project`, `section`, `labels`, `fields` and `view`.
+pub mod admin;
+pub mod ai;
 pub mod attachments;
 pub mod blockers;
 pub mod comment;
+pub mod decision;
+pub mod draft;
+pub mod feedback;
 pub mod fields;
+pub mod inbox;
 pub mod labels;
+pub mod messages;
+pub mod pages;
 pub mod project;
+pub mod report;
 pub mod resolve;
 pub mod rich_text;
 pub mod section;
+pub mod skills;
 pub mod task;
+pub mod time;
+pub mod user;
 pub mod view;
+pub mod webhook;
 
 use std::cell::OnceCell;
+use std::io::Read;
 use std::path::Path;
 
 use clap::Args;
@@ -71,6 +85,20 @@ pub fn positive(text: &str, label: &str) -> Result<u64, CliError> {
         .ok()
         .filter(|value| *value > 0)
         .ok_or_else(|| usage(format!("{label} must be a positive integer")))
+}
+
+pub fn integer(text: &str, label: &str) -> Result<i64, CliError> {
+    text.parse::<i64>().map_err(|_| usage(format!("invalid integer for {label}: {text}")))
+}
+
+pub fn confirm(confirmed: bool) -> Result<(), CliError> {
+    if confirmed { Ok(()) } else { Err(usage("this permanent change needs --confirm")) }
+}
+
+pub fn read_stdin() -> Result<String, CliError> {
+    let mut raw = String::new();
+    std::io::stdin().read_to_string(&mut raw).map_err(|err| usage(format!("cannot read stdin: {err}")))?;
+    Ok(raw)
 }
 
 pub fn read_file(path: &Path, limit: usize) -> Result<String, CliError> {
@@ -172,10 +200,21 @@ pub mod fake {
     use std::cell::RefCell;
     use std::collections::VecDeque;
 
+    use clap::Parser;
     use ht_core::{Api, CliError, Method};
     use serde_json::Value;
 
+    use crate::{Cli, Command};
+
     pub type Call = (Method, String, Option<Value>);
+
+    pub fn command(args: &[&str]) -> Command {
+        Cli::try_parse_from([&["hypertask"][..], args].concat()).unwrap().command
+    }
+
+    pub fn rejected(args: &[&str]) -> bool {
+        Cli::try_parse_from([&["hypertask"][..], args].concat()).is_err()
+    }
 
     #[derive(Default)]
     pub struct FakeApi {

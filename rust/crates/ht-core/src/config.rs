@@ -33,6 +33,7 @@ impl fmt::Debug for SecretToken {
 pub struct Config {
     pub token: Option<SecretToken>,
     pub api_url: String,
+    pub management_key: Option<SecretToken>,
 }
 
 impl Config {
@@ -51,7 +52,16 @@ impl Config {
             saved("apiUrl").map(|saved| if saved == LEGACY_API_URL { DEFAULT_API_URL.to_owned() } else { saved });
         let url = url.or_else(|| var("HYPERTASKS_API_URL")).or(file_url);
         let api_url = url.as_deref().unwrap_or(DEFAULT_API_URL).trim_end_matches('/').to_owned();
-        Self { token: token.filter(|token| !token.is_empty()).map(SecretToken), api_url }
+        let management_key = var("HYPERTASK_MANAGEMENT_KEY").or_else(|| saved("managementKey"));
+        let secret = |value: Option<String>| value.filter(|value| !value.is_empty()).map(SecretToken);
+        Self { token: secret(token), api_url, management_key: secret(management_key) }
+    }
+
+    #[must_use]
+    pub fn for_management(&self, flag: Option<&str>) -> Self {
+        let flag = flag.filter(|key| !key.is_empty()).map(|key| SecretToken(key.to_owned()));
+        let key = flag.or_else(|| self.management_key.clone()).or_else(|| self.token.clone());
+        Self { token: self.token.as_ref().and(key), api_url: self.api_url.clone(), management_key: None }
     }
 
     /// Reads `config.json`, when it exists and parses, and the process environment.
@@ -99,5 +109,20 @@ mod tests {
         assert_eq!(resolve(file, &env, None), (Some("env".into()), "https://env.test/api".into()));
         assert_eq!(resolve(file, &env, Some("flag")).0.as_deref(), Some("flag"));
         assert_eq!(resolve("{}", &[], None), (None, DEFAULT_API_URL.into()));
+    }
+
+    #[test]
+    fn management_key_flag_beats_environment_beats_file_beats_login() {
+        let token = |config: &Config| config.token.as_ref().map(|token| token.expose().to_owned());
+        let file = serde_json::json!({"token": "login", "managementKey": "saved-key"});
+        let saved = Config::resolve(&file, &|_| None, None, None);
+        assert_eq!(token(&saved.for_management(None)).as_deref(), Some("saved-key"));
+        assert_eq!(token(&saved.for_management(Some("flag-key"))).as_deref(), Some("flag-key"));
+        let env = |name: &str| (name == "HYPERTASK_MANAGEMENT_KEY").then(|| "env-key".to_owned());
+        assert_eq!(token(&Config::resolve(&file, &env, None, None).for_management(None)).as_deref(), Some("env-key"));
+        let login = Config::resolve(&serde_json::json!({"token": "login"}), &|_| None, None, None);
+        assert_eq!(token(&login.for_management(Some(""))).as_deref(), Some("login"));
+        let signed_out = Config::resolve(&serde_json::json!({}), &|_| None, None, None);
+        assert!(signed_out.for_management(Some("flag-key")).token.is_none());
     }
 }

@@ -1,5 +1,4 @@
 //! `project`: list, show and edit boards, their members, playbook, instructions and GitHub links.
-use std::io::Read;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
@@ -8,7 +7,7 @@ use ht_core::{Api, CliError, Query};
 use serde_json::{Map, Value, json};
 
 use super::labels::{self, LabelCreateArgs, LabelListArgs};
-use super::{BoardArg, ListArgs, board, missing, option_list, usage};
+use super::{BoardArg, ListArgs, board, missing, option_list, read_stdin, usage};
 
 const DEFAULT_SECTIONS: [&str; 3] = ["To Do", "In Progress", "Done"];
 
@@ -297,12 +296,6 @@ fn invite_request(id: &str, user: Option<&str>) -> Result<(String, Value), CliEr
 
 fn archive_body(id: &str, status: &str) -> Result<Value, CliError> {
     Ok(json!({"project_id": board(id)?.get().get(), "status": status}))
-}
-
-fn read_stdin() -> Result<String, CliError> {
-    let mut raw = String::new();
-    std::io::stdin().read_to_string(&mut raw).map_err(|err| usage(format!("cannot read stdin: {err}")))?;
-    Ok(raw)
 }
 
 fn parse_json(raw: &str, what: &str) -> Result<Value, CliError> {
