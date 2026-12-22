@@ -1,5 +1,6 @@
-//! Board-structure commands: `project`, `section`, `labels`, `fields` and `view`.
 pub mod admin;
+pub mod agent;
+pub mod agents;
 pub mod ai;
 pub mod attachments;
 pub mod auth;
@@ -34,28 +35,42 @@ use std::path::Path;
 
 use clap::Args;
 use ht_core::ids::BoardId;
-use ht_core::{Api, ApiClient, CliError, Config, Method, Query};
+use ht_core::{Api, ApiClient, CliError, Config, Method, Query, SecretToken};
 use serde_json::Value;
 
 /// Builds the API client on the first request, so bad input is reported before a missing token.
 pub struct LazyClient<'a> {
     config: &'a Config,
+    token: Option<SecretToken>,
     client: OnceCell<ApiClient>,
 }
 
 impl<'a> LazyClient<'a> {
     #[must_use]
     pub fn new(config: &'a Config) -> Self {
-        Self { config, client: OnceCell::new() }
+        Self { config, token: None, client: OnceCell::new() }
+    }
+
+    #[must_use]
+    pub fn management(config: &'a Config, key: Option<&SecretToken>) -> Self {
+        Self { config, token: management_key(config, key), client: OnceCell::new() }
     }
 
     fn client(&self) -> Result<&ApiClient, CliError> {
         if let Some(client) = self.client.get() {
             return Ok(client);
         }
-        let token = self.config.require_token()?.clone();
+        let token = match &self.token {
+            Some(token) => token.clone(),
+            None => self.config.require_token()?.clone(),
+        };
         Ok(self.client.get_or_init(|| ApiClient::new(&self.config.api_url, token)))
     }
+}
+
+#[must_use]
+pub fn management_key(config: &Config, flag: Option<&SecretToken>) -> Option<SecretToken> {
+    flag.filter(|key| !key.expose().is_empty()).or(config.management_key.as_ref()).cloned()
 }
 
 impl Api for LazyClient<'_> {
@@ -269,10 +284,11 @@ mod tests {
         };
         let mut path = Query::new("/mcp/tasks");
         list.apply(&mut path).unwrap();
-        assert_eq!(
-            path.as_str(),
-            "/mcp/tasks?query=review&sort=updatedAt%3Adesc&fields=title%2Curl&limit=20&cursor=abc&filter.section=AI%20Review&filter.has_pr=red"
+        let want = concat!(
+            "/mcp/tasks?query=review&sort=updatedAt%3Adesc&fields=title%2Curl&limit=20&cursor=abc",
+            "&filter.section=AI%20Review&filter.has_pr=red"
         );
+        assert_eq!(path.as_str(), want);
         let bad = ListArgs { filter: vec!["=x".into()], ..ListArgs::default() };
         assert_eq!(bad.apply(&mut Query::new("/x")).unwrap_err().exit_code(), 2);
     }

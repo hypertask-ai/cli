@@ -1,4 +1,3 @@
-//! The native `hypertask` binary: global flags, login checks, board-structure, task and comment commands.
 mod commands;
 
 use std::io::{self, Write};
@@ -10,6 +9,8 @@ use ht_core::config::{config_path, has_environment_token};
 use ht_core::{Api, CliError, Config};
 
 use commands::admin::AdminCommand;
+use commands::agent::{AgentCommand, Session};
+use commands::agents::AgentsCommand;
 use commands::ai::AiCommand;
 use commands::auth::{LoginArgs, TokenCommand};
 use commands::blockers::BlockersArgs;
@@ -39,6 +40,18 @@ use commands::{LazyClient, auth, chat, meta, render};
 
 const CAPABILITIES: &str = include_str!("../../../../src/capabilities.json");
 const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (rust)");
+const CHAT_ABOUT: &str = concat!(
+    "Attach the logged-in agent session to in-app Agent Chat. Run hypertask chat listen in the background; ",
+    "answer with hypertask chat reply <chat-id> --text <text>."
+);
+const SEARCH_ABOUT: &str = concat!(
+    "Search tasks. Piped output is plain, tab-separated, complete, and machine-readable ",
+    "(no truncation, no color codes) - safe to parse directly without --json."
+);
+const FEEDBACK_ABOUT: &str = concat!(
+    "File AI feedback with a kind and a short note, one note per call. ",
+    "There is no list command: filed feedback appears on the board as an ai-feedback ticket."
+);
 
 #[derive(Parser)]
 #[command(name = "hypertask", version = VERSION, about = "CLI tool for HyperTask task management")]
@@ -84,9 +97,7 @@ enum Command {
     },
     #[command(about = "Show agent presence for a team")]
     Presence(PresenceArgs),
-    #[command(
-        about = "Attach the logged-in agent session to in-app Agent Chat. Run hypertask chat listen in the background; answer with hypertask chat reply <chat-id> --text <text>."
-    )]
+    #[command(about = CHAT_ABOUT)]
     Chat {
         #[command(subcommand)]
         command: ChatCommand,
@@ -123,9 +134,7 @@ enum Command {
         #[command(subcommand)]
         command: TaskCommand,
     },
-    #[command(
-        about = "Search tasks. Piped output is plain, tab-separated, complete, and machine-readable (no truncation, no color codes) - safe to parse directly without --json."
-    )]
+    #[command(about = SEARCH_ABOUT)]
     Search(Box<SearchArgs>),
     #[command(alias = "comments", about = "Manage comments and the agent log")]
     Comment {
@@ -184,9 +193,7 @@ enum Command {
         #[command(subcommand)]
         command: AiCommand,
     },
-    #[command(
-        about = "File AI feedback with a kind and a short note, one note per call. There is no list command: filed feedback appears on the board as an ai-feedback ticket."
-    )]
+    #[command(about = FEEDBACK_ABOUT)]
     Feedback(FeedbackArgs),
     #[command(alias = "webhooks", about = "Manage signed mention and assignment webhooks for an agent")]
     Webhook {
@@ -204,6 +211,16 @@ enum Command {
         management_key: Option<String>,
         #[command(subcommand)]
         command: AdminCommand,
+    },
+    #[command(about = "Manage agents and their signed webhooks")]
+    Agents {
+        #[command(subcommand)]
+        command: AgentsCommand,
+    },
+    #[command(about = "Run ticket operations as the managed agent identified by the active bearer token")]
+    Agent {
+        #[command(subcommand)]
+        command: AgentCommand,
     },
 }
 
@@ -278,6 +295,18 @@ fn run(cli: Cli) -> Result<Option<String>, CliError> {
             let admin = config.for_management(management_key.as_deref());
             commands::admin::run(&LazyClient::new(&admin), &command).map(|reply| render(&reply))
         }
+        Command::Agents { command } => commands::agents::run(&config, &command, cli.api_url.as_deref()),
+        Command::Agent { command } => {
+            let session = Session {
+                api: &api,
+                api_url: &config.api_url,
+                env: &commands::agent::environment,
+                out: &emit,
+                deliver: &ht_core::http::deliver,
+                now: commands::agent::now(),
+            };
+            return commands::agent::run(&session, &command).map(|text| Some(text).filter(|text| !text.is_empty()));
+        }
     };
     output.map(Some)
 }
@@ -313,6 +342,7 @@ mod tests {
         ["project", "section", "labels", "fields", "view", "task", "search", "comment", "blockers"];
     const WORKSPACE_GROUPS: [&str; 11] =
         ["inbox", "messages", "time", "pages", "draft", "report", "skills", "ai", "feedback", "webhook", "user"];
+    const AGENT_GROUPS: [&str; 2] = ["agents", "agent"];
 
     #[test]
     fn capabilities_and_version_match_the_zig_cli() {
@@ -342,7 +372,7 @@ mod tests {
         let catalog: Value = serde_json::from_str(CAPABILITIES).unwrap();
         let mut root = Cli::command();
         root.build();
-        for group in AUTH_GROUPS.iter().chain(&BOARD_GROUPS).chain(&WORKSPACE_GROUPS) {
+        for group in AUTH_GROUPS.iter().chain(&BOARD_GROUPS).chain(&WORKSPACE_GROUPS).chain(&AGENT_GROUPS) {
             let entry = catalog["commands"].as_array().unwrap().iter().find(|entry| entry["name"] == *group).unwrap();
             assert_catalogued(&root, entry, "hypertask");
         }

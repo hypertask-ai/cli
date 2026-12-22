@@ -14,6 +14,7 @@ clap = { version = "4.5", features = ["derive"] }
 ht-core = { path = "../ht-core" }
 ring = "0.17"
 serde_json = { version = "1", features = ["preserve_order"] }
+signal-hook = { version = "0.4", default-features = false }
 
 [lints]
 workspace = true

@@ -106,6 +106,17 @@ fn with_headers<B>(builder: RequestBuilder<B>, headers: &[(&str, &str)]) -> Requ
     headers.iter().fold(builder, |builder, &(name, value)| builder.header(name, value))
 }
 
+pub fn deliver(url: &str, headers: &[(&str, &str)], body: &str) -> Result<u16, String> {
+    let config = Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_global(Some(Duration::from_secs(60)))
+        .http_status_as_error(false)
+        .max_redirects(0);
+    let request = with_headers(config.build().new_agent().post(url), headers);
+    let response = request.send(body).map_err(|err| err.to_string())?;
+    Ok(response.status().as_u16())
+}
+
 /// A blocking client for the `/api/mcp/*` routes, sending the Zig CLI's headers.
 pub struct ApiClient {
     agent: Agent,
@@ -174,7 +185,7 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{Api, ApiClient, Method, decode};
+    use super::{Api, ApiClient, Method, decode, deliver};
     use crate::Config;
 
     #[test]
@@ -210,6 +221,21 @@ mod tests {
         }
         stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
         String::from_utf8(seen).unwrap()
+    }
+
+    #[test]
+    fn deliver_posts_without_the_bearer_token() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/hook", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || serve_once(&listener));
+        let headers = [("Content-Type", "application/json"), ("X-Hypertask-Event", "run.created")];
+        assert_eq!(deliver(&url, &headers, r#"{"a":1}"#), Ok(200));
+        let request = server.join().unwrap();
+        assert!(request.starts_with("POST /hook HTTP/1.1"), "{request}");
+        assert!(request.to_ascii_lowercase().contains("x-hypertask-event: run.created"), "{request}");
+        assert!(!request.to_ascii_lowercase().contains("authorization"), "{request}");
+        assert!(request.ends_with(r#"{"a":1}"#), "{request}");
+        assert!(deliver("http://127.0.0.1:1/", &headers, "{}").is_err());
     }
 
     #[test]
