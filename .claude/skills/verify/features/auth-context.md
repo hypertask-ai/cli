@@ -1,4 +1,4 @@
-# Auth and status
+# Auth and context
 
 Signing in is the first thing a new agent does. It either approves in a browser through a five-minute code, pastes a token it already has, or reads where it currently stands. `status --json` has to tell the truth about all three states: no token, a saved token nobody has checked, and a working token.
 
@@ -9,6 +9,8 @@ Signing in is the first thing a new agent does. It either approves in a browser 
 - `login-code` accepts a five-minute agent code and rejects a malformed one without touching the network.
 - `login-token` saves a supplied token and keeps any management key already on disk.
 - `status-no-token` reports `missing_token` and exits 2.
+- `status-bad-token` reports `invalid_token` and exits 4 when the API answers 401.
+- `context` merges the user context, the board list and `urlFormats` into one JSON document.
 - `status-unverified` reports `unverified` with `hasToken` true after a token was saved but never confirmed.
 
 ## How to get to it (user POV)
@@ -21,11 +23,14 @@ Signing in is the first thing a new agent does. It either approves in a browser 
 
 Requires artifact: `login --token`, `login --code` and `status` work on 0.2.68 and later. The printed browser approval link and `login --json` need 0.2.69 or later, the version at commit `f337d03`.
 
-## Driving it with the shipped binary
+## Driving it with cli-verify
+
+`cli-verify drive auth-context --bin "$HYPERTASK_BIN" --stub --out "$EVIDENCE_DIR"` drives status with no token, a refused token and the stub token, then `context --json`, and checks that `configPath` sits in the temp `HOME` and no token reached disk. The login journeys below are by hand.
+
 
 Preconditions:
 
-- `export FEATURE=auth-and-status` before the first drive, so evidence lands in `$EVIDENCE_DIR/auth-and-status/`.
+- `export FEATURE=auth-context` before the first drive, so evidence lands in `$EVIDENCE_DIR/auth-context/`.
 - A fresh `$VERIFY_HOME` with no `~/.hypertask/config.json`, confirmed by `scratch_config=none` in `doctor.txt`.
 - For the approval journeys only, an artifact at 0.2.69 or later. Read `artifact_version` in `doctor.txt` first.
 
@@ -36,7 +41,7 @@ Preconditions:
 - **Browser approval, loopback stub.** Run the repo's own stub, which starts an approval server on `127.0.0.1`, drives `login` in four modes (json approved, human approved, denied, expired) and asserts the approval link is printed before the first poll:
 
   ```bash
-  cd "$REPO" && python3 -c 'import sys; sys.path.insert(0, "scripts"); from headless_login_test import test_headless_login; print("headless login passed:", test_headless_login(sys.argv[1]))' "$HYPERTASK_BIN" | tee "$EVIDENCE_DIR/auth-and-status/headless-login.txt"
+  cd "$REPO" && python3 -c 'import sys; sys.path.insert(0, "scripts"); from headless_login_test import test_headless_login; print("headless login passed:", test_headless_login(sys.argv[1]))' "$HYPERTASK_BIN" | tee "$EVIDENCE_DIR/auth-context/headless-login.txt"
   ```
 
   A pass prints `headless login passed: 4` and exits 0. A denied or expired approval must exit 4 with the credential file unchanged; the stub asserts that too.
@@ -49,4 +54,5 @@ Preconditions:
 - `login --json` on 0.2.68 exits 2, because that build has no device flow. Check `artifact_version` before calling it a regression.
 - The stub sleeps about ten seconds across its four modes, because it asserts the real poll interval. Give it a timeout of 120 seconds.
 - The default `clientName` is the host name trimmed to 60 characters. On a host with a long or non-printable name the stub's hostname assertion fails, which is a stub limitation, not a CLI bug. Pass `--name` in a manual drive instead.
+- cli-verify passes tokens only through `HYPERTASKS_JWT_TOKEN`, never argv, so no token appears in a saved command line. It does not drive `token refresh`: on a live API that rotates the credential.
 - Never paste a real token into `$EVIDENCE_DIR`. Only the fixture token belongs in evidence.
