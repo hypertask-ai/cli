@@ -130,6 +130,7 @@ impl Api for ApiClient {
         let url = url.as_str();
         let sent = match method {
             Method::Get => self.headers(self.agent.get(url)).call(),
+            Method::Delete if body.is_some() => self.send_body(self.agent.delete(url).force_send_body(), body),
             Method::Delete => self.headers(self.agent.delete(url)).call(),
             Method::Post => self.send_body(self.agent.post(url), body),
             Method::Put => self.send_body(self.agent.put(url), body),
@@ -143,7 +144,13 @@ impl Api for ApiClient {
 
 #[cfg(test)]
 mod tests {
-    use super::decode;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    use serde_json::{Value, json};
+
+    use super::{Api, ApiClient, Method, decode};
+    use crate::Config;
 
     #[test]
     fn decode_maps_status_success_and_empty_bodies() {
@@ -153,5 +160,44 @@ mod tests {
         assert_eq!(decode(200, r#"{"success":false,"error":"no"}"#).unwrap_err().exit_code(), 7);
         assert_eq!(decode(200, "[1]").unwrap_err().exit_code(), 7);
         assert!(decode(500, "plain failure").unwrap_err().render(false).contains("plain failure"));
+    }
+
+    fn serve_once(listener: &TcpListener) -> String {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut seen = Vec::new();
+        let mut chunk = [0_u8; 4096];
+        loop {
+            let read = stream.read(&mut chunk).unwrap();
+            seen.extend_from_slice(&chunk[..read]);
+            let text = String::from_utf8_lossy(&seen).into_owned();
+            let complete = text.split_once("\r\n\r\n").is_some_and(|(head, body)| {
+                let length = head
+                    .lines()
+                    .find_map(|line| {
+                        line.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().to_owned())
+                    })
+                    .map_or(0, |value| value.parse::<usize>().unwrap());
+                body.len() >= length
+            });
+            if complete || read == 0 {
+                break;
+            }
+        }
+        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
+        String::from_utf8(seen).unwrap()
+    }
+
+    #[test]
+    fn delete_sends_its_json_body() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || serve_once(&listener));
+        let config = Config::resolve(&Value::Null, &|_| None, Some("e30.e30.sig".into()), Some(url));
+        let client = ApiClient::new(&config.api_url, config.token.unwrap());
+        let body = json!({"source_task_id": 1, "target_task_id": 2});
+        assert_eq!(client.call(Method::Delete, "/mcp/tasks/relations", Some(&body)).unwrap(), json!({}));
+        let request = server.join().unwrap();
+        assert!(request.starts_with("DELETE /mcp/tasks/relations HTTP/1.1"), "{request}");
+        assert!(request.ends_with(r#"{"source_task_id":1,"target_task_id":2}"#), "{request}");
     }
 }

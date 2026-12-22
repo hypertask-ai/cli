@@ -1,12 +1,18 @@
 //! Board-structure commands: `project`, `section`, `labels`, `fields` and `view`.
+pub mod attachments;
+pub mod blockers;
+pub mod comment;
 pub mod fields;
 pub mod labels;
 pub mod project;
 pub mod resolve;
+pub mod rich_text;
 pub mod section;
+pub mod task;
 pub mod view;
 
 use std::cell::OnceCell;
+use std::path::Path;
 
 use clap::Args;
 use ht_core::ids::BoardId;
@@ -67,6 +73,15 @@ pub fn positive(text: &str, label: &str) -> Result<u64, CliError> {
         .ok_or_else(|| usage(format!("{label} must be a positive integer")))
 }
 
+pub fn read_file(path: &Path, limit: usize) -> Result<String, CliError> {
+    let cannot = |reason: String| usage(format!("cannot read {}: {reason}", path.display()));
+    let raw = std::fs::read(path).map_err(|err| cannot(err.to_string()))?;
+    if raw.len() > limit {
+        return Err(cannot(format!("the file is larger than {limit} bytes")));
+    }
+    String::from_utf8(raw).map_err(|_| cannot("the file is not UTF-8 text".into()))
+}
+
 /// Repeated, comma-separated values flattened into one list, blanks dropped.
 #[must_use]
 pub fn option_list(values: &[String]) -> Vec<String> {
@@ -101,7 +116,7 @@ impl BoardArg {
 #[derive(Args, Debug, Default)]
 pub struct ListArgs {
     #[arg(long, allow_hyphen_values = true, value_name = "text", help = "Free-text search")]
-    query: Option<String>,
+    pub query: Option<String>,
     #[arg(
         long,
         value_name = "key=value",
@@ -109,20 +124,24 @@ pub struct ListArgs {
     )]
     filter: Vec<String>,
     #[arg(long, value_name = "field", help = "Sort as field or field:asc|desc")]
-    sort: Option<String>,
+    pub sort: Option<String>,
     #[arg(long, value_name = "names", help = "Comma-separated projection, for example title,url")]
-    fields: Option<String>,
+    pub fields: Option<String>,
     #[arg(long, value_name = "n", help = "Maximum rows to return")]
     pub limit: Option<String>,
     #[arg(long, value_name = "token", help = "Opaque cursor from the previous page")]
-    cursor: Option<String>,
+    pub cursor: Option<String>,
 }
 
 impl ListArgs {
     /// Appends the flags in the Zig CLI's order. A filter is `key=value` or a raw JSON object.
     pub fn apply(&self, path: &mut Query) -> Result<(), CliError> {
-        path.add_opt("query", self.query.as_deref())
-            .add_opt("sort", self.sort.as_deref())
+        path.add_opt("query", self.query.as_deref());
+        self.apply_without_query(path)
+    }
+
+    pub fn apply_without_query(&self, path: &mut Query) -> Result<(), CliError> {
+        path.add_opt("sort", self.sort.as_deref())
             .add_opt("fields", self.fields.as_deref())
             .add_opt("limit", self.limit.as_deref())
             .add_opt("cursor", self.cursor.as_deref());
@@ -139,6 +158,11 @@ impl ListArgs {
             path.add(&format!("filter.{key}"), value);
         }
         Ok(())
+    }
+
+    #[must_use]
+    pub fn has_filter(&self, key: &str) -> bool {
+        self.filter.iter().any(|filter| filter.split_once('=').is_some_and(|(name, _)| name == key))
     }
 }
 

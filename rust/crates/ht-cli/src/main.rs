@@ -1,4 +1,4 @@
-//! The native `hypertask` binary: global flags, login checks and the board-structure commands.
+//! The native `hypertask` binary: global flags, login checks, board-structure, task and comment commands.
 mod commands;
 
 use std::io::{self, Write};
@@ -9,10 +9,14 @@ use ht_core::config::{RECOVERY_HINT, config_path};
 use ht_core::{Api, ApiClient, CliError, Config};
 use serde_json::{Value, json};
 
+use commands::blockers::BlockersArgs;
+use commands::comment::CommentCommand;
 use commands::fields::FieldsCommand;
 use commands::labels::LabelsCommand;
 use commands::project::{CreateBoardArgs, ProjectCommand};
 use commands::section::SectionCommand;
+use commands::task::TaskCommand;
+use commands::task::list::SearchArgs;
 use commands::view::ViewCommand;
 use commands::{LazyClient, render};
 
@@ -70,6 +74,27 @@ enum Command {
         #[command(subcommand)]
         command: ViewCommand,
     },
+    #[command(aliases = ["tasks", "ticket", "tickets"], about = "Manage tasks")]
+    Task {
+        #[command(subcommand)]
+        command: TaskCommand,
+    },
+    #[command(
+        about = "Search tasks. Piped output is plain, tab-separated, complete, and machine-readable (no truncation, no color codes) - safe to parse directly without --json."
+    )]
+    Search(Box<SearchArgs>),
+    #[command(alias = "comments", about = "Manage comments and the agent log")]
+    Comment {
+        #[command(subcommand)]
+        command: CommentCommand,
+    },
+    #[command(hide = true, about = "Save agent log notes; other subcommands act like comment")]
+    Activity {
+        #[command(subcommand)]
+        command: CommentCommand,
+    },
+    #[command(about = "List blockers waiting on me (alias for inbox list --waiting-on me)")]
+    Blockers(BlockersArgs),
 }
 
 fn main() -> ExitCode {
@@ -89,6 +114,11 @@ fn main() -> ExitCode {
             commands::project::run(&api, ProjectCommand::CreateBoard(args)).map(|reply| render(&reply))
         }
         Command::View { command } => commands::view::run(&api, &command).map(|reply| render(&reply)),
+        Command::Task { command } => commands::task::run(&api, &command).map(|reply| render(&reply)),
+        Command::Search(args) => commands::task::list::search(&api, &args).map(|reply| render(&reply)),
+        Command::Comment { command } => commands::comment::run(&api, &command, cli.json),
+        Command::Activity { command } => commands::comment::run_activity(&api, &command, cli.json),
+        Command::Blockers(args) => commands::blockers::run(&api, &args, cli.json),
     };
     match result {
         Ok(output) => {
@@ -184,7 +214,7 @@ mod tests {
     fn board_commands_match_the_capabilities_catalogue() {
         let catalog: Value = serde_json::from_str(CAPABILITIES).unwrap();
         let root = Cli::command();
-        for group in ["project", "section", "labels", "fields", "view"] {
+        for group in ["project", "section", "labels", "fields", "view", "task", "search", "comment", "blockers"] {
             let entry = catalog["commands"].as_array().unwrap().iter().find(|entry| entry["name"] == group).unwrap();
             assert_catalogued(&root, entry, "hypertask");
         }
@@ -197,14 +227,20 @@ mod tests {
         let command = parent.get_subcommands().find(|command| command.get_name() == name);
         let command = command.unwrap_or_else(|| panic!("{trail} is missing"));
         let aliases: Vec<&str> = command.get_all_aliases().collect();
-        for alias in entry["aliases"].as_array().unwrap() {
-            assert!(aliases.contains(&alias.as_str().unwrap()), "{trail} lacks alias {alias}");
+        for alias in entry["aliases"].as_array().into_iter().flatten().map(|alias| alias.as_str().unwrap()) {
+            let sibling = parent.get_subcommands().any(|other| other.get_name() == alias);
+            assert!(aliases.contains(&alias) || sibling, "{trail} lacks alias {alias}");
         }
-        for option in entry["options"].as_array().unwrap() {
-            let long = option["flags"].as_str().unwrap().trim_start_matches("--").split(' ').next().unwrap();
-            assert!(command.get_arguments().any(|arg| arg.get_long() == Some(long)), "{trail} lacks --{long}");
+        for option in entry["options"].as_array().into_iter().flatten() {
+            for flag in option["flags"].as_str().unwrap().split(", ") {
+                let long = flag.trim_start_matches("--").split(' ').next().unwrap();
+                let declares = |arg: &clap::Arg| {
+                    arg.get_long() == Some(long) || arg.get_all_aliases().is_some_and(|known| known.contains(&long))
+                };
+                assert!(command.get_arguments().any(declares), "{trail} lacks --{long}");
+            }
         }
-        for argument in entry["arguments"].as_array().unwrap() {
+        for argument in entry["arguments"].as_array().into_iter().flatten() {
             let want = argument["name"].as_str().unwrap();
             let has_value_name =
                 |arg: &clap::Arg| arg.get_value_names().is_some_and(|names| names.iter().any(|n| n.as_str() == want));
@@ -213,7 +249,7 @@ mod tests {
                 "{trail} lacks <{want}>"
             );
         }
-        for sub in entry["commands"].as_array().unwrap() {
+        for sub in entry["commands"].as_array().into_iter().flatten() {
             assert_catalogued(command, sub, &trail);
         }
     }
