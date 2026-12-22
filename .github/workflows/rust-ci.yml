@@ -35,3 +35,10 @@ jobs:
         run: |
           rust/target/release/hypertask capabilities --json | cmp - src/capabilities.json
           code=0; HOME="$RUNNER_TEMP" rust/target/release/hypertask status || code=$?; test "$code" -eq 2
+      - name: Prove the release CLI end to end with cli-verify
+        run: |
+          .claude/skills/verify/bin/cli-verify doctor --bin rust/target/release/hypertask --stub
+          .claude/skills/verify/bin/cli-verify drive boards-views --bin rust/target/release/hypertask --stub --out "$RUNNER_TEMP/cli-verify-evidence"
+      - name: Show cli-verify evidence
+        if: failure()
+        run: cat "$RUNNER_TEMP"/cli-verify-evidence/*.json || true
