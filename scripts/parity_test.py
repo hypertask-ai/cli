@@ -146,7 +146,7 @@ def resolve_node_cli(explicit: str | None) -> list[str]:
 def resolve_rust_cli(explicit: str | None) -> list[str]:
     cli = Path(explicit).expanduser() if explicit else DEFAULT_RUST_CLI
     if not cli.is_file():
-        raise AssertionError(f"Rust CLI not found at {cli}; run `cargo build --manifest-path rust/Cargo.toml --release --locked` first or pass --rust-cli")
+        raise AssertionError(f"Rust CLI not found at {cli}; run `cargo build --release --locked` in rust/ first or pass --rust-cli")
     return [str(cli.resolve())]
 
 
