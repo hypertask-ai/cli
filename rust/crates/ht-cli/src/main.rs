@@ -1,4 +1,6 @@
+mod catalog;
 mod commands;
+mod completions;
 mod discovery;
 mod output;
 mod reports;
@@ -7,7 +9,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use ht_core::config::{config_path, has_environment_token};
 use ht_core::{Api, CliError, Config};
 
@@ -40,6 +42,7 @@ use commands::user::UserCommand;
 use commands::view::ViewCommand;
 use commands::webhook::WebhookCommand;
 use commands::{LazyClient, auth, chat, meta, render};
+use completions::Shell;
 use discovery::Refusal;
 
 const CAPABILITIES: &str = include_str!("../../../../src/capabilities.json");
@@ -75,7 +78,15 @@ enum Command {
     /// Print the CLI version
     Version,
     #[command(alias = "commands", about = "Print the full command catalogue")]
-    Capabilities,
+    Capabilities {
+        #[arg(long, help = "Compare the catalogue with the commands this binary accepts")]
+        check: bool,
+    },
+    #[command(about = "Print a shell completion script")]
+    Completion {
+        #[command(subcommand)]
+        shell: Shell,
+    },
     #[command(about = "Show help and live product features")]
     Help {
         #[command(subcommand)]
@@ -287,7 +298,9 @@ fn run(cli: Cli) -> Result<Option<String>, CliError> {
     let human = cli.human && !(cli.json && is_json_first);
     let printed = match cli.command {
         Command::Version => Ok(format!("hypertask {VERSION}")),
-        Command::Capabilities => {
+        Command::Completion { shell } => return Ok(Some(completions::script(shell, Cli::command()))),
+        Command::Capabilities { check: true } => catalog::check(),
+        Command::Capabilities { check: false } => {
             return Ok(Some(if cli.json { CAPABILITIES.to_owned() } else { discovery::markdown() }));
         }
         Command::Help { command: HelpCommand::Features } => meta::features(&api, cli.json),
@@ -365,7 +378,8 @@ fn manages_token(command: &Command) -> bool {
     matches!(
         command,
         Command::Version
-            | Command::Capabilities
+            | Command::Capabilities { .. }
+            | Command::Completion { .. }
             | Command::Login(_)
             | Command::Logout
             | Command::Status
@@ -406,14 +420,6 @@ mod tests {
 
     use super::{CAPABILITIES, Cli, Command, discovery, output};
 
-    const AUTH_GROUPS: [&str; 9] =
-        ["login", "logout", "status", "token", "update", "context", "teams", "presence", "chat"];
-    const BOARD_GROUPS: [&str; 9] =
-        ["project", "section", "labels", "fields", "view", "task", "search", "comment", "blockers"];
-    const WORKSPACE_GROUPS: [&str; 11] =
-        ["inbox", "messages", "time", "pages", "draft", "report", "skills", "ai", "feedback", "webhook", "user"];
-    const AGENT_GROUPS: [&str; 2] = ["agents", "agent"];
-
     #[test]
     fn capabilities_describe_the_cli() {
         let catalog: Value = serde_json::from_str(CAPABILITIES).unwrap();
@@ -441,7 +447,7 @@ mod tests {
             let words = [name.to_owned(), "--json".to_owned()];
             assert_eq!(discovery::preflight(&words), Ok(None));
             let cli = Cli::try_parse_from(["hypertask", name, "--json"]).unwrap();
-            assert!(matches!(cli.command, Command::Capabilities));
+            assert!(matches!(cli.command, Command::Capabilities { check: false }));
             assert_eq!(super::run(cli).unwrap().unwrap(), CAPABILITIES);
             let text = super::run(Cli::try_parse_from(["hypertask", name]).unwrap()).unwrap().unwrap();
             assert!(text.contains("## URL formats") && text.contains("`task get`"), "{text}");
@@ -470,57 +476,12 @@ mod tests {
     }
 
     #[test]
-    fn board_commands_match_the_capabilities_catalogue() {
-        let catalog: Value = serde_json::from_str(CAPABILITIES).unwrap();
-        let mut root = Cli::command();
-        root.build();
-        for group in AUTH_GROUPS.iter().chain(&BOARD_GROUPS).chain(&WORKSPACE_GROUPS).chain(&AGENT_GROUPS) {
-            let entry = catalog["commands"].as_array().unwrap().iter().find(|entry| entry["name"] == *group).unwrap();
-            assert_catalogued(&root, entry, "hypertask");
-        }
-        for group in ["decision", "admin"] {
-            let entry = catalog["commands"].as_array().unwrap().iter().find(|entry| entry["name"] == group).unwrap();
-            let command = root.find_subcommand(group).unwrap();
-            for sub in entry["commands"].as_array().unwrap() {
-                assert_catalogued(command, sub, &format!("hypertask {group}"));
-            }
-        }
-    }
-
-    /// Every catalogued subcommand, alias, long flag and positional of `entry` exists in clap.
-    fn assert_catalogued(parent: &clap::Command, entry: &Value, trail: &str) {
-        let name = entry["name"].as_str().unwrap();
-        let trail = format!("{trail} {name}");
-        let command = parent.get_subcommands().find(|command| command.get_name() == name);
-        let command = command.unwrap_or_else(|| panic!("{trail} is missing"));
-        let aliases: Vec<&str> = command.get_all_aliases().collect();
-        for alias in entry["aliases"].as_array().into_iter().flatten().map(|alias| alias.as_str().unwrap()) {
-            let sibling = parent.get_subcommands().any(|other| other.get_name() == alias);
-            assert!(aliases.contains(&alias) || sibling, "{trail} lacks alias {alias}");
-        }
-        for option in entry["options"].as_array().into_iter().flatten() {
-            for flag in option["flags"].as_str().unwrap().split(", ") {
-                let long = flag.trim_start_matches("--").split(' ').next().unwrap();
-                let declares = |arg: &clap::Arg| {
-                    arg.get_long() == Some(long) || arg.get_all_aliases().is_some_and(|known| known.contains(&long))
-                };
-                let arg = command.get_arguments().find(|arg| declares(arg));
-                let arg = arg.unwrap_or_else(|| panic!("{trail} lacks --{long}"));
-                let valued = option["flags"].as_str().unwrap().contains('<');
-                assert_eq!(arg.get_action().takes_values(), valued, "{trail} --{long}");
-            }
-        }
-        for argument in entry["arguments"].as_array().into_iter().flatten() {
-            let want = argument["name"].as_str().unwrap();
-            let has_value_name =
-                |arg: &clap::Arg| arg.get_value_names().is_some_and(|names| names.iter().any(|n| n.as_str() == want));
-            assert!(
-                command.get_arguments().any(|arg| arg.is_positional() && has_value_name(arg)),
-                "{trail} lacks <{want}>"
-            );
-        }
-        for sub in entry["commands"].as_array().into_iter().flatten() {
-            assert_catalogued(command, sub, &trail);
+    fn completion_needs_no_login_and_prints_the_script_as_is() {
+        for shell in ["bash", "zsh", "fish"] {
+            let cli = Cli::try_parse_from(["hypertask", "completion", shell, "--json"]).unwrap();
+            assert!(super::manages_token(&cli.command));
+            let text = super::run(cli).unwrap().unwrap();
+            assert!(text.contains("hypertask") && text.contains("--idempotency-key"), "{shell}: {text}");
         }
     }
 }

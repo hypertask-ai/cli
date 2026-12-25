@@ -9,6 +9,7 @@ Before any token exists, a user or a newly installed agent asks the binary what 
 - `help-no-token` prints usage without asking for a token.
 - `unknown-command` names the command it could not find, lists the real ones, and exits 1.
 - `missing-option` names each required option that was left out as `required option: --<name>`, and exits 2.
+- `completion` prints a bash, zsh or fish script with no login, and `capabilities --check` proves the catalogue matches the commands.
 
 ## How to get to it (user POV)
 
@@ -35,7 +36,8 @@ Preconditions:
 - **Help without a token.** Run `drive help-no-token --help`. Exit 0, stdout contains `capabilities --json`, and `help-no-token.stderr` does not contain `authentication token is missing`. A build with HTPR-10645 also says how to turn failure reports off: `HYPERTASK_NO_ERROR_REPORTS=1`.
 - **Unknown command.** Run `drive unknown-command bogus-command`. Exit 1. The first line of `unknown-command.stderr` is `unknown command: bogus-command`, a `valid commands:` line follows, and stdout is empty.
 - **Missing option.** Run `drive missing-option pages create`. Exit 2, `missing-option.stderr` contains `required option: --task`, and stdout is empty. Needs a build with HTPR-10645.
-- **Proof.** Keep all five `.stdout`, `.stderr` and `.exit` files. The pair `doctor.txt` plus `artifact.sha256` is what makes the run reproducible on another host.
+- **Completion.** Run `drive completion-bash completion bash`, then the same for `zsh` and `fish`. Each exits 0 and its stdout contains `--idempotency-key`. Run `drive capabilities-check capabilities --check`: exit 0 and stdout `{"ok":true,"drift":[]}`. Needs a build with HTPR-10661. `scripts/no_login_discovery_test.py <binary>` also loads the bash script and completes real command lines.
+- **Proof.** Keep all `.stdout`, `.stderr` and `.exit` files. The pair `doctor.txt` plus `artifact.sha256` is what makes the run reproducible on another host.
 
 ## Gotchas
 
