@@ -50,6 +50,8 @@ RESPONSES = {
 
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     def do_GET(self) -> None:
         target = urlsplit(self.path)
         mode, framing, _, _ = target.path.strip("/").split("/")
