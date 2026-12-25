@@ -1,0 +1,527 @@
+use std::collections::BTreeSet;
+use std::fmt::Write;
+
+use clap::error::ErrorKind;
+use serde_json::Value;
+
+use crate::{CAPABILITIES, VERSION};
+
+const CHOOSE: &str = "choose one of the valid commands listed above.";
+const SEE_HELP: &str = "run the same command with --help.";
+const MISSING: &str = "required command input is missing";
+const INVALID: &str = "command input is invalid";
+const GLOBAL_FLAGS: [&str; 6] = ["api-url", "help", "human", "json", "token", "version"];
+const SWITCHES: [&str; 38] = [
+    "help",
+    "version",
+    "json",
+    "human",
+    "force",
+    "all",
+    "all-boards",
+    "enabled",
+    "disabled",
+    "confirm",
+    "clear",
+    "restore",
+    "create",
+    "stdin",
+    "off",
+    "has-due-date",
+    "summary",
+    "markdown",
+    "clear-due",
+    "clear-parent",
+    "comment",
+    "compose",
+    "html",
+    "canvas",
+    "dry-run",
+    "apply",
+    "clear-description",
+    "running",
+    "default",
+    "clear-labels",
+    "clear-assignees",
+    "add",
+    "self",
+    "yes",
+    "improve",
+    "include-activity",
+    "once",
+    "print-token",
+];
+const NO_PAGE: &str = concat!(
+    "run `hypertask help` for the command list, ",
+    "or `hypertask capabilities --json` for every command and option.",
+);
+const ROOT_HELP: &str = concat!(
+    ", native Hypertask CLI\n",
+    "\n",
+    "Usage: hypertask [--json] [--token <jwt>] [--api-url <url>] <command> ...\n",
+    "\n",
+    "Run `hypertask capabilities --json` for the complete command and option catalog.\n",
+    "Agent sessions: run `hypertask chat listen` in the background; answer with `hypertask chat reply ",
+    "<chat-id> --text <text>`.\n",
+    "Run `hypertask help features` for live product features and their destinations.\n",
+    "A Question: comment that @mentions a person using a real mention shows up in their Inbox, split ",
+    "Decisions when enabled: https://app.hypertask.ai/inbox?split=Decisions.\n",
+    "Agent log: `hypertask activity add <ticket> --text <note>` writes it (no --kind, nobody is notified) and ",
+    "`hypertask task agent-log <ticket>` reads it.\n",
+    "\n",
+    "AI agents: run `hypertask feedback --kind bug --tool \"task get\" \"what went wrong\"` on your own when ",
+    "a hypertask command fails unexpectedly. The kind and the note are kept on the filed ticket for our own ",
+    "team's agents and dropped for customer agents. Never include task, board or comment content.\n",
+    "\n",
+    "Commands:",
+);
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub code: u8,
+    pub text: String,
+}
+
+impl Refusal {
+    fn new(code: u8, detail: &str, summary: &str, step: &str) -> Self {
+        Self { code, text: format!("{}\nhypertask: {summary}\nNext: {step}", detail.trim_end()) }
+    }
+}
+
+#[derive(Default)]
+struct Words<'a> {
+    path: Vec<&'a str>,
+    options: Vec<&'a str>,
+    version: bool,
+    unfinished: Option<&'a str>,
+}
+
+pub fn preflight(words: &[String]) -> Result<Option<String>, Refusal> {
+    let catalog: Value = serde_json::from_str(CAPABILITIES).unwrap_or_default();
+    let given = split_words(words);
+    let topic = help_topic(&catalog, &given);
+    if !given.path.is_empty() && topic.is_none() {
+        check_path(&catalog, &given.path)?;
+    }
+    check_options(&catalog, &given)?;
+    if let Some(name) = given.unfinished {
+        return Err(Refusal::new(2, &format!("missing value for --{name}"), MISSING, SEE_HELP));
+    }
+    if given.version {
+        return Ok(Some(format!("hypertask {VERSION}")));
+    }
+    if given.path.is_empty() {
+        return Ok(Some(root_help(&catalog)));
+    }
+    Ok(topic.map(|topic| help_page(&catalog, &topic)))
+}
+
+#[must_use]
+pub fn invalid_input(error: &clap::Error) -> Refusal {
+    let rendered = error.to_string();
+    let detail = rendered.split("\n\n").next().unwrap_or_default();
+    let missing = matches!(error.kind(), ErrorKind::MissingRequiredArgument | ErrorKind::MissingSubcommand);
+    let detail = detail.strip_prefix("error: ").unwrap_or(detail);
+    Refusal::new(2, detail, if missing { MISSING } else { INVALID }, SEE_HELP)
+}
+
+fn all_digits(word: &str) -> bool {
+    !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn split_words(words: &[String]) -> Words<'_> {
+    let mut given = Words::default();
+    let mut rest = words.iter().map(String::as_str).peekable();
+    let mut only_positional = false;
+    while let Some(word) = rest.next() {
+        let Some(short) = word.strip_prefix('-').filter(|tail| !only_positional && !tail.is_empty()) else {
+            given.path.push(word);
+            continue;
+        };
+        if all_digits(short) {
+            given.path.push(word);
+            continue;
+        }
+        if short == "-" {
+            only_positional = true;
+            continue;
+        }
+        let raw = short.strip_prefix('-').unwrap_or(short);
+        let (name, inline) = raw.split_once('=').map_or((raw, false), |(name, _)| (name, true));
+        let name = match name {
+            "h" => "help",
+            "V" => "version",
+            _ => name,
+        };
+        given.options.push(name);
+        if inline {
+            continue;
+        }
+        if raw == "version" && rest.peek().is_some_and(|value| all_digits(value)) {
+            rest.next();
+        } else if name == "version" {
+            given.version = true;
+        } else if !SWITCHES.contains(&name) && rest.next().is_none() {
+            given.unfinished = Some(name);
+        }
+    }
+    if given.path.first() == Some(&"create-board") {
+        given.path.insert(0, "project");
+    }
+    given
+}
+
+fn list<'a>(entry: &'a Value, key: &str) -> &'a [Value] {
+    entry[key].as_array().map_or(&[], Vec::as_slice)
+}
+
+fn field<'a>(entry: &'a Value, key: &str) -> &'a str {
+    entry[key].as_str().unwrap_or_default()
+}
+
+fn find<'a>(parent: &'a Value, word: &str) -> Option<&'a Value> {
+    list(parent, "commands").iter().find(|entry| {
+        field(entry, "name") == word || list(entry, "aliases").iter().any(|alias| alias.as_str() == Some(word))
+    })
+}
+
+fn help_topic<'a>(catalog: &Value, given: &Words<'a>) -> Option<Vec<&'a str>> {
+    if given.options.contains(&"help") {
+        return Some(given.path.clone());
+    }
+    match given.path.as_slice() {
+        ["help", "features", ..] => None,
+        ["help", topic @ ..] => Some(topic.to_vec()),
+        [root, "help"] => {
+            find(catalog, root).filter(|command| !list(command, "commands").is_empty()).map(|_| vec![*root])
+        }
+        _ => None,
+    }
+}
+
+fn check_path(catalog: &Value, path: &[&str]) -> Result<(), Refusal> {
+    if path.first() == Some(&"raw") {
+        let Some(extra) = path.get(4) else { return Ok(()) };
+        let detail = format!("unexpected argument: {extra}\naccepted arguments: METHOD path body");
+        return Err(Refusal::new(2, &detail, INVALID, SEE_HELP));
+    }
+    let mut command = catalog;
+    for (index, word) in path.iter().enumerate() {
+        let commands = list(command, "commands");
+        if commands.is_empty() {
+            return check_arguments(command, &path[index..]);
+        }
+        let parent = index.checked_sub(1).map_or("", |before| path[before]);
+        command = find(command, word).ok_or_else(|| unknown_command(commands, parent, word))?;
+    }
+    let commands = list(command, "commands");
+    if commands.is_empty() { Ok(()) } else { Err(Refusal::new(2, &choices(commands), MISSING, CHOOSE)) }
+}
+
+fn check_arguments(command: &Value, given: &[&str]) -> Result<(), Refusal> {
+    let accepted = list(command, "arguments");
+    if accepted.last().is_some_and(|last| last["variadic"] == true) {
+        return Ok(());
+    }
+    let Some(extra) = given.get(accepted.len()) else { return Ok(()) };
+    let names: Vec<&str> = accepted.iter().map(|argument| field(argument, "name")).collect();
+    let names = if names.is_empty() { "(none)".to_owned() } else { names.join(" ") };
+    let mut detail = format!("unexpected argument: {extra}\naccepted arguments: {names}");
+    let flags = list(command, "options").iter().map(|option| field(option, "flags"));
+    let valued: Vec<&str> = flags.filter(|flags| flags.contains('<')).collect();
+    if !valued.is_empty() {
+        let _ = write!(detail, "\noptions that take a value: {}", valued.join(", "));
+    }
+    Err(Refusal::new(2, &detail, INVALID, SEE_HELP))
+}
+
+fn choices(commands: &[Value]) -> String {
+    let names: Vec<&str> = commands.iter().map(|command| field(command, "name")).collect();
+    format!("valid commands: {}", names.join(" "))
+}
+
+fn unknown_command(commands: &[Value], parent: &str, word: &str) -> Refusal {
+    let mut detail = format!("unknown command: {word}\n{}", choices(commands));
+    let noun = word.rsplit('.').next().unwrap_or(word);
+    if let Some(suggestion) = suggest(commands, noun).or_else(|| suggest(commands, word)) {
+        let _ = write!(detail, "\ndid you mean: {suggestion}");
+    }
+    if let Some(hint) = misplaced_hint(parent, word) {
+        let _ = write!(detail, "\n{hint}");
+    }
+    Refusal::new(1, &detail, "that command does not exist", CHOOSE)
+}
+
+fn misplaced_hint(parent: &str, word: &str) -> Option<&'static str> {
+    match (parent, word) {
+        (_, "board" | "boards") | ("board" | "boards", _) => {
+            Some("board columns are sections: hypertask section list --project <id>")
+        }
+        ("comment" | "comments" | "activity", "last" | "log" | "tail") => {
+            Some("a ticket's agent log is read with: hypertask task agent-log <ticket>")
+        }
+        ("task" | "tasks" | "ticket" | "tickets", "comment" | "comments") => {
+            Some("a ticket's comments are read with: hypertask comment list <ticket>")
+        }
+        _ => None,
+    }
+}
+
+fn suggest<'a>(commands: &'a [Value], word: &str) -> Option<&'a str> {
+    let mut best = None;
+    let mut limit = 3;
+    for candidate in commands.iter().map(|command| field(command, "name")) {
+        if word.contains(candidate) || (word.len() > 2 && candidate.contains(word)) {
+            return Some(candidate);
+        }
+        let distance = edit_distance(candidate.as_bytes(), word.as_bytes());
+        if distance < limit {
+            limit = distance;
+            best = Some(candidate);
+        }
+    }
+    best
+}
+
+fn edit_distance(from: &[u8], to: &[u8]) -> usize {
+    let mut above: Vec<usize> = (0..=to.len()).collect();
+    for (row, left) in from.iter().enumerate() {
+        let mut current = vec![row + 1];
+        for (column, right) in to.iter().enumerate() {
+            let swapped = above[column] + usize::from(left != right);
+            current.push(swapped.min(above[column + 1] + 1).min(current[column] + 1));
+        }
+        above = current;
+    }
+    above[to.len()]
+}
+
+fn option_names(entry: &Value) -> impl Iterator<Item = &str> {
+    list(entry, "options").iter().flat_map(|option| field(option, "flags").split(',')).filter_map(|flag| {
+        let flag = flag.trim();
+        match flag.strip_prefix("--") {
+            Some(long) => long.split([' ', '\t', '<']).next(),
+            None => flag.strip_prefix('-').filter(|short| short.len() == 1),
+        }
+    })
+}
+
+fn check_options(catalog: &Value, given: &Words) -> Result<(), Refusal> {
+    let mut accepted = BTreeSet::new();
+    let mut command = catalog;
+    for word in &given.path {
+        let Some(child) = find(command, word) else { break };
+        command = child;
+        accepted.extend(option_names(child));
+    }
+    let shared: Vec<&str> = option_names(catalog).chain(["help", "human"]).collect();
+    let Some(unknown) = given.options.iter().find(|name| !accepted.contains(*name) && !shared.contains(name)) else {
+        return Ok(());
+    };
+    if accepted.is_empty() {
+        accepted.extend(GLOBAL_FLAGS);
+    }
+    let flags: Vec<String> = accepted.iter().map(|name| format!("--{name}")).collect();
+    let detail = format!("unknown option: --{unknown}\naccepted flags: {}", flags.join(", "));
+    let step = "retry with one of the accepted flags listed above.";
+    Err(Refusal::new(2, &detail, "the command does not accept that option", step))
+}
+
+fn root_help(catalog: &Value) -> String {
+    let mut page = format!("hypertask {VERSION}{ROOT_HELP}");
+    for command in list(catalog, "commands") {
+        let _ = write!(page, " {}", field(command, "name"));
+    }
+    page
+}
+
+fn help_page(catalog: &Value, topic: &[&str]) -> String {
+    if topic.is_empty() {
+        return root_help(catalog);
+    }
+    if topic == ["features"] {
+        return "live product features: hypertask help features".to_owned();
+    }
+    let mut command = catalog;
+    let mut trail = String::from("hypertask");
+    for word in topic {
+        let Some(child) = find(command, word) else {
+            if list(command, "commands").is_empty() {
+                break;
+            }
+            return format!("no help page for: hypertask {}\n{NO_PAGE}", topic.join(" "));
+        };
+        command = child;
+        let _ = write!(trail, " {}", field(child, "name"));
+    }
+    command_page(command, &trail)
+}
+
+fn argument_label(argument: &Value) -> String {
+    let dots = if argument["variadic"] == true { "..." } else { "" };
+    let name = field(argument, "name");
+    if argument["required"] == true { format!(" <{name}{dots}>") } else { format!(" [{name}{dots}]") }
+}
+
+fn command_page(command: &Value, trail: &str) -> String {
+    let (options, commands) = (list(command, "options"), list(command, "commands"));
+    let mut page = format!("{}\n\nUsage: {trail}", field(command, "description"));
+    page.extend(list(command, "arguments").iter().map(argument_label));
+    page.push_str(if options.is_empty() { "" } else { " [options]" });
+    page.push_str(if commands.is_empty() { "\n" } else { " <command>\n" });
+    if trail == "hypertask task" {
+        page.push_str("\na ticket's comments are read with: hypertask comment list <ticket>\n");
+    }
+    if !options.is_empty() {
+        page.push_str("\nOptions:\n");
+    }
+    for option in options {
+        let required = if option["required"] == true { " (required)" } else { "" };
+        let _ = writeln!(page, "  {}{required}\n      {}", field(option, "flags"), field(option, "description"));
+    }
+    if !commands.is_empty() {
+        page.push_str("\nCommands:\n");
+    }
+    for child in commands {
+        let _ = writeln!(page, "  {}\n      {}", field(child, "name"), field(child, "description"));
+    }
+    let _ = write!(page, "\nExample:\n  {trail}{}\n\n  -h, --help\n      Show help", example(command));
+    page
+}
+
+fn example(command: &Value) -> String {
+    let mut leaf = command;
+    let mut line = String::new();
+    while let Some(child) = list(leaf, "commands").first() {
+        leaf = child;
+        let _ = write!(line, " {}", field(child, "name"));
+    }
+    let is_required = |entry: &&Value| entry["required"] == true;
+    line.extend(list(leaf, "arguments").iter().filter(is_required).map(argument_label));
+    let options = list(leaf, "options");
+    let required: Vec<&Value> = options.iter().filter(is_required).collect();
+    let shown = if required.is_empty() { options.iter().take(1).collect() } else { required };
+    for option in shown {
+        let _ = write!(line, " {}", field(option, "flags"));
+    }
+    line
+}
+
+#[must_use]
+pub fn markdown() -> String {
+    let catalog: Value = serde_json::from_str(CAPABILITIES).unwrap_or_default();
+    let mut page = format!("# Hypertask CLI capabilities\n\n{}\n\n## Commands\n\n", field(&catalog, "description"));
+    write_leaves(&mut page, "", &catalog);
+    page.push_str("\n## URL formats\n\n");
+    for (name, format) in catalog["urlFormats"].as_object().into_iter().flatten() {
+        let format = format.as_str().unwrap_or_default();
+        let _ = if name == "rules" { writeln!(page, "\n{format}") } else { writeln!(page, "- `{name}`: `{format}`") };
+    }
+    page.push_str("\nRun `hypertask capabilities --json` for arguments, options, and aliases.");
+    page
+}
+
+fn write_leaves(page: &mut String, prefix: &str, parent: &Value) {
+    for command in list(parent, "commands") {
+        let trail = format!("{prefix}{}", field(command, "name"));
+        if list(command, "commands").is_empty() {
+            let _ = writeln!(page, "- `{trail}`: {}", field(command, "description"));
+        } else {
+            write_leaves(page, &format!("{trail} "), command);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::{Refusal, invalid_input, markdown, preflight};
+    use crate::Cli;
+
+    fn check(line: &str) -> Result<Option<String>, Refusal> {
+        let words: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
+        preflight(&words)
+    }
+
+    fn refused(line: &str) -> (u8, String) {
+        let refusal = check(line).unwrap_err();
+        (refusal.code, refusal.text)
+    }
+
+    #[test]
+    fn unknown_commands_exit_one_and_name_the_valid_ones() {
+        let (code, text) = refused("bogus-command");
+        assert_eq!(code, 1);
+        assert!(text.starts_with("unknown command: bogus-command\nvalid commands: feedback login "), "{text}");
+        let tail = "hypertask: that command does not exist\nNext: choose one of the valid commands listed above.";
+        assert!(text.ends_with(tail), "{text}");
+        let (code, text) = refused("task comments HTPR-1 --bogus x");
+        assert_eq!(code, 1);
+        assert!(text.contains("\na ticket's comments are read with: hypertask comment list <ticket>\n"), "{text}");
+        assert!(refused("task lst").1.contains("\ndid you mean: list\n"));
+        assert_eq!(refused("help bogus features extra --nope x").0, 2);
+    }
+
+    #[test]
+    fn bad_input_exits_two_with_a_next_step() {
+        let cases = [
+            ("task", "valid commands: list next get"),
+            ("task get HTPR-1 --nope 1", "unknown option: --nope\naccepted flags: --fields, --project, --task"),
+            ("status --nope", "unknown option: --nope\naccepted flags: --api-url, --help, --human, --json"),
+            ("task list --project", "missing value for --project"),
+            ("project list --limit 5 extra", "unexpected argument: extra\naccepted arguments: (none)"),
+        ];
+        for (line, want) in cases {
+            let (code, text) = refused(line);
+            assert_eq!(code, 2, "{line}");
+            assert!(text.starts_with(want) && text.contains("\nNext: "), "{line}: {text}");
+        }
+        let error = Cli::try_parse_from(["hypertask", "task", "waiting-on", "HTPR-1", "--json"]).err().unwrap();
+        let refusal = invalid_input(&error);
+        assert_eq!(refusal.code, 2);
+        assert!(refusal.text.contains("--user") && refusal.text.contains("\nNext: "), "{}", refusal.text);
+    }
+
+    #[test]
+    fn help_is_answered_from_the_catalogue_without_a_login() {
+        let root = check("").unwrap().unwrap();
+        assert!(root.contains("Usage: hypertask") && root.contains("\nCommands: feedback login"), "{root}");
+        assert_eq!(check("--help").unwrap().unwrap(), root);
+        assert_eq!(check("help").unwrap().unwrap(), root);
+        let page = check("task --help").unwrap().unwrap();
+        assert!(page.contains("\n\nUsage: hypertask task <command>\n"), "{page}");
+        for line in ["help task", "tasks help", "-h ticket"] {
+            assert_eq!(check(line).unwrap().unwrap(), page, "{line}");
+        }
+        assert!(check("help task get").unwrap().unwrap().contains("Usage: hypertask task get"));
+        assert!(check("help nothing").unwrap().unwrap().starts_with("no help page for: hypertask nothing\n"));
+        assert!(check("--version").unwrap().unwrap().starts_with("hypertask 0."));
+    }
+
+    #[test]
+    fn valid_commands_pass_through() {
+        let lines = [
+            "commands --json",
+            "capabilities --human",
+            "search help",
+            "help features",
+            "raw GET /mcp/hello",
+            "create-board --team t1 --title B",
+            "task blocker-comment HTPR-1 --comment-id -1",
+            "task description-restore HTPR-1 --version 3",
+            "inbox archive 9 -35688",
+        ];
+        for line in lines {
+            assert_eq!(check(line), Ok(None), "{line}");
+        }
+    }
+
+    #[test]
+    fn markdown_lists_leaf_commands_and_url_formats() {
+        let page = markdown();
+        assert!(page.contains("\n## Commands\n") && page.contains("\n- `task get`: "), "{page}");
+        assert!(page.contains("- `board`: `https://app.hypertask.ai/project?id={boardId}`\n"), "{page}");
+        assert!(page.contains("\n\ntaskNumber is the number after the ticket prefix"), "{page}");
+    }
+}

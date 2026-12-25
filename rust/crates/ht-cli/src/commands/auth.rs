@@ -147,13 +147,13 @@ impl<'a> Guide<'a> {
     }
 
     fn json(&self) -> String {
+        let mut out: Value = serde_json::from_str(SAVED).unwrap_or_default();
         let mut signed = json!({"name": self.name});
         if let Some(owner) = self.owner {
             signed["owner"] = owner.into();
         }
         let board = self.board.as_ref().map(|board| json!({"id": board.id, "title": board.title, "url": board.url}));
         let steps = self.steps.iter().map(|(step, command)| json!({"step": step, "command": command}));
-        let mut out: Value = serde_json::from_str(SAVED).unwrap_or_default();
         out["signedInAs"] = signed;
         out["board"] = board.unwrap_or_default();
         out["nextSteps"] = steps.collect();
@@ -217,7 +217,8 @@ fn check_hello(api: &dyn Api) -> Check {
             let reason = reply["reason"].as_str().unwrap_or_default();
             let state = if reason.is_empty() { "invalid_token" } else { reason };
             let refused = CliError::from_status(code, reason).message().to_owned();
-            (state.to_owned(), true, Some(CliError::Rejected(refused)))
+            let guidance = format!("hypertask: {refused}\nNext: {RECOVERY_HINT}");
+            (state.to_owned(), true, Some(CliError::Rejected(refused).with_stderr(guidance)))
         }
         _ => unverified(),
     }
@@ -281,7 +282,11 @@ mod tests {
     use crate::commands::fake::FakeApi;
     use crate::{Cli, Command};
 
-    const AGENT_HELLO: &str = r#"{"success":true,"user":{"displayName":"Maria Lopez","email":"m@example.com"},"agent":{"id":"agent-1","displayName":"Claude Code"},"boards":[{"id":9142,"title":"Product Launch","boardUrl":"https://app.hypertask.ai/project?id=9142"}],"boardsTotal":1}"#;
+    const AGENT_HELLO: &str = concat!(
+        r#"{"success":true,"user":{"displayName":"Maria Lopez","email":"m@example.com"},"agent":{"id":"agent-1","#,
+        r#""displayName":"Claude Code"},"boards":[{"id":9142,"title":"Product Launch","#,
+        r#""boardUrl":"https://app.hypertask.ai/project?id=9142"}],"boardsTotal":1}"#
+    );
     const AGENT_GUIDE: &str = "Signed in as Claude Code (agent of Maria Lopez)
 Board: Product Launch
 https://app.hypertask.ai/project?id=9142
@@ -293,7 +298,10 @@ Next steps your agent can run now:
 
 Or just ask your agent: \"What's on my Hypertask board?\"
 ";
-    const APPROVAL: &str = r#"{"id":"device-fixture","approvalUrl":"http://127.0.0.1:9/approve","expiresAt":"2030-01-01T00:05:00.000Z","interval":1}"#;
+    const APPROVAL: &str = concat!(
+        r#"{"id":"device-fixture","approvalUrl":"http://127.0.0.1:9/approve","expiresAt":"2030-01-01T00:05:00.000Z","#,
+        r#""interval":1}"#
+    );
 
     fn scratch(name: &str) -> PathBuf {
         let directory = std::env::temp_dir().join(format!("ht-cli-auth-{name}-{}", std::process::id()));
@@ -319,13 +327,24 @@ Or just ask your agent: \"What's on my Hypertask board?\"
     #[test]
     fn guide_shows_the_agent_owner_and_exact_next_steps() {
         assert_eq!(guide(AGENT_HELLO, false).unwrap(), AGENT_GUIDE);
-        let want = r#"{"success":true,"saved":true,"configPath":"~/.hypertask/config.json","signedInAs":{"name":"Claude Code","owner":"Maria Lopez"},"board":{"id":9142,"title":"Product Launch","url":"https://app.hypertask.ai/project?id=9142"},"nextSteps":[{"step":"See the board","command":"hypertask task list --project 9142"},{"step":"Create a first task","command":"hypertask task create --project 9142 --title \"My first task\""},{"step":"Read the board rules","command":"hypertask project playbook 9142"}]}"#;
+        let want = concat!(
+            r#"{"success":true,"saved":true,"configPath":"~/.hypertask/config.json","#,
+            r#""signedInAs":{"name":"Claude Code","owner":"Maria Lopez"},"board":{"id":9142,"title":"Product Launch","#,
+            r#""url":"https://app.hypertask.ai/project?id=9142"},"nextSteps":[{"step":"See the board","#,
+            r#""command":"hypertask task list --project 9142"},{"step":"Create a first task","#,
+            r#""command":"hypertask task create --project 9142 --title \"My first task\""},"#,
+            r#"{"step":"Read the board rules","command":"hypertask project playbook 9142"}]}"#
+        );
         assert_eq!(guide(AGENT_HELLO, true).unwrap(), want);
     }
 
     #[test]
     fn guide_honours_server_steps_start_boards_and_empty_accounts() {
-        let steps = r#"{"user":{"email":"m@example.com"},"boards":[{"id":7,"title":"Only Board","boardUrl":"https://example.test/board/7"}],"nextSteps":[{"step":"Browse tasks","command":"hypertask task list --project 7","tool":"x"}]}"#;
+        let steps = concat!(
+            r#"{"user":{"email":"m@example.com"},"boards":[{"id":7,"title":"Only Board","#,
+            r#""boardUrl":"https://example.test/board/7"}],"nextSteps":[{"step":"Browse tasks","#,
+            r#""command":"hypertask task list --project 7","tool":"x"}]}"#
+        );
         let parsed: Value = serde_json::from_str(&guide(steps, true).unwrap()).unwrap();
         let browse = json!({"step": "Browse tasks", "command": "hypertask task list --project 7"});
         assert_eq!(parsed["nextSteps"], json!([browse]));
@@ -336,22 +355,38 @@ Or just ask your agent: \"What's on my Hypertask board?\"
         let empty = steps.replace(server_steps, "[]");
         assert!(guide(&empty, true).unwrap().ends_with(r#""nextSteps":[]}"#));
         assert!(!guide(&empty, false).unwrap().contains("Next steps"));
-        let start = r#"{"user":{"email":"m@example.com"},"agent":null,"boards":[{"id":1,"title":"Alpha","boardUrl":"https://app.hypertask.ai/project?id=1"}],"boardsTotal":3,"startBoard":{"id":2,"title":"Beta","boardUrl":"https://app.hypertask.ai/project?id=2"}}"#;
+        let start = concat!(
+            r#"{"user":{"email":"m@example.com"},"agent":null,"boards":[{"id":1,"title":"Alpha","#,
+            r#""boardUrl":"https://app.hypertask.ai/project?id=1"}],"boardsTotal":3,"startBoard":{"id":2,"#,
+            r#""title":"Beta","boardUrl":"https://app.hypertask.ai/project?id=2"}}"#
+        );
         let parsed: Value = serde_json::from_str(&guide(start, true).unwrap()).unwrap();
         assert_eq!((parsed["board"]["id"].as_i64(), parsed["moreBoards"]["total"].as_i64()), (Some(2), Some(3)));
         let text = guide(start, false).unwrap();
-        let head = "Signed in as m@example.com\nBoard: Beta\nhttps://app.hypertask.ai/project?id=2\nYou have 3 boards: hypertask project list\n";
+        let head = concat!(
+            "Signed in as m@example.com\nBoard: Beta\nhttps://app.hypertask.ai/project?id=2\nYou have 3 boards: ",
+            "hypertask project list\n"
+        );
         assert!(text.starts_with(head) && text.contains("hypertask task list --project 2"), "{text}");
-        let none = r#"{"user":{"email":"m@example.com"},"agent":{"id":"agent-1"},"boards":[],"boardsTotal":0,"startBoard":null}"#;
-        let want = r#"{"success":true,"saved":true,"configPath":"~/.hypertask/config.json","signedInAs":{"name":"m@example.com","owner":"m@example.com"},"board":null,"nextSteps":[]}"#;
+        let none = r#"{"user":{"email":"m@example.com"},"agent":{"id":"agent-1"},"boards":[],"startBoard":null}"#;
+        let want = concat!(
+            r#"{"success":true,"saved":true,"configPath":"~/.hypertask/config.json","#,
+            r#""signedInAs":{"name":"m@example.com","owner":"m@example.com"},"board":null,"nextSteps":[]}"#
+        );
         assert_eq!(guide(none, true).unwrap(), want);
-        let text = "Signed in as m@example.com (agent of m@example.com)\nNo board yet. Create one in your Hypertask web app.\n\nOr just ask your agent: \"What's on my Hypertask board?\"\n";
+        let text = concat!(
+            "Signed in as m@example.com (agent of m@example.com)\nNo board yet. Create one in your Hypertask web ",
+            "app.\n\nOr just ask your agent: \"What's on my Hypertask board?\"\n"
+        );
         assert_eq!(guide(none, false).unwrap(), text);
     }
 
     #[test]
     fn guide_escapes_server_strings_and_rejects_invalid_hellos() {
-        let body = r#"{"user":{"displayName":"Maria \"M\"\nLopez"},"boards":[{"id":1,"title":"Product \"Launch\"","boardUrl":"u"}]}"#;
+        let body = concat!(
+            r#"{"user":{"displayName":"Maria \"M\"\nLopez"},"boards":[{"id":1,"title":"Product \"Launch\"","#,
+            r#""boardUrl":"u"}]}"#
+        );
         let parsed: Value = serde_json::from_str(&guide(body, true).unwrap()).unwrap();
         assert_eq!(parsed["signedInAs"]["name"], "Maria \"M\"\nLopez");
         assert_eq!(parsed["board"]["title"], "Product \"Launch\"");
@@ -409,7 +444,7 @@ Or just ask your agent: \"What's on my Hypertask board?\"
         let offline = FakeNet::new(&[]);
         let bad_code = login(&["hypertask", "login", "--code", "BAD"], &offline, &json!({}), &path).unwrap_err();
         assert_eq!(bad_code.exit_code(), 2);
-        assert!(offline.sent.borrow().is_empty());
+        assert_eq!(offline.sent.borrow().len(), 0);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"token":"saved-old-token"}"#);
     }
 

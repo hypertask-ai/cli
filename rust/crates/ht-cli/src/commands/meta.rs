@@ -2,18 +2,20 @@ use std::cmp::Ordering;
 use std::time::Duration;
 
 use clap::{Args, Subcommand};
-use ht_core::http::send_once;
-use ht_core::{Api, CliError, Query};
+use ht_core::http::{decode, send_once};
+use ht_core::{Api, CliError, Method, Query};
 use serde_json::{Value, json};
 
 use super::task::read::ticket_context;
-use super::usage;
+use super::{render, usage};
 use crate::CAPABILITIES;
 
 const PROJECTS: &str = "/mcp/projects?status=Normal&limit=100";
 const RELEASES: &str = "https://api.github.com/repos/hypertask-ai/cli/releases/latest";
 const RELEASE_PAGE: &str = "https://github.com/hypertask-ai/cli/releases/latest";
 const INSTALL: &str = "curl -fsSL https://raw.githubusercontent.com/hypertask-ai/cli/main/scripts/install.sh | bash";
+const NO_FEATURES: &str =
+    "live features are unavailable on this server (GET /api/mcp/features returned 404); update the server";
 const UNUSABLE: &str = "the server returned a response the CLI could not use";
 
 #[derive(Args, Debug)]
@@ -38,6 +40,54 @@ pub struct PresenceArgs {
     team: String,
 }
 
+#[derive(Args, Debug)]
+pub struct RawArgs {
+    #[arg(value_name = "METHOD")]
+    method: String,
+    #[arg(value_name = "path")]
+    route: String,
+    #[arg(value_name = "body", allow_hyphen_values = true)]
+    body: Option<String>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum HelpCommand {
+    #[command(about = "Show live product features")]
+    Features,
+}
+
+pub fn raw(api: &dyn Api, args: &RawArgs) -> Result<Value, CliError> {
+    let methods = [Method::Get, Method::Post, Method::Put, Method::Patch, Method::Delete];
+    let method = methods.into_iter().find(|method| method.as_str().eq_ignore_ascii_case(&args.method));
+    let method = method.ok_or_else(|| {
+        usage(format!("invalid method: {}; valid methods: GET, POST, PUT, PATCH, DELETE", args.method))
+    })?;
+    let body = args.body.as_deref().map(serde_json::from_str::<Value>).transpose();
+    let body = body.map_err(|err| usage(format!("the body is not JSON: {err}")))?;
+    api.call(method, &args.route, body.as_ref())
+}
+
+pub fn features(api: &dyn Api, json: bool) -> Result<String, CliError> {
+    let (status, body) = api.request(Method::Get, "/mcp/features", None)?;
+    if status == 404 {
+        return Err(CliError::NotFound(NO_FEATURES.into()).with_stderr(format!("hypertask: {NO_FEATURES}")));
+    }
+    let reply = decode(status, &body)?;
+    if json {
+        return Ok(render(&reply));
+    }
+    let invalid = || CliError::Server(UNUSABLE.into());
+    let mut lines = [Vec::new(), Vec::new()];
+    for row in reply["features"].as_array().ok_or_else(invalid)? {
+        let key = row["key"].as_str().ok_or_else(invalid)?;
+        let about = row["description"].as_str().ok_or_else(invalid)?;
+        let link = row["url"].as_str().map_or_else(String::new, |url| format!(" ({url})"));
+        let name = row["name"].as_str().unwrap_or(key);
+        lines[usize::from(!key.starts_with("core-"))].push(format!("{name}: {about}{link}"));
+    }
+    Ok(lines.concat().join("\n"))
+}
+
 pub fn context(api: &dyn Api, args: &ContextArgs) -> Result<Value, CliError> {
     if let Some(ticket) = &args.ticket {
         return ticket_context(api, ticket, args.project.as_deref(), args.summary);
@@ -48,7 +98,8 @@ pub fn context(api: &dyn Api, args: &ContextArgs) -> Result<Value, CliError> {
     let mut context = api.get("/mcp/user/context")?;
     let mut boards = api.get(PROJECTS)?;
     let Some(fields) = context.as_object_mut() else { return Err(CliError::Server(UNUSABLE.into())) };
-    fields.insert("projects".into(), boards.get_mut("projects").map_or(Value::Null, Value::take));
+    let boards = boards.get_mut("projects").map(Value::take).ok_or_else(|| CliError::Server(UNUSABLE.into()))?;
+    fields.insert("projects".into(), boards);
     let catalog = serde_json::from_str::<Value>(CAPABILITIES).unwrap_or_default();
     fields.insert("urlFormats".into(), catalog["urlFormats"].clone());
     Ok(context)
@@ -131,6 +182,7 @@ mod tests {
             Command::Context(args) => super::context(&api, &args),
             Command::Teams { command: TeamsCommand::List } => super::teams(&api),
             Command::Presence(args) => super::presence(&api, &args),
+            Command::Raw(args) => super::raw(&api, &args),
             _ => panic!("not a meta command: {input:?}"),
         };
         (api, result)
@@ -147,6 +199,8 @@ mod tests {
         assert!(context["urlFormats"]["ticket"].is_string());
         let (_, odd) = run(&["hypertask", "context"], &[(200, "[]"), (200, "[]")]);
         assert_eq!(odd.unwrap_err().exit_code(), 7);
+        let (_, boardless) = run(&["hypertask", "context"], &[(200, user), (200, "{}")]);
+        assert_eq!(boardless.unwrap_err().process_code(), 4);
         let found = r#"{"success":true,"tasks":[{"id":38870,"projectId":15,"ticketNumber":"HTPR-8409"}]}"#;
         let (api, result) = run(&["hypertask", "context", "HTPR-8409", "--summary"], &[(200, found)]);
         result.unwrap();
@@ -156,6 +210,21 @@ mod tests {
             assert_eq!(result.unwrap_err().exit_code(), 2);
             assert_eq!(api.lines(), [] as [String; 0]);
         }
+    }
+
+    #[test]
+    fn raw_and_features_read_the_api() {
+        let (api, result) = run(&["hypertask", "raw", "post", "/mcp/x", r#"{"a":1}"#], &[(200, r#"{"ok":1}"#)]);
+        assert_eq!(result.unwrap(), json!({"ok": 1}));
+        assert_eq!(api.calls()[0].2, Some(json!({"a": 1})));
+        assert_eq!(run(&["hypertask", "raw", "HEAD", "/mcp/x"], &[]).1.unwrap_err().exit_code(), 2);
+        let writes = json!({"key": "ai", "description": "Writes"});
+        let reads = json!({"key": "core-inbox", "name": "Inbox", "url": "u", "description": "Reads"});
+        let listed = json!({"features": [writes, reads]}).to_string();
+        let text = super::features(&FakeApi::new(&[(200, listed.as_str())]), false).unwrap();
+        assert_eq!(text, "Inbox: Reads (u)\nai: Writes");
+        let gone = super::features(&FakeApi::new(&[(404, "{}")]), false).unwrap_err();
+        assert_eq!((gone.process_code(), gone.stdout()), (4, None));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
 
 use clap::Args;
+use ht_core::error::UNUSABLE;
 use ht_core::query::encode;
 use ht_core::{Api, CliError, Query};
 use serde_json::Value;
@@ -95,7 +96,8 @@ pub fn list(api: &dyn Api, args: &TaskListArgs) -> Result<Value, CliError> {
     path.add("offset", args.offset.as_deref().unwrap_or("0"));
     list.apply(&mut path)?;
     if !all_updated {
-        return api.get(path.as_str());
+        let page = api.get(path.as_str())?;
+        return if page.is_null() { Err(CliError::Server(UNUSABLE.into())) } else { Ok(page) };
     }
     let statuses: &[&str] = if args.status.is_none() && !list.has_filter("status") { &["", "Archive"] } else { &[""] };
     let mut combined = all_pages(api, path.as_str(), statuses)?;
@@ -216,7 +218,10 @@ mod tests {
                     "--limit",
                     "20",
                 ],
-                "/mcp/tasks?project_id=15&offset=0&fields=title%2Curl&limit=20&filter.section=AI%20Review&filter.has_pr=red",
+                concat!(
+                    "/mcp/tasks?project_id=15&offset=0&fields=title%2Curl&limit=20",
+                    "&filter.section=AI%20Review&filter.has_pr=red"
+                ),
             ),
             (
                 &["list", "--project", "15", "--priority", "high", "--limit", "1"],
@@ -244,21 +249,21 @@ mod tests {
             ]
         );
         assert_eq!(refused(&["list", "--section", "Doing"], &[]), (2, 0));
+        for unusable in ["", " \r\n\t", r#"{"success":true,"tasks":["#] {
+            let (result, _) = run(&["list", "--project", "15"], &[(200, unusable)]);
+            let error = result.unwrap_err();
+            assert_eq!((error.process_code(), error.stdout()), (4, None), "{unusable:?}");
+            assert!(error.report().contains("response the CLI could not use"), "{error:?}");
+        }
         assert_eq!(refused(&["list", "--project", "15", "--priority", "impossible"], &[]), (2, 0));
     }
 
     #[test]
     fn updated_since_reads_every_page_of_normal_then_archive() {
         let replies = [
-            (
-                200,
-                r#"{"success":true,"tasks":[{"id":4,"updatedAt":"2026-01-01"}],"total":2,"nextCursor":"normal-cursor"}"#,
-            ),
+            (200, r#"{"tasks":[{"id":4,"updatedAt":"2026-01-01"}],"total":2,"nextCursor":"normal-cursor"}"#),
             (200, r#"{"success":true,"tasks":[{"id":3,"updatedAt":"2026-03-01"}],"total":2,"nextCursor":null}"#),
-            (
-                200,
-                r#"{"success":true,"tasks":[{"id":2,"updatedAt":"2026-02-01"}],"total":2,"nextCursor":"archive-cursor"}"#,
-            ),
+            (200, r#"{"tasks":[{"id":2,"updatedAt":"2026-02-01"}],"total":2,"nextCursor":"archive-cursor"}"#),
             (200, r#"{"success":true,"tasks":[{"id":1,"updatedAt":"2026-02-01"}],"total":2,"nextCursor":null}"#),
         ];
         let (result, calls) =
@@ -298,7 +303,7 @@ mod tests {
 
     #[test]
     fn search_restores_empty_descriptions_and_links() {
-        let found = r#"{"success":true,"tasks":[{"id":32507,"ticketNumber":"HTPR-5658","projectId":15,"description":""}],"total":1}"#;
+        let found = r#"{"tasks":[{"id":32507,"ticketNumber":"HTPR-5658","projectId":15,"description":""}],"total":1}"#;
         let detail = r#"{"success":true,"tasks":[{"id":32507,"description":"Full description"}]}"#;
         for fields in ["", " , "] {
             let (result, calls) = run(&["search", "search", "--fields", fields], &[(200, found), (200, detail)]);

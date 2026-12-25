@@ -41,6 +41,12 @@ jobs:
           .claude/skills/verify/bin/cli-verify drive boards-views --bin rust/target/release/hypertask --stub --out "$RUNNER_TEMP/cli-verify-evidence"
           .claude/skills/verify/bin/cli-verify drive tasks-comments --bin rust/target/release/hypertask --stub --out "$RUNNER_TEMP/cli-verify-evidence"
           .claude/skills/verify/bin/cli-verify drive auth-context --bin rust/target/release/hypertask --stub --out "$RUNNER_TEMP/cli-verify-evidence"
+          .claude/skills/verify/bin/cli-verify drive parity-discovery --bin rust/target/release/hypertask --stub --out "$RUNNER_TEMP/cli-verify-evidence"
+      - name: Run full CLI contract and parity suites on Rust binary
+        run: |
+          python3 scripts/output_parity_test.py rust/target/release/hypertask
+          python3 scripts/htpr_7323_url_formats_test.py rust/target/release/hypertask
+          python3 scripts/no_login_discovery_test.py rust/target/release/hypertask
       - name: Show cli-verify evidence
         if: failure()
         run: cat "$RUNNER_TEMP"/cli-verify-evidence/*.json || true

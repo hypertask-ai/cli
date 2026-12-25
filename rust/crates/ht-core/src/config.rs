@@ -102,7 +102,10 @@ impl Config {
     }
 
     pub fn require_token(&self) -> Result<&SecretToken, CliError> {
-        self.token.as_ref().ok_or_else(|| CliError::Usage(format!("authentication token is missing: {TOKEN_HINT}")))
+        self.token.as_ref().ok_or_else(|| {
+            CliError::Usage(format!("authentication token is missing: {TOKEN_HINT}"))
+                .with_stderr(format!("hypertask: authentication token is missing\nNext: {TOKEN_HINT}."))
+        })
     }
 
     pub fn save_token(&self, path: &Path, token: &str) -> Result<(), CliError> {

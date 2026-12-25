@@ -29,7 +29,7 @@ pub mod user;
 pub mod view;
 pub mod webhook;
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::io::Read;
 use std::path::Path;
 
@@ -43,17 +43,24 @@ pub struct LazyClient<'a> {
     config: &'a Config,
     token: Option<SecretToken>,
     client: OnceCell<ApiClient>,
+    body: RefCell<Option<String>>,
 }
 
 impl<'a> LazyClient<'a> {
     #[must_use]
     pub fn new(config: &'a Config) -> Self {
-        Self { config, token: None, client: OnceCell::new() }
+        Self { config, token: None, client: OnceCell::new(), body: RefCell::default() }
     }
 
     #[must_use]
     pub fn management(config: &'a Config, key: Option<&SecretToken>) -> Self {
-        Self { config, token: management_key(config, key), client: OnceCell::new() }
+        Self { config, token: management_key(config, key), client: OnceCell::new(), body: RefCell::default() }
+    }
+
+    /// The last reply exactly as the server sent it.
+    #[must_use]
+    pub fn take_body(&self) -> Option<String> {
+        self.body.take()
     }
 
     fn client(&self) -> Result<&ApiClient, CliError> {
@@ -75,7 +82,9 @@ pub fn management_key(config: &Config, flag: Option<&SecretToken>) -> Option<Sec
 
 impl Api for LazyClient<'_> {
     fn request(&self, method: Method, path: &str, body: Option<&Value>) -> Result<(u16, String), CliError> {
-        self.client()?.request(method, path, body)
+        let reply = self.client()?.request(method, path, body)?;
+        *self.body.borrow_mut() = Some(reply.1.clone());
+        Ok(reply)
     }
 }
 
