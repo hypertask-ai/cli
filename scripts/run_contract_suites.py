@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run every scripts/*_test.py against one compiled CLI binary, so a new or renamed suite cannot be left out."""
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import subprocess
@@ -14,10 +15,18 @@ OWN_ARGUMENTS = {
     "parity_test.py": ["--architecture-only"],
     "parity_test_test.py": [],
 }
+TIMED = {"cli_error_report_test.py", "headless_login_test.py", "no_login_discovery_test.py"}
+WORKERS = 4
 
 
 def discover():
     return sorted(path.name for path in SCRIPTS.glob("*_test.py"))
+
+
+def timed_run(name, binary):
+    started = time.monotonic()
+    problem, output = run_suite(name, binary)
+    return name, problem, output, time.monotonic() - started
 
 
 def run_suite(name, binary):
@@ -44,14 +53,16 @@ def main():
     if not os.access(binary, os.X_OK):
         sys.exit(f"not an executable: {binary}")
     suites = discover()
-    unknown = sorted(set(OWN_ARGUMENTS) - set(suites))
+    unknown = sorted((set(OWN_ARGUMENTS) | TIMED) - set(suites))
     if unknown:
-        sys.exit(f"suites named in OWN_ARGUMENTS are missing: {', '.join(unknown)}")
+        sys.exit(f"suites this runner names are missing: {', '.join(unknown)}")
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        results = list(pool.map(lambda name: timed_run(name, binary), [name for name in suites if name not in TIMED]))
+    results += [timed_run(name, binary) for name in suites if name in TIMED]
+    assert sorted(name for name, *_ in results) == suites, "a discovered suite did not run"
     failures = {}
-    for name in suites:
-        started = time.monotonic()
-        problem, output = run_suite(name, binary)
-        print(f"::group::{'FAIL' if problem else 'ok'} {name} ({time.monotonic() - started:.1f}s)")
+    for name, problem, output, elapsed in results:
+        print(f"::group::{'FAIL' if problem else 'ok'} {name} ({elapsed:.1f}s)")
         print(output.rstrip())
         print("::endgroup::", flush=True)
         if problem:
