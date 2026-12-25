@@ -135,6 +135,9 @@ class Handler(BaseHTTPRequestHandler):
             if request["query"].get("ticket_number") == ["HTPR-404"]:
                 self.respond(404, '{"success":false,"error":"Task not found"}')
                 return
+            if request["query"].get("project_id") == ["999999999"]:
+                self.respond(403, '{"success":false,"error":"Project not found or access denied"}')
+                return
             name = "task-get.json" if "ticket_number" in request["query"] else "task-list.json"
             self.respond(200, fixture(name))
             return
@@ -495,6 +498,12 @@ def main() -> None:
                 "Next: check the requested identifier and retry.\n"
             ), f"not-found guidance was {missing.stderr!r}")
             expect(json.loads(missing.stdout)["error"] == "Task not found", missing.stdout)
+
+            wrong_board = run(binary, token, api_url, home, "task", "list", "--project", "999999999", "--limit", "1")
+            expect(wrong_board.returncode == 4, f"wrong-board exit was {wrong_board.returncode}")
+            expect(json.loads(wrong_board.stdout)["error"] == "Project not found or access denied", wrong_board.stdout)
+            expect("Next: check the board or resource ID with: hypertask project list." in wrong_board.stderr, wrong_board.stderr)
+            expect("rotate-token" not in wrong_board.stderr, wrong_board.stderr)
 
             with Handler.lock:
                 before = len(Handler.requests)
