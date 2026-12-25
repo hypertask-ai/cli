@@ -5,7 +5,7 @@ from pathlib import Path
 
 SKILL = Path(__file__).resolve().parents[1] / ".claude" / "skills" / "verify"
 HELPER = SKILL / "bin" / "cli-verify"
-AREAS = ["parity-discovery", "auth-context", "tasks-comments", "boards-views"]
+AREAS = ["parity-discovery", "auth-context", "tasks-comments", "boards-views", "fault-and-stress"]
 FEATURE_H2 = ["Sub-features", "How to get to it (user POV)", "Driving it with cli-verify", "Gotchas"]
 SENTINEL = "e30.ambient.sentinel-secret"
 MOCK = r'''#!/usr/bin/env python3
@@ -72,10 +72,15 @@ def main():
             proof = json.loads(evidence.read_text())
             assert proof["home_removed"] and proof["steps"], args
             assert real or args != ("doctor",) or "[REDACTED]" in evidence.read_text(), "echoed token not redacted"
+            if args == ("doctor",):
+                assert sorted(drive["name"] for drive in proof["data"]["drives"]) == sorted(AREAS), proof["data"]
+        live = subprocess.run([str(HELPER), "drive", "fault-and-stress", "--bin", binary, "--api-url", "http://127.0.0.1:1"],
+                              capture_output=True, text=True, timeout=30)
+        assert live.returncode == 2 and "only runs against the loopback stub" in live.stderr, live
         assert config.read_text() == '{"token":"%s"}' % SENTINEL, "ambient config changed"
         proc, result, _ = verify(os.path.join(tmp, "missing"), home, out, "doctor")
         assert proc.returncode == 1 and not result["ok"] and "not an executable" in result["error"]
-    print(f"verify skill passed: {len(runs) + 2} checks against {'the binary' if real else 'a mock CLI'}")
+    print(f"verify skill passed: {len(runs) + 3} checks against {'the binary' if real else 'a mock CLI'}")
 
 
 main()

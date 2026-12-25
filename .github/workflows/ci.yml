@@ -2,14 +2,15 @@ name: CI
 
 on:
   pull_request:
-    branches:
-      - main
+    branches: [main]
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number }}
+  group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -65,6 +66,30 @@ jobs:
           fi
           version=$(node -p "require('./npm/install.cjs').BINARY_VERSION")
           test "$("$RUST_CLI" --version)" = "hypertask $version (rust)"
+
+      - name: Smoke test release CLI
+        run: |
+          "$RUST_CLI" capabilities --json | cmp - src/capabilities.json
+          code=0; HOME="$RUNNER_TEMP" "$RUST_CLI" status || code=$?; test "$code" -eq 2
+
+      - name: Prove the release CLI end to end with every cli-verify drive
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          EVIDENCE: ${{ runner.temp }}/cli-verify-evidence
+        run: |
+          verify=.claude/skills/verify/bin/cli-verify
+          "$verify" doctor --bin "$RUST_CLI" --stub --out "$EVIDENCE"
+          drives=$(jq -er '.data.drives | map(.name) | if length > 0 then join(" ") else error("no drives") end' "$EVIDENCE/doctor.json")
+          failed=""
+          for drive in $drives; do
+            "$verify" drive "$drive" --bin "$RUST_CLI" --stub --out "$EVIDENCE" || failed="$failed $drive"
+          done
+          if [ -n "$failed" ]; then
+            cat "$EVIDENCE"/*.json
+            echo "::error::cli-verify drives failed:$failed"
+            exit 1
+          fi
+          echo "cli-verify drives passed: $drives"
 
       - name: Test fleet installers and release pull
         run: |
