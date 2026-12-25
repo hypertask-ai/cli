@@ -3,7 +3,8 @@ members = ["crates/ht-core", "crates/ht-cli"]
 resolver = "3"
 
 [workspace.package]
-version = "0.2.73"
+version = "0.2.74"
+rust-version = "1.101.0"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -23,12 +23,12 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Set up Rust and musl
-        run: |
-          rustup toolchain install stable --profile minimal --component clippy,rustfmt
-          rustup default stable
-          sudo apt-get update
-          sudo apt-get install -y musl-tools
+      - name: Set up pinned Rust
+        working-directory: rust
+        run: rustup toolchain install && rustup show active-toolchain
+
+      - name: Install musl
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
 
       - name: Cache Rust build
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -36,22 +36,25 @@ jobs:
           path: |
             ~/.cargo/registry
             rust/target
-          key: rust-musl-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          key: rust-musl-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
           restore-keys: rust-musl-${{ runner.os }}-
 
       - name: Install parity-reference Node CLI
         run: npm install --prefix "$RUNNER_TEMP/node-cli" @hypertask/hypertask_cli@2.0.6
 
       - name: Check Rust formatting
-        run: cargo fmt --manifest-path rust/Cargo.toml --all --check
+        working-directory: rust
+        run: cargo fmt --all --check
 
       - name: Run Rust lints
         if: ${{ !cancelled() }}
-        run: cargo clippy --manifest-path rust/Cargo.toml --all-targets --locked -- -D warnings
+        working-directory: rust
+        run: cargo clippy --all-targets --locked -- -D warnings
 
       - name: Run Rust unit tests
         if: ${{ !cancelled() }}
-        run: cargo test --manifest-path rust/Cargo.toml --all-targets --locked
+        working-directory: rust
+        run: cargo test --all-targets --locked
 
       - name: Build static baseline x86_64 release CLI
         id: build
@@ -134,8 +137,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Set up Rust
-        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Set up pinned Rust
+        working-directory: rust
+        run: rustup toolchain install && rustup show active-toolchain
 
       - name: Build Windows x64 CLI
         run: |

@@ -24,8 +24,7 @@ esac
 
 repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repo_root"
-rustup target add "$target"
-cargo build --manifest-path rust/Cargo.toml --release --locked --target "$target"
+(cd rust && rustup target add "$target" && cargo build --release --locked --target "$target")
 mkdir -p dist
 cp "rust/target/$target/release/$binary" "dist/$asset"
 chmod 0755 "dist/$asset"

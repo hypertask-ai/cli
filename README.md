@@ -336,10 +336,16 @@ hypertask --version
 
 Windows x64 binaries are available from [GitHub Releases](https://github.com/hypertask-ai/cli/releases). The npm v2 installer source is under `npm/`; publishing it is a separate owner-approved release step.
 
+From 0.2.74, each release file has a GitHub build attestation. It proves that a workflow in this repository produced the file, which a checksum alone cannot. The installer does not check it. To check a downloaded file yourself with the GitHub CLI:
+
+```bash
+gh attestation verify hypertask-linux-x86_64 --repo hypertask-ai/cli
+```
+
 ## Build from source
 
 ```bash
-cargo build --manifest-path rust/Cargo.toml --release --locked
+(cd rust && cargo build --release --locked)
 ./scripts/install-fleet.sh rust/target/release/hypertask
 ```
 
@@ -347,7 +353,7 @@ To move fleet install to a pull timer, run `bash scripts/fleet-pull-install.sh` 
 
 The timer needs Bash, curl, jq, GNU coreutils, flock, and a running systemd user manager. Inspect it with `systemctl --user status hypertask-fleet-pull.timer` and `journalctl --user -u hypertask-fleet-pull.service`. The checksum is supplied by the same GitHub release as the binary. GitHub-hosted CI builds the static baseline x86_64 release binary and runs the isolated fleet installer and pull tests.
 
-Tags matching `v*` build five customer binaries on native GitHub-hosted runners with `scripts/build-release.sh`, test the installers, and publish a GitHub release with SHA-256 checksums.
+Tags matching `v*` build five customer binaries on native GitHub-hosted runners with `scripts/build-release.sh`, test the installers, attest the binaries and `checksums.txt`, and publish a GitHub release with SHA-256 checksums. `rust/rust-toolchain.toml` pins the Rust version for CI, releases and local builds.
 
 ## Agent usage
 
@@ -483,7 +489,7 @@ Every pull request to `main` runs the Rust format, lint and unit tests, builds t
 ## Verification
 
 ```bash
-cargo test --manifest-path rust/Cargo.toml --all-targets --locked
+(cd rust && cargo test --all-targets --locked)
 python3 -m unittest scripts/parity_test_test.py
 python3 scripts/parity_test.py --capabilities-only
 python3 scripts/parity_test.py --architecture-only
