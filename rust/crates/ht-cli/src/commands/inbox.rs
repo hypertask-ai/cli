@@ -11,9 +11,7 @@ const STREAM_KEYS: [&str; 4] = ["success", "user_notifications", "agent_notifica
 
 #[derive(Subcommand, Debug)]
 pub enum InboxCommand {
-    #[command(
-        about = "List notifications. Piped output is plain, tab-separated, complete, and machine-readable (no truncation, no color codes) - safe to parse directly without --json."
-    )]
+    #[command(about = "List notifications. Piped output is JSON, the same as --json.")]
     List(BlockersArgs),
     #[command(about = "Show counts describing one board's inbox load")]
     Composition(CompositionArgs),
