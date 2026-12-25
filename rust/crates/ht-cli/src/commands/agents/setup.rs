@@ -277,8 +277,7 @@ fn ready<'a>(reply: &'a Value, created: &'a Created) -> Result<Ready<'a>, CliErr
     let user = &reply["user"];
     let boards: Vec<Board> = reply["boards"]
         .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default()
+        .map_or_default(Vec::as_slice)
         .iter()
         .filter_map(|board| {
             let title = board["title"].as_str().or_else(|| board["name"].as_str()).unwrap_or_default();
