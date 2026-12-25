@@ -6,6 +6,7 @@ use ht_core::{Api, CliError};
 use serde_json::{Map, Value, json};
 
 use super::attachments;
+use super::idempotency::{IdempotencyKey, KeyArg};
 use super::resolve::identifier;
 use super::rich_text::{html_or_markdown, improve_command};
 use super::task::{Ticket, invalid};
@@ -15,6 +16,10 @@ const MAX_TEXT: usize = 1024 * 1024;
 const KINDS: [&str; 3] = ["question", "qa", "done"];
 const LOGGED: &str =
     "Saved to the agent log (no comment, nobody notified). Use --kind question|qa|done to post a comment for people.";
+const CHECK_IMPROVED: &str = concat!(
+    "read the ticket with: hypertask comment list <ticket>. Retry only if the comment is missing; ",
+    "--improve writes new text on each run, so an idempotency key cannot stop a duplicate."
+);
 const NOT_UPLOADED: &str = "Attachments were not uploaded because no comment was created. Use --kind question|qa|done to post with attachments.";
 
 #[derive(Subcommand, Debug)]
@@ -118,6 +123,8 @@ pub struct AddArgs {
         help = "Which AI rewrite to run with --improve: improve-readability (default), fix-spelling, summarize, make-shorter, or translate:<language>"
     )]
     improve_command: Option<String>,
+    #[command(flatten)]
+    key: KeyArg,
 }
 
 #[derive(Args, Debug)]
@@ -216,6 +223,7 @@ fn add(api: &dyn Api, args: &AddArgs, json: bool) -> Result<String, CliError> {
     if args.improve_command.is_some() && !args.improve {
         return Err(usage("--improve-command requires --improve"));
     }
+    let key = args.key.resolve()?;
     let mut text = text_of(args)?;
     let reference = identifier(args.ticket.as_deref(), args.task.as_deref())?;
     let mut ticket = Ticket::new(api, reference, args.project.as_deref())?;
@@ -238,7 +246,19 @@ fn add(api: &dyn Api, args: &AddArgs, json: bool) -> Result<String, CliError> {
     if !attach.is_empty() {
         body.insert("has_attachments".into(), true.into());
     }
-    let mut reply = api.post("/mcp/comments", Some(&Value::Object(body)))?;
+    let step = if args.improve { CHECK_IMPROVED.to_owned() } else { key.retry_step() };
+    publish(api, &ticket, &body.into(), &attach, &key, json).map_err(|error| error.with_retry_step(&step))
+}
+
+fn publish(
+    api: &dyn Api,
+    ticket: &Ticket,
+    body: &Value,
+    attach: &[String],
+    key: &IdempotencyKey,
+    json: bool,
+) -> Result<String, CliError> {
+    let mut reply = key.post(api, "/mcp/comments", body)?;
     if reply.get("routedTo").and_then(Value::as_str) == Some("log") {
         if !attach.is_empty() {
             eprintln!("{NOT_UPLOADED}");
@@ -251,7 +271,7 @@ fn add(api: &dyn Api, args: &AddArgs, json: bool) -> Result<String, CliError> {
     let Some(comment) = reply.get("comment").and_then(|comment| comment.get("id")).and_then(Value::as_i64) else {
         return Err(invalid("the new comment has no id"));
     };
-    reply["attachments_uploaded"] = ticket.attach(Some(comment), &attach)?;
+    reply["attachments_uploaded"] = ticket.attach(Some(comment), attach)?;
     Ok(render(&reply))
 }
 
@@ -270,6 +290,7 @@ fn log(api: &dyn Api, args: &AddArgs, json: bool) -> Result<String, CliError> {
     if text.trim_matches([' ', '\t', '\r', '\n']).is_empty() {
         return Err(missing("--text <text>"));
     }
+    let key = args.key.resolve()?;
     let reference = identifier(args.ticket.as_deref(), args.task.as_deref())?;
     let mut ticket = Ticket::new(api, reference, args.project.as_deref())?;
     ticket.check_write()?;
@@ -282,7 +303,7 @@ fn log(api: &dyn Api, args: &AddArgs, json: bool) -> Result<String, CliError> {
     let mut body = Map::new();
     body.insert("type".into(), "thought".into());
     body.insert("text".into(), text.into());
-    let reply = api.post(&path, Some(&Value::Object(body)))?;
+    let reply = key.post(api, &path, &body.into()).map_err(|error| error.with_retry_step(&key.retry_step()))?;
     Ok(if json { render(&reply) } else { LOGGED.to_owned() })
 }
 

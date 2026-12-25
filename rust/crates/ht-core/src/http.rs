@@ -56,6 +56,9 @@ pub trait Api {
     /// Sends one request and returns the status and body, whatever the status.
     fn request(&self, method: Method, path: &str, body: Option<&Value>) -> Result<(u16, String), CliError>;
 
+    /// Posts one create that `key` makes safe to repeat, and returns the status and body, whatever the status.
+    fn create(&self, path: &str, body: &Value, key: &str) -> Result<(u16, String), CliError>;
+
     /// Sends one request and returns its JSON object, or the typed error for a failed status or `"success": false`.
     fn call(&self, method: Method, path: &str, body: Option<&Value>) -> Result<Value, CliError> {
         let (status, text) = self.request(method, path, body)?;
@@ -259,14 +262,22 @@ impl ApiClient {
     }
 
     /// Sends one request once. The bearer token goes only to the `trusted` origin the user configured.
-    fn attempt(&self, method: Method, url: &str, body: Option<&Value>, trusted: bool) -> Result<Reply, BadBody> {
+    fn attempt(
+        &self,
+        method: Method,
+        url: &str,
+        body: Option<&Value>,
+        key: Option<&str>,
+        trusted: bool,
+    ) -> Result<Reply, BadBody> {
         self.wire.clear();
         LAST_STATUS.store(0, Ordering::Relaxed);
+        let key = key.map(|key| ("Idempotency-Key", key));
         let sent = match method {
             Method::Get => self.headers(self.agent.get(url), trusted).call(),
             Method::Delete if body.is_some() => self.send_body(self.agent.delete(url).force_send_body(), body, trusted),
             Method::Delete => self.headers(self.agent.delete(url), trusted).call(),
-            Method::Post => self.send_body(self.agent.post(url), body, trusted),
+            Method::Post => self.send_body(with_headers(self.agent.post(url), key.as_slice()), body, trusted),
             Method::Put => self.send_body(self.agent.put(url), body, trusted),
             Method::Patch => self.send_body(self.agent.patch(url), body, trusted),
         };
@@ -281,6 +292,48 @@ impl ApiClient {
         let (retry_after, location) = (header(&response, "retry-after"), header(&response, "location"));
         let text = read_text(&mut response, &self.wire)?;
         Ok(Reply { status, text, retry_after, location })
+    }
+
+    /// Sends one request until it is answered or its repeats run out. Every repeat of a create carries the same `key`.
+    fn exchange(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        key: Option<&str>,
+    ) -> Result<(u16, String), CliError> {
+        let start = format!("{}{path}", self.api_url);
+        guard::check(method, path);
+        guard::check_url(method, &start);
+        let mut retries = if key.is_some() { Retries::keyed() } else { Retries::new(method, body.is_some()) };
+        let follows = body.is_none() && matches!(method, Method::Get | Method::Delete);
+        let mut redirects = follows.then_some(MAX_REDIRECTS);
+        let mut url = start.clone();
+        loop {
+            let reply = match self.attempt(method, &url, body, key, is_same_origin(&start, &url)) {
+                Ok(reply) => reply,
+                Err(bad) if bad.dropped && retries.after_drop() => continue,
+                Err(bad) => return Err(bad.error),
+            };
+            if let Some(wait) = retries.after_status(reply.status, reply.retry_after.as_deref()) {
+                if reply.status == 429 {
+                    let seconds = wait.as_secs();
+                    eprintln!(
+                        "hypertask: the server is rate limiting this request; waiting {seconds}s before retrying"
+                    );
+                }
+                std::thread::sleep(wait);
+                continue;
+            }
+            let Some(left) = redirects.filter(|_| matches!(reply.status, 301 | 302 | 303 | 307 | 308)) else {
+                return Ok((reply.status, reply.text));
+            };
+            let refused = |name: &str| CliError::Network(format!("command failed ({name})"));
+            redirects = Some(left.checked_sub(1).ok_or_else(|| refused("TooManyHttpRedirects"))?);
+            let location = reply.location.ok_or_else(|| refused("HttpRedirectLocationMissing"))?;
+            url = redirect_target(&url, &location)?;
+            retries.forbid_drops();
+        }
     }
 }
 
@@ -322,45 +375,18 @@ fn redirect_target(url: &str, location: &str) -> Result<String, CliError> {
 
 impl Api for ApiClient {
     fn request(&self, method: Method, path: &str, body: Option<&Value>) -> Result<(u16, String), CliError> {
-        let start = format!("{}{path}", self.api_url);
-        guard::check(method, path);
-        guard::check_url(method, &start);
-        let mut retries = Retries::new(method, body.is_some());
-        let follows = body.is_none() && matches!(method, Method::Get | Method::Delete);
-        let mut redirects = follows.then_some(MAX_REDIRECTS);
-        let mut url = start.clone();
-        loop {
-            let reply = match self.attempt(method, &url, body, is_same_origin(&start, &url)) {
-                Ok(reply) => reply,
-                Err(bad) if bad.dropped && retries.after_drop() => continue,
-                Err(bad) => return Err(bad.error),
-            };
-            if let Some(wait) = retries.after_status(reply.status, reply.retry_after.as_deref()) {
-                if reply.status == 429 {
-                    let seconds = wait.as_secs();
-                    eprintln!(
-                        "hypertask: the server is rate limiting this request; waiting {seconds}s before retrying"
-                    );
-                }
-                std::thread::sleep(wait);
-                continue;
-            }
-            let Some(left) = redirects.filter(|_| matches!(reply.status, 301 | 302 | 303 | 307 | 308)) else {
-                return Ok((reply.status, reply.text));
-            };
-            let refused = |name: &str| CliError::Network(format!("command failed ({name})"));
-            redirects = Some(left.checked_sub(1).ok_or_else(|| refused("TooManyHttpRedirects"))?);
-            let location = reply.location.ok_or_else(|| refused("HttpRedirectLocationMissing"))?;
-            url = redirect_target(&url, &location)?;
-            retries.forbid_drops();
-        }
+        self.exchange(method, path, body, None)
+    }
+
+    fn create(&self, path: &str, body: &Value, key: &str) -> Result<(u16, String), CliError> {
+        self.exchange(Method::Post, path, Some(body), Some(key))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::io::{Read, Write};
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
 
     use serde_json::{Value, json};
 
@@ -381,8 +407,7 @@ mod tests {
         assert!(decode(500, "plain failure").unwrap_err().render(false).contains("plain failure"));
     }
 
-    fn serve_once(listener: &TcpListener) -> String {
-        let (mut stream, _) = listener.accept().unwrap();
+    fn read_request(stream: &mut TcpStream) -> String {
         let mut seen = Vec::new();
         let mut chunk = [0_u8; 4096];
         loop {
@@ -402,8 +427,35 @@ mod tests {
                 break;
             }
         }
-        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
         String::from_utf8(seen).unwrap()
+    }
+
+    fn serve_once(listener: &TcpListener) -> String {
+        let (mut stream, _) = listener.accept().unwrap();
+        let request = read_request(&mut stream);
+        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
+        request
+    }
+
+    #[test]
+    fn a_dropped_create_is_repeated_with_the_same_key_and_a_plain_post_is_not() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let dropped = [(), ()].map(|()| read_request(&mut listener.accept().unwrap().0));
+            (dropped, serve_once(&listener))
+        });
+        let config = Config::resolve(&Value::Null, &|_| None, Some("e30.e30.sig".into()), Some(url));
+        let client = ApiClient::new(&config.api_url, config.token.unwrap());
+        let body = json!({"title": "T"});
+        assert_eq!(client.post("/mcp/tasks/create", Some(&body)).unwrap_err().kind(), "network");
+        assert_eq!(client.create("/mcp/tasks/create", &body, "k-1").unwrap(), (200, "{}".to_owned()));
+        let ([plain, first], second) = server.join().unwrap();
+        assert!(!plain.to_ascii_lowercase().contains("idempotency-key"), "{plain}");
+        for request in [first, second] {
+            assert!(request.to_ascii_lowercase().contains("\r\nidempotency-key: k-1\r\n"), "{request}");
+            assert!(request.ends_with(r#"{"title":"T"}"#), "{request}");
+        }
     }
 
     #[test]

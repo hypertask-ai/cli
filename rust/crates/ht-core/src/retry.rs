@@ -27,6 +27,11 @@ impl Retries {
         }
     }
 
+    /// The repeats of a create whose idempotency key makes the server answer a repeat with the first result.
+    pub fn keyed() -> Self {
+        Self { rate_limits: RATE_LIMIT_WAITS, outages: OUTAGE_WAITS.iter(), drops: 1 }
+    }
+
     /// How long to wait before repeating a request the server answered with `status`, or `None` to report it.
     pub fn after_status(&mut self, status: u16, retry_after: Option<&str>) -> Option<Duration> {
         match status {
@@ -117,5 +122,16 @@ mod tests {
         }
         let mut read = Retries::new(Method::Get, false);
         assert_eq!((read.after_drop(), read.after_drop()), (true, false));
+    }
+
+    #[test]
+    fn a_keyed_create_repeats_only_transient_failures() {
+        let repeats = |status| {
+            let mut retries = Retries::keyed();
+            std::iter::from_fn(|| retries.after_status(status, Some("1"))).count()
+        };
+        assert_eq!([429, 502, 503, 504, 400, 409, 500].map(repeats), [3, 2, 2, 2, 0, 0, 0]);
+        let mut create = Retries::keyed();
+        assert_eq!((create.after_drop(), create.after_drop()), (true, false));
     }
 }

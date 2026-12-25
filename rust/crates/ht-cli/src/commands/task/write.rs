@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 
 use super::assign::{self, Assignee};
 use super::{Ticket, board_of, insert_text, invalid, positive_id, with_task_link};
+use crate::commands::idempotency::{IdempotencyKey, KeyArg};
 use crate::commands::resolve::{self, TaskRef, access_denied, integer_field, section_id};
 use crate::commands::rich_text::html_or_markdown;
 use crate::commands::{missing, option_list, read_file, usage};
@@ -77,6 +78,8 @@ pub struct CreateArgs {
         help = "Attach local file or http(s) URL after task is created (repeatable)"
     )]
     attach: Vec<String>,
+    #[command(flatten)]
+    key: KeyArg,
 }
 
 #[derive(Args, Debug)]
@@ -129,6 +132,7 @@ pub struct LabelEdits {
 
 pub fn create(api: &dyn Api, args: &CreateArgs) -> Result<Value, CliError> {
     let project = positive_id(&args.project, "project")?;
+    let key = args.key.resolve()?;
     if !args.compose && (args.prompt.is_some() || args.instructions.is_some()) {
         return Err(usage("--prompt and --instructions need --compose"));
     }
@@ -163,12 +167,22 @@ pub fn create(api: &dyn Api, args: &CreateArgs) -> Result<Value, CliError> {
     if !assignees.is_empty() {
         body.insert("assignee".into(), assignees.into());
     }
-    let attach = option_list(&args.attach);
-    let (status, text) = api.request(Method::Post, "/mcp/tasks/create", Some(&body.into()))?;
+    submit(api, args, project, &key, &body.into()).map_err(|error| error.with_retry_step(&key.retry_step()))
+}
+
+fn submit(
+    api: &dyn Api,
+    args: &CreateArgs,
+    project: i64,
+    key: &IdempotencyKey,
+    body: &Value,
+) -> Result<Value, CliError> {
+    let (status, text) = key.send(api, "/mcp/tasks/create", body)?;
     if access_denied(status, &text) {
         return Err(CliError::NotFound(format!("this token is not a member of project {project}")));
     }
     let mut reply = with_task_link(decode(status, &text)?)?;
+    let attach = option_list(&args.attach);
     if !attach.is_empty() {
         let number =
             reply["task"]["ticketNumber"].as_str().ok_or_else(|| invalid("the new task has no ticketNumber"))?;

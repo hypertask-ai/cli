@@ -37,6 +37,7 @@ Preconditions:
 - **Task get.** Run `task get "$QA_TICKET" --json`. Exit 0 and the returned ticket key equals `QA_TICKET`. Run it once more with `--fields title,section` and require exactly those two keys, which proves projection is honoured.
 - **Task search.** Run `task search "<a word from that ticket's title>" --project "$QA_PROJECT" --json`. Exit 0 and `"$QA_TICKET"` is in the results. Then search a nonsense word and require an empty list with exit 0, which is the empty state rather than an error.
 - **Write refusal.** Run `comment add "$QA_TICKET" --text "verify-skill probe"` with the same token. It must fail with exit 4 and a message about access, and `comment list "$QA_TICKET" --json` afterwards must contain no `verify-skill probe`. This is the proof that the token is read-only, so a later surprise write is impossible.
+- **Safe create retry.** Run `python3 scripts/idempotency_key_test.py "$HYPERTASK_BIN"` from the repository root. It never leaves `127.0.0.1`. It proves a retried `task create` or `comment add` saves one item, and that a failed one prints the key to reuse. Requires an artifact newer than 0.2.72.
 - **Proof.** Keep `manifest.json`, the list JSON, the `task get` JSON, the search JSON, and the refusal's stderr and exit code.
 
 ## Gotchas
