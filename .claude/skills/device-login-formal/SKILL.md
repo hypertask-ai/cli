@@ -1,17 +1,19 @@
 ---
 name: device-login-formal
-description: "Model-check the two-thread job behind device login: RequestJob and boundedRequest in the Zig CLI, plus the browser poll loop that drives them. Use for /device-login-formal, 'is the device login race still safe', 'recheck the double free model', or any change to src/commands/device_login.zig or the poll loop in src/commands/auth.zig."
+description: "Model-check the two-thread job behind device login: RequestJob and boundedRequest in the Zig CLI, removed in 0.2.72. Use for /device-login-formal, 'recheck the double free model', or before adding a worker thread to rust/crates/ht-cli/src/commands/device_login.rs."
 ---
 
 # Device login formal verification
 
-Device login starts a worker thread for one heap-allocated `RequestJob` and waits on its semaphore with a timeout. Exactly one of the two threads must free that job, and neither may touch it afterwards. A mistake there is a double free or a use after free that shows up only under a timeout, which is the case a test almost never reproduces. TLC walks every interleaving of both threads in a small model and names the shortest order that breaks a property.
+**This model describes the Zig CLI, which was removed in 0.2.72.** The Zig file and line references below resolve at commit `c53908b`. A passing run says nothing about the Rust CLI. Rust device login (`rust/crates/ht-cli/src/commands/device_login.rs`) has no worker thread and no manual free: it sends each request on the calling thread through `send_once` with a timeout, and the workspace forbids `unsafe`. Write a new model before giving that code a second thread.
+
+In the Zig CLI, device login starts a worker thread for one heap-allocated `RequestJob` and waits on its semaphore with a timeout. Exactly one of the two threads must free that job, and neither may touch it afterwards. A mistake there is a double free or a use after free that shows up only under a timeout, which is the case a test almost never reproduces. TLC walks every interleaving of both threads in a small model and names the shortest order that breaks a property.
 
 ## Run
 
 ```sh
 node scripts/formal-verification/run.mjs                       # every check
-node scripts/formal-verification/run.mjs device-login-request   # the shipped code
+node scripts/formal-verification/run.mjs device-login-request   # the last Zig code
 node scripts/formal-verification/run.mjs device-login-request-double-free  # the broken handoff
 ```
 
@@ -87,6 +89,6 @@ The shipped-code check has also been seen to fail on its own config. A scratch e
 4. Move `Confirmed against` above to the new commit only after you have confirmed the model describes the code at that commit.
 5. A new property means an `INVARIANT` in the `.tla` file, a name and an `expect` in `verification/formal/checks.json`, and a `.cfg` that keeps `SPECIFICATION` and `CONSTANTS` only.
 
-CI does not run this check yet. Run it yourself before any change to the two covered files.
+CI does not run this check.
 
 `/maintain-formal-verification-skill` is the pstack loop for the merges that skipped this skill.

@@ -55,7 +55,7 @@ if [ "$1 $2" = "pr view" ]; then
   exit 0
 fi
 if [ "$1" = "api" ] && [[ " $* " == *"/pulls/42/files?"* ]]; then
-  for ((index=0; index<RETURNED_FILES; index++)); do echo "src/file-$index.zig"; done
+  for ((index=0; index<RETURNED_FILES; index++)); do echo "rust/crates/ht-cli/src/file-$index.rs"; done
   exit 0
 fi
 if [ "$1" = "api" ] && [[ " $* " == *"/check-runs"* ]]; then

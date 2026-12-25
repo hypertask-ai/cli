@@ -13,7 +13,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "zig-out/bin/hypertask"
+CLI = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "rust/target/release/hypertask"
 REFUSAL = "hypertask: helpers never write to the board; report to your runner\n"
 
 

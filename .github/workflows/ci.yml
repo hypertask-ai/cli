@@ -16,14 +16,27 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      RUST_CLI: dist/hypertask-linux-x86_64
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Set up Zig
-        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
+      - name: Set up Rust and musl
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      - name: Cache Rust build
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          version: 0.15.2
+          path: |
+            ~/.cargo/registry
+            rust/target
+          key: rust-musl-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: rust-musl-${{ runner.os }}-
 
       - name: Install parity-reference Node CLI
         run: npm install --prefix "$RUNNER_TEMP/node-cli" @hypertask/hypertask_cli@2.0.6
@@ -31,19 +44,23 @@ jobs:
       - name: Test auto-merge gate
         run: python3 scripts/automerge_workflow_test.py
 
-      - name: Run ReleaseFast tests
-        run: zig build test -Doptimize=ReleaseFast
-
-      - name: Build ReleaseFast CLI
-        run: zig build -Doptimize=ReleaseFast -Dcpu=baseline
-
-      - name: Check binary runs on baseline x86_64
+      - name: Run Rust checks and unit tests
         run: |
-          objdump -d zig-out/bin/hypertask > "$RUNNER_TEMP/hypertask.disassembly"
-          if grep -q '%zmm' "$RUNNER_TEMP/hypertask.disassembly"; then
-            echo "::error::fleet binary uses AVX-512 registers; baseline x86_64 is required"
+          cargo fmt --manifest-path rust/Cargo.toml --all --check
+          cargo clippy --manifest-path rust/Cargo.toml --all-targets --locked -- -D warnings
+          cargo test --manifest-path rust/Cargo.toml --all-targets --locked
+
+      - name: Build static baseline x86_64 release CLI
+        run: ./scripts/build-release.sh hypertask-linux-x86_64
+
+      - name: Check binary is static and prints its version
+        run: |
+          if readelf -l "$RUST_CLI" | grep -q INTERP; then
+            echo "::error::the Linux release binary must be statically linked"
             exit 1
           fi
+          version=$(node -p "require('./npm/install.cjs').BINARY_VERSION")
+          test "$("$RUST_CLI" --version)" = "hypertask $version (rust)"
 
       - name: Test fleet installers and release pull
         run: |
@@ -52,26 +69,23 @@ jobs:
           shellcheck scripts/fleet-pull.sh scripts/fleet-pull-install.sh scripts/fleet_pull_test.sh
 
       - name: Test error-path output contract
-        run: python3 scripts/output_parity_test.py zig-out/bin/hypertask
+        run: python3 scripts/output_parity_test.py "$RUST_CLI"
 
       - name: Test URL formats in discovery
         run: |
-          python3 scripts/htpr_7323_url_formats_test.py zig-out/bin/hypertask
-          python3 scripts/no_login_discovery_test.py zig-out/bin/hypertask
+          python3 scripts/htpr_7323_url_formats_test.py "$RUST_CLI"
+          python3 scripts/no_login_discovery_test.py "$RUST_CLI"
 
       - name: Test customer installers
         run: |
           ./scripts/install_test.sh
           npm test --prefix npm
 
-      - name: Build Windows x64 CLI
-        run: zig build -Doptimize=ReleaseFast -Dtarget=x86_64-windows --prefix "$RUNNER_TEMP/windows-x64"
-
       - name: Check capability parity
         env:
           HT_TOKEN: ci-read-only-placeholder
           HYPERTASK_NODE_BIN: ${{ runner.temp }}/node-cli/node_modules/.bin/hypertask
-        run: python3 scripts/parity_test.py --capabilities-only
+        run: python3 scripts/parity_test.py --capabilities-only --rust-cli "$RUST_CLI"
 
       - name: Check architecture
         run: python3 scripts/parity_test.py --architecture-only
@@ -83,4 +97,22 @@ jobs:
           HT_TOKEN: ${{ secrets.HYPERTASK_PARITY_TOKEN }}
           HYPERTASKS_JWT_TOKEN: ${{ secrets.HYPERTASK_PARITY_TOKEN }}
           HYPERTASK_NODE_BIN: ${{ runner.temp }}/node-cli/node_modules/.bin/hypertask
-        run: python3 scripts/parity_test.py
+        run: python3 scripts/parity_test.py --rust-cli "$RUST_CLI"
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      - name: Build Windows x64 CLI
+        run: |
+          ./scripts/build-release.sh hypertask-windows-x86_64.exe
+          ./dist/hypertask-windows-x86_64.exe --version

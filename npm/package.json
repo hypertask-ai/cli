@@ -1,6 +1,6 @@
 {
   "name": "@hypertask/hypertask_cli",
-  "version": "2.0.15",
+  "version": "2.0.16",
   "description": "Native Hypertask CLI installer",
   "license": "MIT",
   "repository": {

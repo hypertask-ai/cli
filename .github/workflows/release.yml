@@ -6,42 +6,83 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
+  build:
     if: github.repository == 'hypertask-ai/cli'
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-latest, asset: hypertask-linux-x86_64, native: true }
+          - { runner: ubuntu-24.04-arm, asset: hypertask-linux-aarch64, native: true }
+          - { runner: macos-latest, asset: hypertask-macos-aarch64, native: true }
+          - { runner: macos-latest, asset: hypertask-macos-x86_64, native: false }
+          - { runner: windows-latest, asset: hypertask-windows-x86_64.exe, native: true }
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      ASSET: ${{ matrix.asset }}
     steps:
       - name: Check out tagged commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Set up Zig
-        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
-        with:
-          version: 0.15.2
+      - name: Set up Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
 
-      - name: Test native build
-        run: zig build test -Doptimize=ReleaseFast
+      - name: Install musl
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Build release binary
+        run: ./scripts/build-release.sh "$ASSET"
+
+      - name: Verify release version
+        if: matrix.native
+        run: test "$("./dist/$ASSET" --version)" = "hypertask ${GITHUB_REF_NAME#v} (rust)"
+
+      - name: Upload release binary
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.repository == 'hypertask-ai/cli'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Check out tagged commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Test installers
         run: |
           ./scripts/install_test.sh
           npm test --prefix npm
 
-      - name: Build release binaries
-        run: ./scripts/build-release.sh
+      - name: Download release binaries
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          merge-multiple: true
 
-      - name: Verify release version
+      - name: Write checksums
+        working-directory: dist
         run: |
-          zig build -Doptimize=ReleaseFast
-          expected="hypertask ${GITHUB_REF_NAME#v} (zig)"
-          test "$(./zig-out/bin/hypertask --version)" = "$expected"
+          test "$(find . -type f -name 'hypertask-*' | wc -l)" -eq 5
+          sha256sum hypertask-* > checksums.txt
+          cat checksums.txt
 
       - name: Publish GitHub release
         env:

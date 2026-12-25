@@ -1,5 +1,5 @@
 -------------------------- MODULE DeviceLoginRequest --------------------------
-\* Model of RequestJob and boundedRequest in src/commands/device_login.zig.
+\* Model of RequestJob and boundedRequest in src/commands/device_login.zig, removed in 0.2.72 (last at c53908b).
 \* Two threads own one heap job. The atomic swap of job.state is the only
 \* handoff: whoever sees the value it wants owns the free, and nobody touches
 \* the job after a free.

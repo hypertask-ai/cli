@@ -382,12 +382,10 @@ mod tests {
     const AGENT_GROUPS: [&str; 2] = ["agents", "agent"];
 
     #[test]
-    fn capabilities_and_version_match_the_zig_cli() {
+    fn capabilities_describe_the_cli() {
         let catalog: Value = serde_json::from_str(CAPABILITIES).unwrap();
         assert_eq!(catalog["name"], "hypertask");
         assert!(catalog["urlFormats"]["ticket"].is_string());
-        let zig_version = include_str!("../../../../src/version.zig");
-        assert!(zig_version.contains(&format!("\"{}\"", env!("CARGO_PKG_VERSION"))), "{zig_version}");
     }
 
     #[test]

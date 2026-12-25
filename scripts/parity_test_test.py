@@ -26,8 +26,8 @@ class ParityTest(unittest.TestCase):
 
     def test_normalize_ignores_values_but_keeps_keys_and_types(self) -> None:
         left = {"success": True, "task": {"id": 1, "title": "control"}}
-        right = {"success": True, "task": {"id": 2, "title": "zig"}}
-        wrong = {"success": True, "task": {"id": "2", "title": "zig"}}
+        right = {"success": True, "task": {"id": 2, "title": "rust"}}
+        wrong = {"success": True, "task": {"id": "2", "title": "rust"}}
 
         self.assertEqual(
             parity_test.normalize(left, frozenset()),
@@ -75,10 +75,10 @@ class ParityTest(unittest.TestCase):
 
     def test_write_parity_rejects_a_shape_difference(self) -> None:
         node = {"create": {"success": True, "task": {"link": {"url": "x"}}}}
-        zig = {"create": {"success": True, "task": {}}}
-        with mock.patch.object(parity_test, "write_round_trip", side_effect=[node, zig]):
+        rust = {"create": {"success": True, "task": {}}}
+        with mock.patch.object(parity_test, "write_round_trip", side_effect=[node, rust]):
             with self.assertRaisesRegex(AssertionError, "create: JSON shape differs"):
-                parity_test.write_parity(["node"], ["zig"], "token")
+                parity_test.write_parity(["node"], ["rust"], "token")
 
     def test_live_parity_token_requires_a_non_expiring_agent_jwt(self) -> None:
         agent = (
@@ -112,7 +112,15 @@ class ParityTest(unittest.TestCase):
         )
         self.assertEqual(parity_test.error_shape(stderr), "unknown-command")
 
-    def test_arguments_allow_an_extra_optional_zig_positional(self) -> None:
+    def test_error_shape_names_the_missing_argument_in_every_wording(self) -> None:
+        for stderr in (
+            "error: missing required argument 'project-id'",
+            "required argument: project-id\nNext: run the same command with --help.",
+            "the following required arguments were not provided:\n  <project-id>\nNext: run the same command with --help.",
+        ):
+            self.assertEqual(parity_test.error_shape(stderr), "missing-required-argument:project-id")
+
+    def test_arguments_allow_an_extra_optional_rust_positional(self) -> None:
         node = (("ticket-or-task-id", False, True),)
         self.assertTrue(parity_test.arguments_compatible(node, node))
         self.assertTrue(

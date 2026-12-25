@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-artifact=${1:-zig-out/bin/hypertask}
+artifact=${1:-rust/target/release/hypertask}
 destination=${HYPERTASK_INSTALL_PATH:-"$HOME/.local/bin/hypertask"}
 
 if [[ ! -x "$artifact" ]]; then

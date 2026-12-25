@@ -32,10 +32,10 @@ function releaseServer(checksum = digest, stallBinary = false) {
   });
 }
 
-test('keeps npm BINARY_VERSION aligned with src/version.zig', async () => {
-  const source = await fs.readFile(path.join(__dirname, '..', '..', 'src', 'version.zig'), 'utf8');
-  const match = source.match(/pub const number = "([^"]+)";/);
-  assert.ok(match, 'src/version.zig must declare a version number');
+test('keeps npm BINARY_VERSION aligned with rust/Cargo.toml', async () => {
+  const source = await fs.readFile(path.join(__dirname, '..', '..', 'rust', 'Cargo.toml'), 'utf8');
+  const match = source.match(/^\[workspace\.package\]\nversion = "([^"]+)"$/m);
+  assert.ok(match, 'rust/Cargo.toml must declare a workspace version');
   assert.equal(BINARY_VERSION, match[1]);
 });
 

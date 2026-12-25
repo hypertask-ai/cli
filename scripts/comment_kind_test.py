@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "zig-out/bin/hypertask"
+BINARY = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "rust/target/release/hypertask"
 LOG = {"success": True, "routedTo": "log", "activity": {
     "id": "activity-1", "runId": "run-1", "type": "comment", "text": "Test", "createdAt": "2026-09-30T00:00:00Z",
 }}

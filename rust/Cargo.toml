@@ -2,6 +2,9 @@
 members = ["crates/ht-core", "crates/ht-cli"]
 resolver = "3"
 
+[workspace.package]
+version = "0.2.72"
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 warnings = { level = "deny", priority = -1 }
