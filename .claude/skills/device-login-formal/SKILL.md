@@ -31,7 +31,7 @@ Read every result, pass or fail, with the pstack `/statechart` skill. It turns a
 
 | Check | Model | Config | Covers | Confirmed against |
 |---|---|---|---|---|
-| `device-login-request` | `verification/formal/device-login/DeviceLoginRequest.tla` | `DeviceLoginRequest.cfg` | `src/commands/device_login.zig` lines 43 to 121: `RequestJob` and `boundedRequest`; `src/commands/auth.zig` lines 92 to 118: `browserPost` and `browserLogin`'s request step | commit `f337d03` |
+| `device-login-request` | `verification/formal/device-login/DeviceLoginRequest.tla` | `DeviceLoginRequest.cfg` | Historical Zig two-thread `RequestJob`/`boundedRequest` and `browserPost` (replaced by single-threaded `#![forbid(unsafe_code)]` `rust/crates/ht-cli/src/commands/device_login.rs` and `rust/crates/ht-cli/src/commands/auth.rs`) | commit `f337d03` |
 | `device-login-request-double-free` | same model | `BugDoubleFree.cfg` | the same code without the atomic handoff: both threads free the job | commit `f337d03` |
 
 | Property | State | In plain words |
@@ -75,9 +75,9 @@ The shipped-code check has also been seen to fail on its own config. A scratch e
 
 ## What is not covered
 
-- `acknowledge` and its three retries, and `login` in `src/commands/device_login.zig`.
-- `BrowserPoll.accept`, the poll loop's interval growth and its 300 second deadline in `src/commands/auth.zig`, and every branch of the status codes. Those are sequential, and `scripts/headless_login_test.py` drives them against a loopback server.
-- `LoginGuideJob` in `src/commands/auth.zig`, which is a second semaphore job with the same shape and is not modelled separately.
+- `acknowledge` and its three retries, and `login` in `rust/crates/ht-cli/src/commands/device_login.rs`.
+- `BrowserPoll.accept`, the poll loop's interval growth and its 300 second deadline in `rust/crates/ht-cli/src/commands/auth.rs`, and every branch of the status codes. Those are sequential, and `scripts/headless_login_test.py` drives them against a loopback server.
+- Single-threaded login guide requests in `rust/crates/ht-cli/src/commands/auth.rs` (the former Zig `LoginGuideJob` thread was eliminated in Rust).
 - The real HTTP client, DNS, TLS and timeouts inside `http.send`.
 - Anything about tokens: expiry, refresh, revocation, and what the server stores.
 
