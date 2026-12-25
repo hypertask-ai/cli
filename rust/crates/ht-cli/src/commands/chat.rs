@@ -302,7 +302,8 @@ mod tests {
         let api = FakeApi::new(&[(200, "{}"), (200, INBOX)]);
         let mut out = Vec::new();
         poll(&api, &directory, &mut out).unwrap();
-        let printed = "Chat: chat-1\nSender: Valentin\nHello\nthere\n\nChat: chat-2\nSender: Hypertask user\nAnother chat\n\n";
+        let printed =
+            "Chat: chat-1\nSender: Valentin\nHello\nthere\n\nChat: chat-2\nSender: Hypertask user\nAnother chat\n\n";
         assert_eq!(String::from_utf8(out).unwrap(), printed);
         assert_eq!(api.lines(), ["POST /mcp/chat/heartbeat", "GET /mcp/chat/pending"]);
         assert_eq!(api.calls()[0].2, Some(json!({})));
@@ -365,7 +366,8 @@ mod tests {
 
     #[test]
     fn reply_answers_the_latest_human_message() {
-        let history = r#"{"messages":[{"id":"old","role":"human"},{"id":"new","role":"human"},{"id":"bot","role":"assistant"}]}"#;
+        let history =
+            r#"{"messages":[{"id":"old","role":"human"},{"id":"new","role":"human"},{"id":"bot","role":"assistant"}]}"#;
         let api = FakeApi::new(&[(200, history), (200, r#"{"success":true}"#)]);
         let command = parse_chat(&["hypertask", "chat", "reply", "chat/one?", "--text", "Reply \"now\"\nnext"]);
         assert_eq!(run(&api, &command, "https://x.test/api").unwrap(), r#"{"success":true}"#);

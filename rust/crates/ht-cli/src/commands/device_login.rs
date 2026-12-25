@@ -507,11 +507,8 @@ mod tests {
             assert!(error.message().contains(word) && error.exit_code() == 4, "{error:?}");
             assert_eq!(net.left(), 0);
         }
-        let refusals = [
-            ("https://evil.example/api", "ABCD-1234", false),
-            (OFFICIAL, "ABCD-1234", true),
-            (OFFICIAL, "bad", false),
-        ];
+        let refusals =
+            [("https://evil.example/api", "ABCD-1234", false), (OFFICIAL, "ABCD-1234", true), (OFFICIAL, "bad", false)];
         for (api, code, has_token) in refusals {
             let net = FakeNet::new(&[]);
             assert_eq!(code_login(&net, api, code, has_token).unwrap_err().exit_code(), 2);
