@@ -258,7 +258,7 @@ mod tests {
         let fetch = |url: &str| {
             urls.borrow_mut().push(url.to_owned());
             let sums = format!("{}  {}\n", sha256(b"new"), asset());
-            Ok(if url.ends_with("/checksums.txt") { sums.into_bytes() } else { b"new".to_vec() })
+            Ok(if url.contains("checksums") { sums.into_bytes() } else { b"new".to_vec() })
         };
         install(&fetch, &target, "0.2.74").unwrap();
         let base = "https://github.com/hypertask-ai/cli/releases/download/v0.2.74";
@@ -277,7 +277,7 @@ mod tests {
     fn a_bad_or_failed_download_changes_nothing() {
         let (folder, target) = installed("bad");
         let sums = |bytes: &[u8]| format!("{}  {}\n", sha256(bytes), asset()).into_bytes();
-        let tampered = |url: &str| Ok(if url.ends_with(".txt") { sums(b"new") } else { b"evil".to_vec() });
+        let tampered = |url: &str| Ok(if url.contains("checksums") { sums(b"new") } else { b"evil".to_vec() });
         let error = install(&tampered, &target, "0.2.74").unwrap_err();
         assert_eq!(error.process_code(), 1);
         assert!(error.report().contains("does not match its published SHA-256 checksum"), "{}", error.report());

@@ -182,8 +182,8 @@ fn ticket(task: &Value, screen: &Screen) -> String {
     let title = screen.paint(Ink::Bold, &line_of(&task["title"]));
     let mut lines = vec![format!("{}  {title}", screen.paint(Ink::Dim, &line_of(&task["ticketNumber"])))];
     for (name, text) in pairs.iter().filter(|(_, text)| !text.is_empty()) {
-        let ink = if *name == "Column" { Ink::Accent } else { Ink::Plain };
-        lines.push(format!("{}{}", screen.paint(Ink::Dim, &format!("{name:<11}")), screen.paint(ink, text)));
+        let style = if *name == "Column" { Ink::Accent } else { Ink::Plain };
+        lines.push(format!("{}{}", screen.paint(Ink::Dim, &format!("{name:<11}")), screen.paint(style, text)));
     }
     let body = plain_text(task["description"].as_str().unwrap_or_default());
     if !body.is_empty() {
