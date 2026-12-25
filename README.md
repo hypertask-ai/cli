@@ -1,6 +1,6 @@
 # hypertask, the native Hypertask CLI
 
-`hypertask` implements the current Hypertask command catalog in Zig. It uses the same API routes and `~/.hypertask/config.json` as the Node implementation, while avoiding a Node startup for every command.
+`hypertask` implements the current Hypertask command catalog in Rust. It uses the same API routes and `~/.hypertask/config.json` as the Node implementation, while avoiding a Node startup for every command.
 
 Ticket: https://app.hypertask.ai/detail/project-15/5726
 
@@ -321,15 +321,15 @@ Windows x64 binaries are available from [GitHub Releases](https://github.com/hyp
 ## Build from source
 
 ```bash
-zig build -Doptimize=ReleaseFast
-./scripts/install-fleet.sh zig-out/bin/hypertask
+cargo build --manifest-path rust/Cargo.toml --release --locked
+./scripts/install-fleet.sh rust/target/release/hypertask
 ```
 
 To move fleet install to a pull timer, run `bash scripts/fleet-pull-install.sh` as the VPS user (preview with `--dry-run`). It installs local copies of the pull script and existing installer, then enables `hypertask-fleet-pull.timer`: first check two minutes after boot, then every 15 minutes. The timer pulls the latest published release, checks its SHA-256 checksum and exact version, and records `installed-tag` and `installed-sha256` in `~/.local/state/hypertask-cli/`. Matching state and binary skip asset downloads. Failed updates preserve the installed copies. Updates follow releases, not merges to `main`.
 
-The timer needs Bash, curl, jq, GNU coreutils, flock, and a running systemd user manager. Inspect it with `systemctl --user status hypertask-fleet-pull.timer` and `journalctl --user -u hypertask-fleet-pull.service`. The checksum is supplied by the same GitHub release as the binary. GitHub-hosted CI retains the ReleaseFast baseline x86_64 build check and runs the isolated fleet installer and pull tests.
+The timer needs Bash, curl, jq, GNU coreutils, flock, and a running systemd user manager. Inspect it with `systemctl --user status hypertask-fleet-pull.timer` and `journalctl --user -u hypertask-fleet-pull.service`. The checksum is supplied by the same GitHub release as the binary. GitHub-hosted CI builds the static baseline x86_64 release binary and runs the isolated fleet installer and pull tests.
 
-Tags matching `v*` test all installers, cross-compile five customer binaries, and publish a GitHub release with SHA-256 checksums.
+Tags matching `v*` build five customer binaries on native GitHub-hosted runners with `scripts/build-release.sh`, test the installers, and publish a GitHub release with SHA-256 checksums.
 
 ## Agent usage
 
@@ -460,19 +460,19 @@ Preview mode is an SDK option, not a CLI flag: set `dryRun: true` on `createAgen
 
 ## Pull request checks
 
-Every pull request to `main` runs ReleaseFast unit tests, installer tests, capability and architecture checks, and live read-only parity. Live parity authenticates with `HYPERTASK_PARITY_TOKEN`, which must be a non-expiring agent JWT with read access to board 15 (`hypertask agents create --name 'CLI Live Parity' --project 15 --role read`). The repository's auto-merge evaluator merges eligible same-repository changes only after the current `test` check passes.
+Every pull request to `main` runs the Rust format, lint and unit tests, builds the static Linux release binary and the Windows binary, then runs installer tests, capability and architecture checks, and live read-only parity. Live parity authenticates with `HYPERTASK_PARITY_TOKEN`, which must be a non-expiring agent JWT with read access to board 15 (`hypertask agents create --name 'CLI Live Parity' --project 15 --role read`). The repository's auto-merge evaluator merges eligible same-repository changes only after the current `test` check passes.
 
 ## Verification
 
 ```bash
-zig build test
+cargo test --manifest-path rust/Cargo.toml --all-targets --locked
 python3 -m unittest scripts/parity_test_test.py
 python3 scripts/parity_test.py --capabilities-only
 python3 scripts/parity_test.py --architecture-only
 python3 scripts/parity_test.py
 ```
 
-`zig build test` runs unit tests plus golden-file HTTP tests against a local stub server. It does not need a token or contact the live API. The final command compares read-only JSON schemas, authentication sources, human output, and error behavior across both implementations.
+`cargo test` runs the unit tests. It does not need a token or contact the live API. The final command compares read-only JSON schemas, authentication sources, human output, and error behavior across both implementations.
 
 Write parity is opt-in. It creates one clearly named throwaway task per implementation on board 15, comments, moves, assigns, renames, and archives each task. Cleanup retries the archive if an earlier command fails.
 

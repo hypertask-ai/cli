@@ -54,7 +54,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "zig-out/bin/hypertask"
+    binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "rust/target/release/hypertask"
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()

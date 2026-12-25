@@ -1,35 +1,39 @@
 #!/bin/sh
+# Builds one release asset into dist/. Runs on a GitHub-hosted runner of the target's own OS.
 set -eu
 
-repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+[ $# -eq 1 ] || { echo "usage: $0 <release-asset>" >&2; exit 2; }
+asset=$1
+binary=hypertask
+
+case "$asset" in
+  hypertask-linux-x86_64)
+    target=x86_64-unknown-linux-musl
+    export CC_x86_64_unknown_linux_musl=musl-gcc
+    export RUSTFLAGS="-C target-cpu=x86-64"
+    ;;
+  hypertask-linux-aarch64)
+    target=aarch64-unknown-linux-musl
+    export CC_aarch64_unknown_linux_musl=musl-gcc
+    ;;
+  hypertask-macos-x86_64) target=x86_64-apple-darwin ;;
+  hypertask-macos-aarch64) target=aarch64-apple-darwin ;;
+  hypertask-windows-x86_64.exe) target=x86_64-pc-windows-msvc; binary=hypertask.exe ;;
+  *) echo "unknown release asset: $asset" >&2; exit 2 ;;
+esac
+
+repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repo_root"
-out_dir="$repo_root/dist"
-rm -rf "$out_dir"
-mkdir -p "$out_dir"
-work_dir=$(mktemp -d)
-cleanup() { rm -rf "$work_dir"; }
-trap cleanup EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+rustup target add "$target"
+cargo build --manifest-path rust/Cargo.toml --release --locked --target "$target"
+mkdir -p dist
+cp "rust/target/$target/release/$binary" "dist/$asset"
+chmod 0755 "dist/$asset"
 
-build_target() {
-  target=$1
-  asset=$2
-  binary=$3
-  prefix="$work_dir/$asset"
-  zig build -Doptimize=ReleaseFast -Dtarget="$target" --prefix "$prefix"
-  cp "$prefix/bin/$binary" "$out_dir/$asset"
-  chmod 0755 "$out_dir/$asset"
-}
-
-build_target x86_64-linux-musl hypertask-linux-x86_64 hypertask
-build_target aarch64-linux-musl hypertask-linux-aarch64 hypertask
-build_target x86_64-macos hypertask-macos-x86_64 hypertask
-build_target aarch64-macos hypertask-macos-aarch64 hypertask
-build_target x86_64-windows hypertask-windows-x86_64.exe hypertask.exe
-
-(
-  cd "$out_dir"
-  sha256sum hypertask-* > checksums.txt
-)
+if [ "$asset" = hypertask-linux-x86_64 ]; then
+  objdump -d "dist/$asset" > "rust/target/$asset.disassembly"
+  if grep -q '%zmm' "rust/target/$asset.disassembly"; then
+    echo "::error::$asset uses AVX-512 registers; baseline x86_64 is required" >&2
+    exit 1
+  fi
+fi

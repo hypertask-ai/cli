@@ -23,11 +23,11 @@ state="$HOME/.local/state/hypertask-cli"
 pull="$repo_root/scripts/fleet-pull.sh"
 
 release() {
-  local tag=$1 version=${2:-${1#v}}
+  local tag=$1 version=${2:-${1#v}} implementation=${3:-rust}
   release_dir="$tmp/releases/$tag"
   mkdir -p "$release_dir"
   printf '{"tag_name":"%s"}\n' "$tag" > "$tmp/latest.json"
-  printf '#!/usr/bin/env bash\nprintf "hypertask %s (zig)\\n"\n' "$version" > "$release_dir/$asset"
+  printf '#!/usr/bin/env bash\nprintf "hypertask %s (%s)\\n"\n' "$version" "$implementation" > "$release_dir/$asset"
   (cd "$release_dir" && sha256sum "$asset" > checksums.txt)
 }
 run() {
@@ -55,6 +55,11 @@ assert_unchanged_failure() {
   [[ -L "$HOME/.npm-global/bin/hypertask" ]]
 }
 
+release v1.2.2 1.2.2 zig
+run
+grep -Fxq 'installed v1.2.2' "$tmp/output"
+printf 'ok last Zig release still installs\n'
+
 release v1.2.3
 run
 grep -Fxq 'installed v1.2.3' "$tmp/output"
@@ -64,7 +69,7 @@ cmp "$release_dir/$asset" "$HOME/npm-target"
 [[ $(stat -c '%a' "$HYPERTASK_INSTALL_PATH") == 755 ]]
 [[ $(cat "$state/installed-tag") == v1.2.3 ]]
 [[ $(cat "$state/installed-sha256") == "$(sha256sum "$HYPERTASK_INSTALL_PATH" | awk '{print $1}')" ]]
-printf 'ok fresh install and state\n'
+printf 'ok update from Zig to Rust and state\n'
 
 # If either asset is requested, file:// returns an error.
 mv "$release_dir" "$release_dir.saved"
@@ -85,7 +90,9 @@ printf 'ok checksum mismatch preserves installed files\n'
 
 release v1.2.4 9.9.9
 assert_unchanged_failure 'verify release version'
-printf 'ok wrong version preserves installed files\n'
+release v1.2.4 1.2.4 node
+assert_unchanged_failure 'verify release version'
+printf 'ok wrong version or implementation preserves installed files\n'
 
 for tag in '1.2.4' 'v1.2.4-rc1' '../v1.2.4'; do
   printf '{"tag_name":"%s"}\n' "$tag" > "$tmp/latest.json"
@@ -154,7 +161,7 @@ printf 'ok state-write failure rolls back markers and binaries\n'
 cat > "$release_dir/$asset" <<'SH'
 #!/usr/bin/env bash
 if [[ "$0" == ./hypertask-linux-x86_64 || "$0" == */hypertask-linux-x86_64 ]]; then
-  printf 'hypertask 1.2.4 (zig)\n'
+  printf 'hypertask 1.2.4 (rust)\n'
 else
   printf 'different installed version\n'
 fi

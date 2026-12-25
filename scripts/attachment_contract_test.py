@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "zig-out/bin/hypertask"
+BINARY = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "rust/target/release/hypertask"
 LIMIT = 3 * 1024 * 1024
 
 

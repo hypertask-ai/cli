@@ -1,13 +1,13 @@
 ---
 name: verify
-description: "Drive any compiled Hypertask CLI binary, the Zig build today and the Rust build tomorrow, the way an agent or a person does and capture proof: parity and discovery, auth and context, tasks and comments, boards and views, and the fleet installer. Use before shipping a change to hypertask-ai/cli, when a ticket needs live proof, or when a CLI behaviour looks wrong."
+description: "Drive any compiled Hypertask CLI binary (Rust since 0.2.72, Zig before) the way an agent or a person does and capture proof: parity and discovery, auth and context, tasks and comments, boards and views, and the fleet installer. Use before shipping a change to hypertask-ai/cli, when a ticket needs live proof, or when a CLI behaviour looks wrong."
 ---
 
 # Verify the Hypertask CLI
 
 `hypertask` is a single binary that talks to `https://api.hypertask.ai/api`. Verification here means running the **shipped artifact** against the real service or a loopback stub, and saving stdout, stderr, exit code and the resulting files. It never compiles: this repo builds only on GitHub-hosted CI, so the VPS runs a downloaded binary.
 
-The fast path is `bin/cli-verify` (see Helpers): one command per feature, identical for the Zig and the Rust binary. Read `features/README.md` before driving. Pick the one feature file the change touches, then follow it literally.
+The fast path is `bin/cli-verify` (see Helpers): one command per feature, identical for every compiled binary. Read `features/README.md` before driving. Pick the one feature file the change touches, then follow it literally.
 
 ## Launch
 
@@ -48,7 +48,7 @@ One read-only check. Run it first, and again whenever a journey looks wrong. `"$
   sha256sum "$HYPERTASK_BIN"
   printf 'artifact_version=%s\n' "$(env -i HOME="$VERIFY_HOME" PATH=/usr/bin:/bin \
     HYPERTASK_NO_ERROR_REPORTS=1 "$HYPERTASK_BIN" --version 2>&1)"
-  printf 'repo_version=%s\n' "$(grep -o 'number = "[^"]*"' "$REPO/src/version.zig" | cut -d'"' -f2)"
+  printf 'repo_version=%s\n' "$(sed -n '/^\[workspace\.package\]/,/^\[workspace\.lints/s/^version = "\(.*\)"$/\1/p' "$REPO/rust/Cargo.toml")"
   printf 'scratch_config=%s\n' "$(ls "$VERIFY_HOME/.hypertask/config.json" 2>/dev/null || echo none)"
   printf 'capabilities=%s\n' "$(env -i HOME="$VERIFY_HOME" PATH=/usr/bin:/bin \
     HYPERTASK_NO_ERROR_REPORTS=1 "$HYPERTASK_BIN" capabilities --json |
@@ -58,7 +58,7 @@ One read-only check. Run it first, and again whenever a journey looks wrong. `"$
 
 Read it like this:
 
-- `artifact_version` must match `hypertask X.Y.Z (<impl>)`, where `<impl>` is `zig` or `rust`. Anything else means the wrong file, or a Node build of the CLI.
+- `artifact_version` must match `hypertask X.Y.Z (<impl>)`, where `<impl>` is `rust`, or `zig` for releases up to 0.2.71. Anything else means the wrong file, or a Node build of the CLI.
 - `scratch_config=none` proves the run is isolated. `scratch_config=...config.json` means the scratch home was reused; start a new `EVIDENCE_DIR`.
 - `capabilities=N` with `N` above 20 means the embedded catalogue parsed.
 - `repo_version` different from the version inside `artifact_version` names a stale artifact. Keep driving the journeys whose `Requires artifact` line the artifact satisfies, and report the rest as **not provable with this artifact**, with both version numbers. Do not call that a pass.
@@ -125,13 +125,13 @@ V="$REPO/.claude/skills/verify/bin/cli-verify"
 HYPERTASK_QA_TOKEN=... "$V" drive boards-views --bin "$HYPERTASK_BIN" --api-url https://api.hypertask.ai/api --out "$EVIDENCE_DIR"
 ```
 
-- `--bin` is the only thing that changes between the Zig and the Rust build. Every area asserts the same exit codes, JSON keys and stub routes, so a pass on both is a parity proof.
+- `--bin` is the only thing that changes between builds. Every area asserts the same exit codes, JSON keys and stub routes, so a pass on a Rust build and on a Zig release up to 0.2.71 is a parity proof.
 - Areas: `parity-discovery`, `auth-context`, `tasks-comments`, `boards-views`, one per feature file.
 - Each run gets a fresh `tempfile.mkdtemp` `HOME` and an allowlisted environment, so `~/.hypertask/config.json`, `HT_TOKEN` and `HYPERTASKS_JWT_TOKEN` from the host never reach the binary. The temp `HOME` is removed in `finally`; `<out>/<area>.json` (or `doctor.json`) is written after that and survives.
 - `--stub` is the default: a read-only HTTP server on `127.0.0.1:0` with fixed boards, tickets, comments and views. It answers 401 to any other token, 404 to an unknown route, 400 to a wrong query key and 405 to a write, and each read must echo a stub value, so a pass proves the CLI called the right route. `stub_requests` in the evidence lists them.
 - `--api-url` drives a live API with `HYPERTASK_QA_TOKEN`, or else `HYPERTASKS_JWT_TOKEN`, passed by environment only. Every command it runs is a read.
 - Stdout and evidence are redacted: known tokens, `Bearer ...` and `eyJ...` become `[REDACTED]`. Never paste a token elsewhere in `$EVIDENCE_DIR`.
-- `python3 scripts/verify_skill_test.py [binary]` checks this skill's layout and runs the helper offline against the binary, `zig-out/bin/hypertask`, or a mock CLI.
+- `python3 scripts/verify_skill_test.py [binary]` checks this skill's layout and runs the helper offline against the binary, `rust/target/release/hypertask`, or a mock CLI.
 
 ## Feature map
 

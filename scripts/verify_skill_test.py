@@ -33,7 +33,7 @@ def h2s(path):
 def check_layout():
     text = (SKILL / "SKILL.md").read_text()
     front = re.match(r"---\n(.*?)\n---\n", text, re.S).group(1)
-    assert "name: verify" in front and "Zig" in front and "Rust" in front, front
+    assert "name: verify" in front and "Rust" in front, front
     assert {"Launch", "Doctor", "Drive", "Evidence", "Cleanup", "Helpers"} <= set(h2s(SKILL / "SKILL.md"))
     readme = (SKILL / "features" / "README.md").read_text()
     for area in AREAS:
@@ -55,7 +55,7 @@ def verify(binary, home, out, *args):
 def main():
     check_layout()
     with tempfile.TemporaryDirectory() as tmp:
-        binary = sys.argv[1] if len(sys.argv) > 1 else str(SKILL.parents[2] / "zig-out" / "bin" / "hypertask")
+        binary = sys.argv[1] if len(sys.argv) > 1 else str(SKILL.parents[2] / "rust" / "target" / "release" / "hypertask")
         real = os.access(binary, os.X_OK)
         if not real:
             binary = os.path.join(tmp, "mock-hypertask")

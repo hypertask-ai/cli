@@ -57,7 +57,7 @@ jobs:
 
           REQUIRED="test"
           HOLD_LABELS="hold do-not-merge valentin-review wip probation"
-          RISK_RE='(^|/)\.github/|(^|/)build\.zig(\.zon)?$|(^|/)scripts/(automerge_workflow_test\.py|install-fleet\.sh|install_fleet_test\.sh)$'
+          RISK_RE='(^|/)\.github/|(^|/)build\.rs$|(^|/)scripts/(automerge_workflow_test\.py|install-fleet\.sh|install_fleet_test\.sh)$'
           OWNER="${REPO%%/*}"
 
           if [ "$EVENT" != "workflow_run" ]; then

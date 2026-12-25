@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only behavioral parity checks for the Node and Zig Hypertask CLIs."""
+"""Read-only behavioral parity checks for the Node and Rust Hypertask CLIs."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_ZIG_CLI = ROOT / "zig-out" / "bin" / "hypertask"
+DEFAULT_RUST_CLI = ROOT / "rust" / "target" / "release" / "hypertask"
 PROJECT = os.environ.get("HYPERTASK_PARITY_PROJECT", "15")
 TICKET = os.environ.get("HYPERTASK_PARITY_TICKET", "HTPR-5783")
 WRITE_PROJECT = "15"
@@ -143,17 +143,17 @@ def resolve_node_cli(explicit: str | None) -> list[str]:
     )
 
 
-def resolve_zig_cli(explicit: str | None) -> list[str]:
-    cli = Path(explicit).expanduser() if explicit else DEFAULT_ZIG_CLI
+def resolve_rust_cli(explicit: str | None) -> list[str]:
+    cli = Path(explicit).expanduser() if explicit else DEFAULT_RUST_CLI
     if not cli.is_file():
-        raise AssertionError(f"Zig CLI not found at {cli}; run `zig build` first")
+        raise AssertionError(f"Rust CLI not found at {cli}; run `cargo build --manifest-path rust/Cargo.toml --release --locked` first or pass --rust-cli")
     return [str(cli.resolve())]
 
 
-def reject_same_executable(node_cli: list[str], zig_cli: list[str]) -> None:
+def reject_same_executable(node_cli: list[str], rust_cli: list[str]) -> None:
     node_executable = shutil.which(node_cli[0]) or node_cli[0]
-    if Path(node_executable).resolve() == Path(zig_cli[0]).resolve():
-        raise AssertionError("Node and Zig CLI commands resolve to the same executable")
+    if Path(node_executable).resolve() == Path(rust_cli[0]).resolve():
+        raise AssertionError("Node and Rust CLI commands resolve to the same executable")
 
 
 def parse_json(process: subprocess.CompletedProcess[str], label: str) -> Any:
@@ -195,7 +195,7 @@ def leaf_catalog(document: dict[str, Any]) -> dict[str, tuple[tuple[tuple[str, b
             for child in children:
                 visit(child, path)
             return
-        # Compare names and variadic only. Zig may loosen required=True to
+        # Compare names and variadic only. Rust may loosen required=True to
         # False when a flag mode (e.g. task unassign --all) makes the
         # positional optional; that is still a Node-compatible catalog.
         arguments = tuple(
@@ -212,76 +212,84 @@ def leaf_catalog(document: dict[str, Any]) -> dict[str, tuple[tuple[tuple[str, b
 
 def arguments_compatible(
     node_arguments: tuple[tuple[str, bool, bool], ...],
-    zig_arguments: tuple[tuple[str, bool, bool], ...],
+    rust_arguments: tuple[tuple[str, bool, bool], ...],
 ) -> bool:
-    """Zig may add an optional positional a Node caller simply omits (HTPR-8388)."""
-    if len(zig_arguments) < len(node_arguments):
+    """Rust may add an optional positional a Node caller simply omits (HTPR-8388)."""
+    if len(rust_arguments) < len(node_arguments):
         return False
-    shared = zip(node_arguments, zig_arguments)
-    if any(node_arg[:2] != zig_arg[:2] for node_arg, zig_arg in shared):
+    shared = zip(node_arguments, rust_arguments)
+    if any(node_arg[:2] != rust_arg[:2] for node_arg, rust_arg in shared):
         return False
-    return not any(required for _, _, required in zig_arguments[len(node_arguments) :])
+    return not any(required for _, _, required in rust_arguments[len(node_arguments) :])
 
 
-def capabilities(node_cli: list[str], zig_cli: list[str]) -> None:
+def capabilities(node_cli: list[str], rust_cli: list[str]) -> None:
     node = leaf_catalog(run_json(node_cli, ["capabilities", "--json"], "Node capabilities"))
-    zig = leaf_catalog(run_json(zig_cli, ["capabilities", "--json"], "Zig capabilities"))
-    missing = sorted(node.keys() - zig.keys())
-    # The Node CLI is retired, so the Zig CLI is the living catalog: every
-    # Node option must still exist in Zig, but Zig-only options (added after
+    rust = leaf_catalog(run_json(rust_cli, ["capabilities", "--json"], "Rust capabilities"))
+    missing = sorted(node.keys() - rust.keys())
+    # The Node CLI is retired, so the Rust CLI is the living catalog: every
+    # Node option must still exist in Rust, but Rust-only options (added after
     # the frozen 2.0.6 reference, e.g. task update --add-labels) are progress,
     # not drift.
     changed = []
     supersets = 0
-    for name in node.keys() & zig.keys():
+    for name in node.keys() & rust.keys():
         node_arguments, node_options = node[name]
-        zig_arguments, zig_options = zig[name]
-        if not arguments_compatible(node_arguments, zig_arguments) or not set(node_options) <= set(zig_options):
+        rust_arguments, rust_options = rust[name]
+        if not arguments_compatible(node_arguments, rust_arguments) or not set(node_options) <= set(rust_options):
             changed.append(name)
-        elif node_options != zig_options:
+        elif node_options != rust_options:
             supersets += 1
     if missing or changed:
         raise AssertionError(
             "capability catalogs differ\n"
-            f"missing in Zig: {missing}\n"
+            f"missing in Rust: {missing}\n"
             f"different arguments/options: {changed}"
         )
     print(
         f"capability parity passed ({len(node)} Node leaves, "
-        f"{len(zig) - len(node)} additional Zig leaves, "
-        f"{supersets} Zig-option supersets)"
+        f"{len(rust) - len(node)} additional Rust leaves, "
+        f"{supersets} Rust-option supersets)"
     )
 
 
 def architecture() -> None:
     required = [
-        "src/args.zig",
-        "src/json_util.zig",
-        "src/http.zig",
-        "src/resolve.zig",
-        "src/router.zig",
-        "src/commands/auth.zig",
-        "src/commands/meta.zig",
-        "src/commands/decision.zig",
-        "src/commands/agents.zig",
-        "src/commands/webhook.zig",
-        "src/commands/admin.zig",
-        "src/commands/user.zig",
-        "src/commands/project.zig",
-        "src/commands/section.zig",
-        "src/commands/fields.zig",
-        "src/commands/feedback.zig",
-        "src/commands/task.zig",
-        "src/commands/draft.zig",
-        "src/commands/comment.zig",
-        "src/commands/pages.zig",
-        "src/commands/skills.zig",
-        "src/commands/ai.zig",
-        "src/commands/messages.zig",
-        "src/commands/inbox.zig",
-        "src/commands/report.zig",
-        "src/commands/time.zig",
-        "src/commands/view.zig",
+        "src/capabilities.json",
+        "rust/crates/ht-core/src/config.rs",
+        "rust/crates/ht-core/src/error.rs",
+        "rust/crates/ht-core/src/http.rs",
+        "rust/crates/ht-core/src/lib.rs",
+        "rust/crates/ht-core/src/query.rs",
+        "rust/crates/ht-cli/src/main.rs",
+        "rust/crates/ht-cli/src/discovery.rs",
+        "rust/crates/ht-cli/src/output.rs",
+        "rust/crates/ht-cli/src/commands/admin.rs",
+        "rust/crates/ht-cli/src/commands/agent/mod.rs",
+        "rust/crates/ht-cli/src/commands/agents/mod.rs",
+        "rust/crates/ht-cli/src/commands/ai.rs",
+        "rust/crates/ht-cli/src/commands/auth.rs",
+        "rust/crates/ht-cli/src/commands/comment.rs",
+        "rust/crates/ht-cli/src/commands/decision.rs",
+        "rust/crates/ht-cli/src/commands/draft.rs",
+        "rust/crates/ht-cli/src/commands/feedback.rs",
+        "rust/crates/ht-cli/src/commands/fields.rs",
+        "rust/crates/ht-cli/src/commands/inbox.rs",
+        "rust/crates/ht-cli/src/commands/labels.rs",
+        "rust/crates/ht-cli/src/commands/messages.rs",
+        "rust/crates/ht-cli/src/commands/meta.rs",
+        "rust/crates/ht-cli/src/commands/mod.rs",
+        "rust/crates/ht-cli/src/commands/pages.rs",
+        "rust/crates/ht-cli/src/commands/project.rs",
+        "rust/crates/ht-cli/src/commands/report.rs",
+        "rust/crates/ht-cli/src/commands/resolve.rs",
+        "rust/crates/ht-cli/src/commands/section.rs",
+        "rust/crates/ht-cli/src/commands/skills.rs",
+        "rust/crates/ht-cli/src/commands/task/mod.rs",
+        "rust/crates/ht-cli/src/commands/time.rs",
+        "rust/crates/ht-cli/src/commands/user.rs",
+        "rust/crates/ht-cli/src/commands/view.rs",
+        "rust/crates/ht-cli/src/commands/webhook.rs",
     ]
     missing = [path for path in required if not (ROOT / path).is_file()]
     if missing:
@@ -330,23 +338,23 @@ def normalize(value: Any, ignored_fields: frozenset[str], key: str = "") -> Any:
     return f"<{json_type(value)}>"
 
 
-def json_diff(node: Any, zig: Any) -> str:
+def json_diff(node: Any, rust: Any) -> str:
     node_lines = json.dumps(node, indent=2, sort_keys=True).splitlines()
-    zig_lines = json.dumps(zig, indent=2, sort_keys=True).splitlines()
-    lines = list(difflib.unified_diff(node_lines, zig_lines, fromfile="Node", tofile="Zig", lineterm=""))
+    rust_lines = json.dumps(rust, indent=2, sort_keys=True).splitlines()
+    lines = list(difflib.unified_diff(node_lines, rust_lines, fromfile="Node", tofile="Rust", lineterm=""))
     if len(lines) > 120:
         lines = [*lines[:120], f"... diff truncated ({len(lines) - 120} more lines)"]
     return "\n".join(lines)
 
 
-def read_only_parity(node_cli: list[str], zig_cli: list[str]) -> None:
+def read_only_parity(node_cli: list[str], rust_cli: list[str]) -> None:
     failures: list[str] = []
     for case in READ_CASES:
         try:
             node = normalize(run_json(node_cli, [*case.args, "--json"], f"Node {case.name}"), case.ignored_fields)
-            zig = normalize(run_json(zig_cli, [*case.args, "--json"], f"Zig {case.name}"), case.ignored_fields)
-            if node != zig:
-                failures.append(f"{case.name}: JSON differs\n{json_diff(node, zig)}")
+            rust = normalize(run_json(rust_cli, [*case.args, "--json"], f"Rust {case.name}"), case.ignored_fields)
+            if node != rust:
+                failures.append(f"{case.name}: JSON differs\n{json_diff(node, rust)}")
         except AssertionError as error:
             failures.append(f"{case.name}: {error}")
     if failures:
@@ -424,20 +432,20 @@ def write_round_trip(
                 print(f"cleanup failed for {ticket}: {cleanup_error}", file=sys.stderr)
 
 
-def write_parity(node_cli: list[str], zig_cli: list[str], token: str) -> None:
+def write_parity(node_cli: list[str], rust_cli: list[str], token: str) -> None:
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     node = write_round_trip(
         node_cli, token, f"hypertask parity write {stamp} control", "Node"
     )
-    zig = write_round_trip(
-        zig_cli, token, f"hypertask parity write {stamp} zig", "Zig"
+    rust = write_round_trip(
+        rust_cli, token, f"hypertask parity write {stamp} rust", "Rust"
     )
     failures: list[str] = []
     for operation in node:
         node_shape = normalize(node[operation], frozenset())
-        zig_shape = normalize(zig[operation], frozenset())
-        if node_shape != zig_shape:
-            failures.append(f"{operation}: JSON shape differs\n{json_diff(node_shape, zig_shape)}")
+        rust_shape = normalize(rust[operation], frozenset())
+        if node_shape != rust_shape:
+            failures.append(f"{operation}: JSON shape differs\n{json_diff(node_shape, rust_shape)}")
     if failures:
         raise AssertionError("write parity failures:\n\n" + "\n\n".join(failures))
     print(f"write parity passed ({len(node)} commands)")
@@ -489,7 +497,7 @@ def write_config(home: Path, agent_id: str, api_url: str) -> None:
     )
 
 
-def auth_matrix(node_cli: list[str], zig_cli: list[str]) -> None:
+def auth_matrix(node_cli: list[str], rust_cli: list[str]) -> None:
     saved_api = "https://saved.example.test/api"
     argument_api = "https://argument.example.test/api"
     environment_api = "https://environment.example.test/api"
@@ -508,11 +516,11 @@ def auth_matrix(node_cli: list[str], zig_cli: list[str]) -> None:
     with tempfile.TemporaryDirectory(prefix="hypertask-parity-") as directory:
         home = Path(directory)
         write_config(home, "saved", saved_api)
-        for cli in (node_cli, zig_cli):
+        for cli in (node_cli, rust_cli):
             for agent_id, api_url, args, environment in shared_cases:
                 assert_status(cli, home, agent_id, api_url, args=args, env_overrides=environment)
         assert_status(
-            zig_cli,
+            rust_cli,
             home,
             "ht-environment",
             saved_api,
@@ -532,17 +540,17 @@ def assert_not_json_object(process: subprocess.CompletedProcess[str], label: str
         raise AssertionError(f"{label} printed a JSON object")
 
 
-def human_output(zig_cli: list[str]) -> None:
+def human_output(rust_cli: list[str]) -> None:
     with tempfile.TemporaryDirectory(prefix="hypertask-parity-") as directory:
         home = Path(directory)
         write_config(home, "human", "https://saved.example.test/api")
         env = isolated_env(home)
-        status = run(zig_cli, ["--human", "status"], env=env)
+        status = run(rust_cli, ["--human", "status"], env=env)
         if status.returncode != 4 or "authenticated: false" not in status.stdout or "status: unverified" not in status.stdout:
             raise AssertionError(f"offline human status did not report unverified: {status}")
         if status.stdout.lstrip().startswith("{"):
             raise AssertionError("human status printed JSON")
-        assert_not_json_object(run(zig_cli, ["capabilities"], env=env), "bare capabilities")
+        assert_not_json_object(run(rust_cli, ["capabilities"], env=env), "bare capabilities")
     print("human output checks passed")
 
 
@@ -551,6 +559,8 @@ def error_shape(stderr: str) -> str:
     missing = re.search(r"missing required argument ['\"]?([^'\"\s]+)", cleaned, re.IGNORECASE)
     if not missing:
         missing = re.search(r"required argument:\s*([^\s]+)", cleaned, re.IGNORECASE)
+    if not missing:
+        missing = re.search(r"required arguments were not provided:\s*<([^>\s]+)>", cleaned, re.IGNORECASE)
     if missing:
         return f"missing-required-argument:{missing.group(1)}"
     if re.search(r"unknown command|command not found|UnknownCommand|not a valid subcommand", cleaned, re.IGNORECASE):
@@ -558,7 +568,7 @@ def error_shape(stderr: str) -> str:
     return "unclassified"
 
 
-def negative_cases(node_cli: list[str], zig_cli: list[str]) -> None:
+def negative_cases(node_cli: list[str], rust_cli: list[str]) -> None:
     cases = (
         (("task", "get"), 2),
         (("project", "show"), 2),
@@ -570,20 +580,20 @@ def negative_cases(node_cli: list[str], zig_cli: list[str]) -> None:
         write_config(home, "negative", "https://saved.example.test/api")
         env = isolated_env(home)
         failures: list[str] = []
-        for case, expected_zig_code in cases:
+        for case, expected_rust_code in cases:
             node = run(node_cli, [*case, "--json"], env=env)
-            zig = run(zig_cli, [*case, "--json"], env=env)
+            rust = run(rust_cli, [*case, "--json"], env=env)
             node_shape = error_shape(node.stderr)
-            zig_shape = error_shape(zig.stderr)
+            rust_shape = error_shape(rust.stderr)
             if (
-                zig.returncode != expected_zig_code
-                or node_shape != zig_shape
+                rust.returncode != expected_rust_code
+                or node_shape != rust_shape
                 or node_shape == "unclassified"
-                or "Next:" not in zig.stderr
+                or "Next:" not in rust.stderr
             ):
                 failures.append(
                     f"{' '.join(case)}: Node={node.returncode}/{node_shape}, "
-                    f"Zig={zig.returncode}/{zig_shape}, expected Zig={expected_zig_code} with Next"
+                    f"Rust={rust.returncode}/{rust_shape}, expected Rust={expected_rust_code} with Next"
                 )
         if failures:
             raise AssertionError("negative parity failures:\n" + "\n".join(failures))
@@ -598,7 +608,7 @@ def main() -> int:
     modes.add_argument("--write", action="store_true")
     parser.add_argument("--token", help="JWT for --write; defaults to HT_TOKEN or HYPERTASKS_JWT_TOKEN")
     parser.add_argument("--node-cli", help="Node CLI executable command")
-    parser.add_argument("--zig-cli", help="Zig CLI executable path")
+    parser.add_argument("--rust-cli", help="Rust CLI executable path")
     options = parser.parse_args()
     try:
         if options.architecture_only:
@@ -610,18 +620,18 @@ def main() -> int:
             if not write_token:
                 parser.error("--write requires --token, HT_TOKEN, or HYPERTASKS_JWT_TOKEN")
         node_cli = resolve_node_cli(options.node_cli)
-        zig_cli = resolve_zig_cli(options.zig_cli)
-        reject_same_executable(node_cli, zig_cli)
-        capabilities(node_cli, zig_cli)
+        rust_cli = resolve_rust_cli(options.rust_cli)
+        reject_same_executable(node_cli, rust_cli)
+        capabilities(node_cli, rust_cli)
         if options.write:
             assert write_token is not None
-            write_parity(node_cli, zig_cli, write_token)
+            write_parity(node_cli, rust_cli, write_token)
         elif not options.capabilities_only:
             require_live_parity_token()
-            read_only_parity(node_cli, zig_cli)
-            auth_matrix(node_cli, zig_cli)
-            human_output(zig_cli)
-            negative_cases(node_cli, zig_cli)
+            read_only_parity(node_cli, rust_cli)
+            auth_matrix(node_cli, rust_cli)
+            human_output(rust_cli)
+            negative_cases(node_cli, rust_cli)
     except (AssertionError, json.JSONDecodeError, OSError) as error:
         print(error, file=sys.stderr)
         return 1

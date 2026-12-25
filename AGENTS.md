@@ -1,17 +1,19 @@
 # Agent guide: the native Hypertask CLI
 
-`hypertask` is the Zig implementation of the Hypertask CLI. It is meant to replace the Node implementation (`@hypertask/hypertask_cli`, source in `valentinyeo/hypertask-mcp`). Retirement plan: https://app.hypertask.ai/detail/project-15/5747
+`hypertask` is the Rust implementation of the Hypertask CLI, in `rust/`. It is meant to replace the Node implementation (`@hypertask/hypertask_cli`, source in `valentinyeo/hypertask-mcp`). Retirement plan: https://app.hypertask.ai/detail/project-15/5747
 
 Any agent can work in this repo. There are no specialist agents.
 
 ## Build, test, run
 
 ```bash
-zig build              # builds; requires zig 0.15.2, already on PATH
-zig build test         # unit tests
-./zig-out/bin/hypertask status
-./zig-out/bin/hypertask capabilities --json    # full command catalogue
+cargo build --manifest-path rust/Cargo.toml --release --locked
+cargo test --manifest-path rust/Cargo.toml --all-targets --locked
+./rust/target/release/hypertask status
+./rust/target/release/hypertask capabilities --json    # full command catalogue
 ```
+
+Builds and tests run on GitHub-hosted CI, never on the shared VPS. The version lives in `rust/Cargo.toml` under `[workspace.package]`; keep the two entries in `rust/Cargo.lock` and `BINARY_VERSION` in `npm/install.cjs` equal to it.
 
 `hypertask` talks to the same `/api/mcp/*` routes and reads the same token file as the Node implementation.
 

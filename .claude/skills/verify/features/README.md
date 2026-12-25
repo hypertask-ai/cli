@@ -8,7 +8,7 @@ This directory is the maintained source for proving the shipped `hypertask` bina
 - `HOME="$VERIFY_HOME"` is a fresh directory inside `$EVIDENCE_DIR`. No token, no `~/.hypertask/config.json` and no `HT_TOKEN` from the host reaches a drive.
 - `python3` 3.9 or later is on `PATH` for the JSON assertions and the loopback login stub.
 - Network journeys reach `https://api.hypertask.ai/api`. The device login journey uses only `127.0.0.1`.
-- No `zig build` and no `zig build test` anywhere in a verification run. This repo compiles on GitHub-hosted CI; the VPS runs the released binary.
+- No `cargo build` and no `cargo test` anywhere in a verification run. This repo compiles on GitHub-hosted CI; the VPS runs the released binary.
 
 ## Driving conventions
 

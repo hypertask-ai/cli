@@ -1,17 +1,19 @@
 ---
 name: device-login-formal
-description: "Model-check the two-thread job behind device login: RequestJob and boundedRequest in the Zig CLI, plus the browser poll loop that drives them. Use for /device-login-formal, 'is the device login race still safe', 'recheck the double free model', or any change to src/commands/device_login.zig or the poll loop in src/commands/auth.zig."
+description: "Model-check the two-thread job behind device login: RequestJob and boundedRequest in the Zig CLI, removed in 0.2.72. Use for /device-login-formal, 'recheck the double free model', or before adding a worker thread to rust/crates/ht-cli/src/commands/device_login.rs."
 ---
 
 # Device login formal verification
 
-Device login starts a worker thread for one heap-allocated `RequestJob` and waits on its semaphore with a timeout. Exactly one of the two threads must free that job, and neither may touch it afterwards. A mistake there is a double free or a use after free that shows up only under a timeout, which is the case a test almost never reproduces. TLC walks every interleaving of both threads in a small model and names the shortest order that breaks a property.
+**This model describes the Zig CLI, which was removed in 0.2.72.** The Zig file and line references below resolve at commit `c53908b`. A passing run says nothing about the Rust CLI. Rust device login (`rust/crates/ht-cli/src/commands/device_login.rs`) has no worker thread and no manual free: it sends each request on the calling thread through `send_once` with a timeout, and the workspace forbids `unsafe`. Write a new model before giving that code a second thread.
+
+In the Zig CLI, device login starts a worker thread for one heap-allocated `RequestJob` and waits on its semaphore with a timeout. Exactly one of the two threads must free that job, and neither may touch it afterwards. A mistake there is a double free or a use after free that shows up only under a timeout, which is the case a test almost never reproduces. TLC walks every interleaving of both threads in a small model and names the shortest order that breaks a property.
 
 ## Run
 
 ```sh
 node scripts/formal-verification/run.mjs                       # every check
-node scripts/formal-verification/run.mjs device-login-request   # the shipped code
+node scripts/formal-verification/run.mjs device-login-request   # the last Zig code
 node scripts/formal-verification/run.mjs device-login-request-double-free  # the broken handoff
 ```
 
@@ -29,7 +31,7 @@ Read every result, pass or fail, with the pstack `/statechart` skill. It turns a
 
 | Check | Model | Config | Covers | Confirmed against |
 |---|---|---|---|---|
-| `device-login-request` | `verification/formal/device-login/DeviceLoginRequest.tla` | `DeviceLoginRequest.cfg` | `src/commands/device_login.zig` lines 43 to 121: `RequestJob` and `boundedRequest`; `src/commands/auth.zig` lines 92 to 118: `browserPost` and `browserLogin`'s request step | commit `f337d03` |
+| `device-login-request` | `verification/formal/device-login/DeviceLoginRequest.tla` | `DeviceLoginRequest.cfg` | Historical Zig two-thread `RequestJob`/`boundedRequest` and `browserPost` (replaced by single-threaded `#![forbid(unsafe_code)]` `rust/crates/ht-cli/src/commands/device_login.rs` and `rust/crates/ht-cli/src/commands/auth.rs`) | commit `f337d03` |
 | `device-login-request-double-free` | same model | `BugDoubleFree.cfg` | the same code without the atomic handoff: both threads free the job | commit `f337d03` |
 
 | Property | State | In plain words |
@@ -73,9 +75,9 @@ The shipped-code check has also been seen to fail on its own config. A scratch e
 
 ## What is not covered
 
-- `acknowledge` and its three retries, and `login` in `src/commands/device_login.zig`.
-- `BrowserPoll.accept`, the poll loop's interval growth and its 300 second deadline in `src/commands/auth.zig`, and every branch of the status codes. Those are sequential, and `scripts/headless_login_test.py` drives them against a loopback server.
-- `LoginGuideJob` in `src/commands/auth.zig`, which is a second semaphore job with the same shape and is not modelled separately.
+- `acknowledge` and its three retries, and `login` in `rust/crates/ht-cli/src/commands/device_login.rs`.
+- `BrowserPoll.accept`, the poll loop's interval growth and its 300 second deadline in `rust/crates/ht-cli/src/commands/auth.rs`, and every branch of the status codes. Those are sequential, and `scripts/headless_login_test.py` drives them against a loopback server.
+- Single-threaded login guide requests in `rust/crates/ht-cli/src/commands/auth.rs` (the former Zig `LoginGuideJob` thread was eliminated in Rust).
 - The real HTTP client, DNS, TLS and timeouts inside `http.send`.
 - Anything about tokens: expiry, refresh, revocation, and what the server stores.
 
@@ -87,6 +89,6 @@ The shipped-code check has also been seen to fail on its own config. A scratch e
 4. Move `Confirmed against` above to the new commit only after you have confirmed the model describes the code at that commit.
 5. A new property means an `INVARIANT` in the `.tla` file, a name and an `expect` in `verification/formal/checks.json`, and a `.cfg` that keeps `SPECIFICATION` and `CONSTANTS` only.
 
-CI does not run this check yet. Run it yourself before any change to the two covered files.
+CI does not run this check.
 
 `/maintain-formal-verification-skill` is the pstack loop for the merges that skipped this skill.

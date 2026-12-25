@@ -76,10 +76,10 @@ awk -v asset="$asset" '
 ' "$work/checksums.txt" > "$work/asset.sha256"
 (cd "$work" && sha256sum --check --strict asset.sha256 >/dev/null 2>&1)
 chmod 755 "$work/$asset"
-expected="hypertask ${tag#v} (zig)"
+version_matches() { [[ "$1" == "hypertask ${tag#v} (rust)" || "$1" == "hypertask ${tag#v} (zig)" ]]; }
 stage='verify release version'
 version=$(cd "$work" && timeout 10 "./$asset" --version 2>/dev/null)
-[[ "$version" == "$expected" ]] || fail
+version_matches "$version" || fail
 hash=$(sha256sum "$work/$asset" | awk '{print $1}')
 
 # The existing installer can update PATH and npm copies too. Snapshot their
@@ -127,7 +127,7 @@ bash "$installer" "$work/$asset" >"$work/install.log" 2>&1
 stage='verify installed release'
 cmp -s "$work/$asset" "$destination"
 version=$(timeout 10 "$destination" --version 2>/dev/null)
-[[ "$version" == "$expected" ]] || fail
+version_matches "$version" || fail
 stage='record installed release'
 mv -f "$hash_tmp" "$state/installed-sha256"
 mv -f "$tag_tmp" "$state/installed-tag"
