@@ -8,6 +8,7 @@ Before any token exists, a user or a newly installed agent asks the binary what 
 - `capabilities-json` returns the full embedded command catalogue as JSON.
 - `help-no-token` prints usage without asking for a token.
 - `unknown-command` names the command it could not find, lists the real ones, and exits 1.
+- `missing-option` names each required option that was left out as `required option: --<name>`, and exits 2.
 
 ## How to get to it (user POV)
 
@@ -31,14 +32,16 @@ Preconditions:
 
 - **Version.** Run `drive version --version`. `$EVIDENCE_DIR/parity-discovery/version.exit` reads `exit=0` and `version.stdout` matches one line of `hypertask <major>.<minor>.<patch>` followed by the implementation, such as `(rust)`. When the artifact is the branch build, that version equals `repo_version` in `doctor.txt`.
 - **Catalogue.** Run `drive capabilities-json capabilities --json`. Exit 0, and the stdout parses as JSON with `name` equal to `hypertask`, `commands` containing at least `capabilities`, `login`, `status`, `task` and `project`, and a `urlFormats` member.
-- **Help without a token.** Run `drive help-no-token --help`. Exit 0, stdout contains `capabilities --json`, and `help-no-token.stderr` does not contain `authentication token is missing`.
+- **Help without a token.** Run `drive help-no-token --help`. Exit 0, stdout contains `capabilities --json`, and `help-no-token.stderr` does not contain `authentication token is missing`. A build with HTPR-10645 also says how to turn failure reports off: `HYPERTASK_NO_ERROR_REPORTS=1`.
 - **Unknown command.** Run `drive unknown-command bogus-command`. Exit 1. The first line of `unknown-command.stderr` is `unknown command: bogus-command`, a `valid commands:` line follows, and stdout is empty.
-- **Proof.** Keep all four `.stdout`, `.stderr` and `.exit` files. The pair `doctor.txt` plus `artifact.sha256` is what makes the run reproducible on another host.
+- **Missing option.** Run `drive missing-option pages create`. Exit 2, `missing-option.stderr` contains `required option: --task`, and stdout is empty. Needs a build with HTPR-10645.
+- **Proof.** Keep all five `.stdout`, `.stderr` and `.exit` files. The pair `doctor.txt` plus `artifact.sha256` is what makes the run reproducible on another host.
 
 ## Gotchas
 
 - The `--help` banner prints a version of its own that does not track the release version. Assert `--version`, never the banner, when the journey is about identity.
 - `capabilities` without `--json` prints a rendered table. Assert only on the `--json` form.
+- Closing the pipe early, as `| head` does, exits 141 with nothing on stderr. That is the reader leaving, not a CLI failure.
 - An unknown command exits 1, while a missing token exits 2. Both are failures, so assert the number, not `not zero`.
 - A typo inside a real command, such as `hypertask task bogus`, is reported by the same contract. Drive the top-level typo for this journey and leave the subcommand case to the tests in `rust/crates/ht-cli/src/discovery.rs`.
 - The chained-command shell function means `exit=...` is captured from the binary, not from a pipe. Never wrap a drive in a pipeline and then read `$?`.

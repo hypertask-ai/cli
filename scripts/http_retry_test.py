@@ -135,7 +135,7 @@ def main():
                             failures.append(f"{method} {mode}-{suffix}: {error}")
             for mode, expected_error, attempts in (("body", "HttpRequestTruncated", 2),
                                                    ("continue", "HttpConnectionClosing", 1),
-                                                   ("status", "the server could not complete the command", 1),
+                                                   ("status", "the server could not complete the command", 3),
                                                    ("redirect", "HttpConnectionClosing", 2)):
                 Handler.requests = []
                 result = subprocess.run(

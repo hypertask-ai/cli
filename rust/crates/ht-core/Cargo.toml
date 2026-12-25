@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+miniz_oxide = "0.9"
 serde_json = { version = "1", features = ["preserve_order"] }
 # 3.6 moved the rustls feature to aws-lc, whose AVX-512 assembly fails the baseline x86_64 check.
 ureq = { version = "~3.5", default-features = false, features = ["rustls"] }

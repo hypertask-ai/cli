@@ -1,16 +1,32 @@
 use std::io::ErrorKind;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
 use serde_json::Value;
-use ureq::http::Response;
+use ureq::config::Config;
+use ureq::http::{Response, Uri};
 use ureq::typestate::WithBody;
+use ureq::unversioned::resolver::DefaultResolver;
+use ureq::unversioned::transport::{Connector, DefaultConnector};
 use ureq::{Agent, Body, RequestBuilder};
 
+use crate::encoding::decompress;
 use crate::error::UNUSABLE;
-use crate::{CliError, SecretToken};
+use crate::retry::Retries;
+use crate::wire::Wire;
+use crate::{CliError, SecretToken, guard};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const IDENTITY: (&str, &str) = ("Accept-Encoding", "identity");
+const MAX_REDIRECTS: u8 = 3;
+
+static LAST_STATUS: AtomicU16 = AtomicU16::new(0);
+
+/// The HTTP status of the last API reply, or `None` when the last request got no reply.
+#[must_use]
+pub fn last_status() -> Option<u16> {
+    Some(LAST_STATUS.load(Ordering::Relaxed)).filter(|status| *status != 0)
+}
 
 /// The HTTP methods the `/api/mcp/*` routes use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,20 +105,58 @@ pub fn decode(status: u16, body: &str) -> Result<Value, CliError> {
     Ok(value)
 }
 
-fn unreachable_host(url: &str, err: &ureq::Error) -> CliError {
-    let reset = matches!(err, ureq::Error::Io(source) if source.kind() == ErrorKind::ConnectionReset);
-    let cause = if reset { " (HttpTransferFailed)" } else { "" };
-    CliError::Network(format!("could not reach {url}{cause}: {err}"))
+fn agent(config: Config, wire: &Wire) -> Agent {
+    Agent::with_parts(config, DefaultConnector::default().chain(wire.clone()), DefaultResolver::default())
 }
 
-fn read_text(response: &mut Response<Body>) -> Result<String, CliError> {
-    response.body_mut().read_to_string().map_err(|err| {
-        let cause = match &err {
-            ureq::Error::Io(source) if source.kind() == ErrorKind::UnexpectedEof => "HttpRequestTruncated",
+/// Names a transport failure as the Zig CLI did.
+fn cause(err: &ureq::Error, wire: &Wire) -> &'static str {
+    match err {
+        _ if wire.was_reset() => "ConnectionResetByPeer",
+        ureq::Error::Io(source) => match source.kind() {
+            ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted => "ConnectionResetByPeer",
+            ErrorKind::BrokenPipe => "BrokenPipe",
+            ErrorKind::ConnectionRefused => "ConnectionRefused",
+            ErrorKind::TimedOut => "ConnectionTimedOut",
+            ErrorKind::UnexpectedEof if wire.is_partial() => "HttpRequestTruncated",
+            ErrorKind::UnexpectedEof => "HttpConnectionClosing",
             _ => "HttpTransferFailed",
-        };
-        CliError::Network(format!("command failed ({cause}): {err}"))
-    })
+        },
+        ureq::Error::Timeout(_) => "ConnectionTimedOut",
+        ureq::Error::HostNotFound => "UnknownHostName",
+        ureq::Error::Rustls(_) | ureq::Error::Tls(_) => "TlsInitializationFailed",
+        _ => "HttpTransferFailed",
+    }
+}
+
+fn unreachable_host(url: &str, err: &ureq::Error, wire: &Wire) -> CliError {
+    CliError::Network(format!("could not reach {url} ({}): {err}", cause(err, wire)))
+}
+
+/// A body that could not be read, and whether the connection dropped before its end.
+struct BadBody {
+    error: CliError,
+    dropped: bool,
+}
+
+fn read_text(response: &mut Response<Body>, wire: &Wire) -> Result<String, BadBody> {
+    let failed = |name: &str, detail: &str, dropped: bool| BadBody {
+        error: CliError::Network(format!("command failed ({name}): {detail}")),
+        dropped,
+    };
+    let encoding = header(response, "content-encoding").unwrap_or_default();
+    let raw = response.body_mut().read_to_vec().map_err(|err| {
+        let ended = matches!(&err, ureq::Error::Io(source) if source.kind() == ErrorKind::UnexpectedEof);
+        let name = if ended && !wire.was_reset() { "HttpRequestTruncated" } else { cause(&err, wire) };
+        failed(name, &err.to_string(), ended || wire.was_reset())
+    })?;
+    let plain = decompress(&encoding, raw)
+        .ok_or_else(|| failed("HttpTransferFailed", &format!("unreadable {encoding} body"), false))?;
+    String::from_utf8(plain).map_err(|err| failed("HttpTransferFailed", &err.to_string(), false))
+}
+
+fn header(response: &Response<Body>, name: &str) -> Option<String> {
+    response.headers().get(name)?.to_str().ok().map(str::to_owned)
 }
 
 pub fn send_once(
@@ -111,20 +165,22 @@ pub fn send_once(
     post: Option<&str>,
     timeout: Duration,
 ) -> Result<(u16, String), CliError> {
-    let network = |err: ureq::Error| unreachable_host(url, &err);
     if timeout.is_zero() {
         return Err(CliError::Network(format!("could not reach {url}: timed out")));
     }
+    let wire = Wire::default();
     let config = Agent::config_builder().timeout_global(Some(timeout)).http_status_as_error(false);
-    let agent = config.build().new_agent();
+    let agent = agent(config.build(), &wire);
     let headers = [headers, &[IDENTITY]].concat();
     let headers = headers.as_slice();
-    let sent = match post {
-        Some(body) => with_headers(agent.post(url), headers).send(body),
-        None => with_headers(agent.get(url), headers).call(),
+    let sent = if let Some(body) = post {
+        guard::check_url(Method::Post, url);
+        with_headers(agent.post(url), headers).send(body)
+    } else {
+        with_headers(agent.get(url), headers).call()
     };
-    let mut response = sent.map_err(network)?;
-    let text = read_text(&mut response)?;
+    let mut response = sent.map_err(|err| unreachable_host(url, &err, &wire))?;
+    let text = read_text(&mut response, &wire).map_err(|bad| bad.error)?;
     Ok((response.status().as_u16(), text))
 }
 
@@ -133,9 +189,15 @@ fn with_headers<B>(builder: RequestBuilder<B>, headers: &[(&str, &str)]) -> Requ
 }
 
 pub fn deliver(url: &str, headers: &[(&str, &str)], body: &str) -> Result<u16, String> {
+    deliver_within(url, headers, body, Duration::from_secs(60))
+}
+
+/// Posts `body` once, without following a redirect.
+pub fn deliver_within(url: &str, headers: &[(&str, &str)], body: &str, timeout: Duration) -> Result<u16, String> {
+    guard::check_url(Method::Post, url);
     let config = Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(10)))
-        .timeout_global(Some(Duration::from_secs(60)))
+        .timeout_global(Some(timeout))
         .http_status_as_error(false)
         .max_redirects(0);
     let request = with_headers(config.build().new_agent().post(url), headers);
@@ -146,8 +208,16 @@ pub fn deliver(url: &str, headers: &[(&str, &str)], body: &str) -> Result<u16, S
 /// A blocking client for the `/api/mcp/*` routes, sending the Zig CLI's headers.
 pub struct ApiClient {
     agent: Agent,
+    wire: Wire,
     api_url: String,
     token: SecretToken,
+}
+
+struct Reply {
+    status: u16,
+    text: String,
+    retry_after: Option<String>,
+    location: Option<String>,
 }
 
 impl ApiClient {
@@ -156,8 +226,10 @@ impl ApiClient {
         let config = Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(10)))
             .timeout_global(Some(Duration::from_secs(60)))
-            .http_status_as_error(false);
-        Self { agent: config.build().new_agent(), api_url: api_url.to_owned(), token }
+            .http_status_as_error(false)
+            .max_redirects(0);
+        let wire = Wire::default();
+        Self { agent: agent(config.build(), &wire), wire, api_url: api_url.to_owned(), token }
     }
 
     /// Sends a GET for `path` and returns the status and body, whatever the status.
@@ -165,43 +237,123 @@ impl ApiClient {
         self.request(Method::Get, path, None)
     }
 
-    fn headers<B>(&self, builder: RequestBuilder<B>) -> RequestBuilder<B> {
-        builder
-            .header("Authorization", format!("Bearer {}", self.token.expose()))
+    fn headers<B>(&self, builder: RequestBuilder<B>, trusted: bool) -> RequestBuilder<B> {
+        let builder = builder
             .header(IDENTITY.0, IDENTITY.1)
             .header("X-CLI-Version", VERSION)
-            .header("User-Agent", format!("hypertask/{VERSION}"))
+            .header("User-Agent", format!("hypertask/{VERSION}"));
+        if trusted { builder.header("Authorization", format!("Bearer {}", self.token.expose())) } else { builder }
     }
 
     fn send_body(
         &self,
         builder: RequestBuilder<WithBody>,
         body: Option<&Value>,
+        trusted: bool,
     ) -> Result<Response<Body>, ureq::Error> {
-        let builder = self.headers(builder);
+        let builder = self.headers(builder, trusted);
         match body {
             Some(body) => builder.header("Content-Type", "application/json").send(body.to_string()),
             None => builder.send_empty(),
         }
     }
+
+    /// Sends one request once. The bearer token goes only to the `trusted` origin the user configured.
+    fn attempt(&self, method: Method, url: &str, body: Option<&Value>, trusted: bool) -> Result<Reply, BadBody> {
+        self.wire.clear();
+        LAST_STATUS.store(0, Ordering::Relaxed);
+        let sent = match method {
+            Method::Get => self.headers(self.agent.get(url), trusted).call(),
+            Method::Delete if body.is_some() => self.send_body(self.agent.delete(url).force_send_body(), body, trusted),
+            Method::Delete => self.headers(self.agent.delete(url), trusted).call(),
+            Method::Post => self.send_body(self.agent.post(url), body, trusted),
+            Method::Put => self.send_body(self.agent.put(url), body, trusted),
+            Method::Patch => self.send_body(self.agent.patch(url), body, trusted),
+        };
+        let mut response = sent.map_err(|err| {
+            let name = cause(&err, &self.wire);
+            let lost = ["ConnectionResetByPeer", "BrokenPipe", "HttpRequestTruncated", "HttpConnectionClosing"];
+            let dropped = lost.contains(&name) && !self.wire.is_answered();
+            BadBody { error: unreachable_host(&self.api_url, &err, &self.wire), dropped }
+        })?;
+        let status = response.status().as_u16();
+        LAST_STATUS.store(status, Ordering::Relaxed);
+        let (retry_after, location) = (header(&response, "retry-after"), header(&response, "location"));
+        let text = read_text(&mut response, &self.wire)?;
+        Ok(Reply { status, text, retry_after, location })
+    }
+}
+
+fn origin(url: &Uri) -> Option<(String, String, u16)> {
+    let scheme = url.scheme_str()?.to_ascii_lowercase();
+    let port = url.port_u16().unwrap_or(if scheme == "https" { 443 } else { 80 });
+    Some((scheme, url.host()?.to_ascii_lowercase(), port))
+}
+
+fn is_same_origin(left: &str, right: &str) -> bool {
+    let origin_of = |url: &str| url.parse::<Uri>().ok().as_ref().and_then(origin);
+    left == right || origin_of(left).is_some_and(|found| origin_of(right) == Some(found))
+}
+
+/// The absolute URL a `Location` header names, seen from `url`. HTTPS never downgrades to HTTP.
+fn redirect_target(url: &str, location: &str) -> Result<String, CliError> {
+    let refused = |name: &str| CliError::Network(format!("command failed ({name}): cannot follow {location}"));
+    let (scheme, rest) = url.split_once("://").ok_or_else(|| refused("HttpRedirectLocationInvalid"))?;
+    let rest = rest.split(['?', '#']).next().unwrap_or(rest);
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let absolute = location.split(['/', '?', '#']).next().is_some_and(|head| head.ends_with(':'));
+    let target = if absolute {
+        location.to_owned()
+    } else if location.starts_with("//") {
+        format!("{scheme}:{location}")
+    } else if location.starts_with('/') {
+        format!("{scheme}://{host}{location}")
+    } else {
+        let folder = path.rsplit_once('/').map_or_else(String::new, |(folder, _)| format!("{folder}/"));
+        format!("{scheme}://{host}/{folder}{location}")
+    };
+    let parsed: Uri = target.parse().map_err(|_| refused("HttpRedirectLocationInvalid"))?;
+    match parsed.scheme_str() {
+        Some("http") if scheme.eq_ignore_ascii_case("https") => Err(refused("HttpRedirectDowngrade")),
+        Some("http" | "https") => Ok(target),
+        _ => Err(refused("HttpRedirectLocationInvalid")),
+    }
 }
 
 impl Api for ApiClient {
     fn request(&self, method: Method, path: &str, body: Option<&Value>) -> Result<(u16, String), CliError> {
-        let network = |err: ureq::Error| unreachable_host(&self.api_url, &err);
-        let url = format!("{}{path}", self.api_url);
-        let url = url.as_str();
-        let sent = match method {
-            Method::Get => self.headers(self.agent.get(url)).call(),
-            Method::Delete if body.is_some() => self.send_body(self.agent.delete(url).force_send_body(), body),
-            Method::Delete => self.headers(self.agent.delete(url)).call(),
-            Method::Post => self.send_body(self.agent.post(url), body),
-            Method::Put => self.send_body(self.agent.put(url), body),
-            Method::Patch => self.send_body(self.agent.patch(url), body),
-        };
-        let mut response = sent.map_err(network)?;
-        let text = read_text(&mut response)?;
-        Ok((response.status().as_u16(), text))
+        let start = format!("{}{path}", self.api_url);
+        guard::check(method, path);
+        guard::check_url(method, &start);
+        let mut retries = Retries::new(method, body.is_some());
+        let follows = body.is_none() && matches!(method, Method::Get | Method::Delete);
+        let mut redirects = follows.then_some(MAX_REDIRECTS);
+        let mut url = start.clone();
+        loop {
+            let reply = match self.attempt(method, &url, body, is_same_origin(&start, &url)) {
+                Ok(reply) => reply,
+                Err(bad) if bad.dropped && retries.after_drop() => continue,
+                Err(bad) => return Err(bad.error),
+            };
+            if let Some(wait) = retries.after_status(reply.status, reply.retry_after.as_deref()) {
+                if reply.status == 429 {
+                    let seconds = wait.as_secs();
+                    eprintln!(
+                        "hypertask: the server is rate limiting this request; waiting {seconds}s before retrying"
+                    );
+                }
+                std::thread::sleep(wait);
+                continue;
+            }
+            let Some(left) = redirects.filter(|_| matches!(reply.status, 301 | 302 | 303 | 307 | 308)) else {
+                return Ok((reply.status, reply.text));
+            };
+            let refused = |name: &str| CliError::Network(format!("command failed ({name})"));
+            redirects = Some(left.checked_sub(1).ok_or_else(|| refused("TooManyHttpRedirects"))?);
+            let location = reply.location.ok_or_else(|| refused("HttpRedirectLocationMissing"))?;
+            url = redirect_target(&url, &location)?;
+            retries.forbid_drops();
+        }
     }
 }
 
@@ -212,7 +364,7 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{Api, ApiClient, Method, decode, deliver};
+    use super::{Api, ApiClient, Method, decode, deliver, is_same_origin, redirect_target};
     use crate::Config;
 
     #[test]
@@ -259,18 +411,42 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut head = [0_u8; 4096];
-            let read = stream.read(&mut head).unwrap();
-            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n{\"tasks\"").unwrap();
-            String::from_utf8_lossy(&head[..read]).to_ascii_lowercase()
+            let mut heads = String::new();
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut head = [0_u8; 4096];
+                let read = stream.read(&mut head).unwrap();
+                stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n{\"tasks\"").unwrap();
+                heads.push_str(&String::from_utf8_lossy(&head[..read]).to_ascii_lowercase());
+            }
+            heads
         });
         let config = Config::resolve(&Value::Null, &|_| None, Some("e30.e30.sig".into()), Some(url));
         let client = ApiClient::new(&config.api_url, config.token.unwrap());
         let error = client.get("/mcp/tasks").unwrap_err();
-        assert!(server.join().unwrap().contains("accept-encoding: identity"));
+        assert_eq!(server.join().unwrap().matches("accept-encoding: identity").count(), 2);
         assert!(error.report().contains("HttpRequestTruncated"), "{error:?}");
         assert_eq!((error.process_code(), error.stdout()), (1, None));
+    }
+
+    #[test]
+    fn redirects_resolve_and_the_token_stays_on_its_origin() {
+        let base = "https://a.test/api/mcp/tasks?x=1";
+        let cases = [
+            ("/mcp/final", "https://a.test/mcp/final"),
+            ("final?y=2", "https://a.test/api/mcp/final?y=2"),
+            ("//b.test/x", "https://b.test/x"),
+            ("https://b.test:8443/x", "https://b.test:8443/x"),
+        ];
+        for (location, want) in cases {
+            assert_eq!(redirect_target(base, location).unwrap(), want, "{location}");
+        }
+        assert!(redirect_target(base, "http://a.test/x").unwrap_err().message().contains("HttpRedirectDowngrade"));
+        assert!(redirect_target(base, "ftp://a.test/x").is_err());
+        assert!(is_same_origin("https://a.test/x", "https://A.test:443/y"));
+        for other in ["https://a.test:444/x", "https://b.test/x", "http://a.test/x"] {
+            assert!(!is_same_origin("https://a.test/x", other), "{other}");
+        }
     }
 
     #[test]

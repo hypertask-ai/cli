@@ -1,17 +1,18 @@
 use std::fmt::Write;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clap::{Args, Subcommand};
-use ht_core::config::RECOVERY_HINT;
+use ht_core::config::{RECOVERY_HINT, config_path};
 use ht_core::{Api, CliError, Config, Method, SecretToken};
 use serde_json::{Value, json};
 
 use super::device_login::{self, Transport, jwt_payload};
-use super::usage;
+use super::{LazyClient, usage};
 
 const SAVED: &str = r#"{"success":true,"saved":true,"configPath":"~/.hypertask/config.json"}"#;
 const GUIDE_TIMEOUT: Duration = Duration::from_millis(1500);
+const RENEW_WINDOW: i64 = 7 * 24 * 60 * 60;
 const UNUSABLE: &str = "the server returned a response the CLI could not use";
 
 #[derive(Args, Debug)]
@@ -196,6 +197,30 @@ pub fn refresh(api: &dyn Api, config: &Config, path: &Path, persist: bool) -> Re
     Ok(saved)
 }
 
+/// Swaps a saved token that expires within a week for a fresh one. A failed refresh keeps the saved token.
+#[must_use]
+pub fn renew(config: Config) -> Config {
+    let expiring = config.token.as_ref().is_some_and(|token| expires_by(token.expose(), unix_now() + RENEW_WINDOW));
+    if !config.is_saved_token || !expiring {
+        return config;
+    }
+    let reply = LazyClient::new(&config).post("/mcp/token/refresh", None).unwrap_or_default();
+    let Some(token) = reply["token"].as_str().filter(|token| !token.is_empty()) else { return config };
+    if let Ok(path) = config_path() {
+        config.save_token(&path, token).ok();
+    }
+    config.with_token(token)
+}
+
+fn unix_now() -> i64 {
+    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX - RENEW_WINDOW)
+}
+
+fn expires_by(token: &str, deadline: i64) -> bool {
+    jwt_payload(token).and_then(|payload| payload["exp"].as_i64()).is_some_and(|expiry| expiry <= deadline)
+}
+
 pub fn set_management_key(stored: &Config, path: &Path, args: &ManagementKeyArgs) -> Result<String, CliError> {
     if !args.key.starts_with("htmk_") {
         return Err(usage("management key must start with htmk_"));
@@ -276,11 +301,13 @@ fn expiry(seconds: i64) -> Option<String> {
 mod tests {
     use std::path::{Path, PathBuf};
 
+    use base64::Engine;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use clap::Parser;
     use ht_core::{CliError, Config};
     use serde_json::{Value, json};
 
-    use super::{TokenCommand, expiry, guide, logout, refresh, set_management_key, status};
+    use super::{TokenCommand, expires_by, expiry, guide, logout, refresh, set_management_key, status};
     use crate::commands::device_login::fake::FakeNet;
     use crate::commands::fake::FakeApi;
     use crate::{Cli, Command};
@@ -325,6 +352,13 @@ Or just ask your agent: \"What's on my Hypertask board?\"
 
     fn saved(path: &Path) -> Value {
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_token_is_renewed_only_near_its_expiry() {
+        let token = format!("e30.{}.sig", URL_SAFE_NO_PAD.encode(r#"{"exp":1000}"#));
+        assert!(expires_by(&token, 1000) && !expires_by(&token, 999));
+        assert!(!expires_by("opaque-token", i64::MAX) && !expires_by("e30.e30.sig", i64::MAX));
     }
 
     #[test]

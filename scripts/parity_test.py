@@ -563,7 +563,7 @@ def error_shape(stderr: str) -> str:
         missing = re.search(r"required arguments were not provided:\s*<([^>\s]+)>", cleaned, re.IGNORECASE)
     if missing:
         return f"missing-required-argument:{missing.group(1)}"
-    if re.search(r"unknown command|command not found|UnknownCommand|not a valid subcommand", cleaned, re.IGNORECASE):
+    if re.search(r"unknown command|command not found|command does not exist|UnknownCommand|not a valid subcommand", cleaned, re.IGNORECASE):
         return "unknown-command"
     return "unclassified"
 

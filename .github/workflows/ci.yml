@@ -41,16 +41,20 @@ jobs:
       - name: Install parity-reference Node CLI
         run: npm install --prefix "$RUNNER_TEMP/node-cli" @hypertask/hypertask_cli@2.0.6
 
-      - name: Test auto-merge gate
-        run: python3 scripts/automerge_workflow_test.py
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path rust/Cargo.toml --all --check
 
-      - name: Run Rust checks and unit tests
-        run: |
-          cargo fmt --manifest-path rust/Cargo.toml --all --check
-          cargo clippy --manifest-path rust/Cargo.toml --all-targets --locked -- -D warnings
-          cargo test --manifest-path rust/Cargo.toml --all-targets --locked
+      - name: Run Rust lints
+        if: ${{ !cancelled() }}
+        run: cargo clippy --manifest-path rust/Cargo.toml --all-targets --locked -- -D warnings
+
+      - name: Run Rust unit tests
+        if: ${{ !cancelled() }}
+        run: cargo test --manifest-path rust/Cargo.toml --all-targets --locked
 
       - name: Build static baseline x86_64 release CLI
+        id: build
+        if: ${{ !cancelled() }}
         run: ./scripts/build-release.sh hypertask-linux-x86_64
 
       - name: Check binary is static and prints its version
@@ -68,13 +72,9 @@ jobs:
           ./scripts/fleet_pull_test.sh
           shellcheck scripts/fleet-pull.sh scripts/fleet-pull-install.sh scripts/fleet_pull_test.sh
 
-      - name: Test error-path output contract
-        run: python3 scripts/output_parity_test.py "$RUST_CLI"
-
-      - name: Test URL formats in discovery
-        run: |
-          python3 scripts/htpr_7323_url_formats_test.py "$RUST_CLI"
-          python3 scripts/no_login_discovery_test.py "$RUST_CLI"
+      - name: Run every contract suite in scripts/*_test.py
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python3 scripts/run_contract_suites.py "$RUST_CLI"
 
       - name: Test customer installers
         run: |

@@ -98,6 +98,22 @@ impl CliError {
         self.parts().2
     }
 
+    /// The name an error report gives this failure, or `None` for one the user or the server's rules explain.
+    #[must_use]
+    pub fn report_name(&self, status: Option<u16>) -> Option<&str> {
+        let (_, kind, message) = self.parts();
+        if status.is_some_and(|status| (400..500).contains(&status)) {
+            return None;
+        }
+        match (kind, status) {
+            ("network", _) => Some(message.split(['(', ')']).nth(1).unwrap_or("HttpTransferFailed")),
+            ("server", Some(500..)) => Some("ApiFailure"),
+            ("server", Some(_)) if message == UNUSABLE => Some("SyntaxError"),
+            ("server", Some(_)) if !message.starts_with("the server could not complete") => Some("InvalidResponse"),
+            _ => None,
+        }
+    }
+
     /// The Zig CLI's `hypertask: <message>` line, or one JSON object for `--json`.
     #[must_use]
     pub fn render(&self, json: bool) -> String {
@@ -142,6 +158,7 @@ fn next_step(kind: &str, body: &str) -> String {
         "auth" if token_ended(body) => RECOVERY_HINT,
         "auth" => LOGIN_HINT,
         "permission" => return invite_hint(body).unwrap_or_else(|| MEMBERSHIP_HINT.to_owned()),
+        "not_found" if body.starts_with("this token is not a member of ") => "ask the project owner to add it.",
         "not_found" => "check the requested identifier and retry.",
         "rate_limited" => "wait a minute, then retry the same command once.",
         _ => "retry the same command once.",
@@ -176,6 +193,21 @@ mod tests {
         assert_eq!(error.render(false), "hypertask: this token does not have the required access (HTTP 401: revoked)");
         let json: serde_json::Value = serde_json::from_str(&error.render(true)).unwrap();
         assert_eq!((json["exitCode"].as_u64(), json["kind"].as_str()), (Some(3), Some("auth")));
+    }
+
+    #[test]
+    fn only_unexpected_failures_have_a_report_name() {
+        let failed = CliError::from_status(503, "down").with_stdout("down");
+        assert_eq!(failed.report_name(Some(503)), Some("ApiFailure"));
+        assert_eq!(Server(super::UNUSABLE.into()).report_name(Some(200)), Some("SyntaxError"));
+        assert_eq!(Server("no ticket".into()).report_name(Some(200)), Some("InvalidResponse"));
+        let dropped = Network("could not reach http://h (HttpConnectionClosing): io".into());
+        assert_eq!(dropped.report_name(None), Some("HttpConnectionClosing"));
+        for status in [400, 401, 403, 404, 409, 422, 429] {
+            assert_eq!(CliError::from_status(status, "").report_name(Some(status)), None, "{status}");
+        }
+        let refused = Server("the server could not complete the command (HTTP 200: no)".into());
+        assert_eq!((refused.report_name(Some(200)), Usage("bad".into()).report_name(None)), (None, None));
     }
 
     #[test]

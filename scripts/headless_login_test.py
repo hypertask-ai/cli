@@ -10,6 +10,7 @@ import re
 import selectors
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -139,3 +140,7 @@ def test_headless_login(binary):
             server.server_close()
             thread.join()
     return passed
+
+
+if __name__ == "__main__":
+    print(f"headless login passed: {test_headless_login(sys.argv[1])} journeys")

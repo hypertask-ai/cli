@@ -1,4 +1,4 @@
-use ht_core::CliError;
+use ht_core::{CliError, Method, guard};
 
 use super::usage;
 
@@ -37,6 +37,7 @@ pub fn html_or_markdown(text: &str, markdown: bool) -> String {
     }
     let (html, wrapped) = normalize(text);
     if wrapped {
+        guard::check(Method::Post, "/mcp/comments");
         eprintln!("{WRAPPED_NOTICE}");
     }
     html
