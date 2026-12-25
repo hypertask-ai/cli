@@ -2,24 +2,28 @@
 mod commands;
 
 use std::io::{self, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use ht_core::config::{RECOVERY_HINT, config_path};
-use ht_core::{Api, ApiClient, CliError, Config};
-use serde_json::{Value, json};
+use ht_core::config::{config_path, has_environment_token};
+use ht_core::{Api, CliError, Config};
 
 use commands::admin::AdminCommand;
 use commands::ai::AiCommand;
+use commands::auth::{LoginArgs, TokenCommand};
 use commands::blockers::BlockersArgs;
+use commands::chat::ChatCommand;
 use commands::comment::CommentCommand;
 use commands::decision::DecisionCommand;
+use commands::device_login::Live;
 use commands::draft::DraftCommand;
 use commands::feedback::FeedbackArgs;
 use commands::fields::FieldsCommand;
 use commands::inbox::InboxCommand;
 use commands::labels::LabelsCommand;
 use commands::messages::MessagesCommand;
+use commands::meta::{ContextArgs, PresenceArgs, TeamsCommand};
 use commands::pages::PagesCommand;
 use commands::project::{CreateBoardArgs, ProjectCommand};
 use commands::report::ReportCommand;
@@ -31,7 +35,7 @@ use commands::time::TimeCommand;
 use commands::user::UserCommand;
 use commands::view::ViewCommand;
 use commands::webhook::WebhookCommand;
-use commands::{LazyClient, render};
+use commands::{LazyClient, auth, chat, meta, render};
 
 const CAPABILITIES: &str = include_str!("../../../../src/capabilities.json");
 const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (rust)");
@@ -56,10 +60,37 @@ enum Command {
     Version,
     /// Print the full command catalogue as JSON
     Capabilities,
+    #[command(about = "Login to HyperTask via browser")]
+    Login(LoginArgs),
+    #[command(about = "Logout from HyperTask")]
+    Logout,
     /// Check the saved login against the server
     Status,
-    /// Show the signed-in user, teams, boards and URL formats
-    Context,
+    #[command(about = "Manage authentication tokens")]
+    Token {
+        #[command(subcommand)]
+        command: TokenCommand,
+    },
+    #[command(about = "Update HyperTask CLI to the latest version")]
+    Update,
+    #[command(
+        about = "Get your user context. Pass a ticket to get that ticket's context, same as hypertask task context."
+    )]
+    Context(ContextArgs),
+    #[command(alias = "team", about = "Discover teams and their IDs")]
+    Teams {
+        #[command(subcommand)]
+        command: TeamsCommand,
+    },
+    #[command(about = "Show agent presence for a team")]
+    Presence(PresenceArgs),
+    #[command(
+        about = "Attach the logged-in agent session to in-app Agent Chat. Run hypertask chat listen in the background; answer with hypertask chat reply <chat-id> --text <text>."
+    )]
+    Chat {
+        #[command(subcommand)]
+        command: ChatCommand,
+    },
     #[command(alias = "projects", about = "Manage projects/boards")]
     Project {
         #[command(subcommand)]
@@ -178,13 +209,46 @@ enum Command {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    let json = cli.json;
+    match run(cli) {
+        Ok(output) => {
+            if let Some(output) = output {
+                emit(&output);
+            }
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{}", error.render(json));
+            ExitCode::from(error.exit_code())
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<Option<String>, CliError> {
     let config = Config::load(cli.token.clone(), cli.api_url.clone());
     let api = LazyClient::new(&config);
-    let result = match cli.command {
+    let flag_token = cli.token.as_deref();
+    let output = match cli.command {
         Command::Version => Ok(format!("hypertask {VERSION}")),
         Command::Capabilities => Ok(CAPABILITIES.to_owned()),
-        Command::Status => status(&config),
-        Command::Context => context(&config),
+        Command::Login(args) => with_path(|path| auth::login(&Live, &config, path, &args, flag_token)),
+        Command::Logout => with_path(|path| auth::logout(&api, &config, path, flag_token.is_some())),
+        Command::Status => with_path(|path| status(&api, &config, path)),
+        Command::Token { command: TokenCommand::Refresh } => {
+            let persist = flag_token.is_none() && !has_environment_token();
+            with_path(|path| auth::refresh(&api, &config, path, persist).map(|reply| render(&reply)))
+        }
+        Command::Token { command: TokenCommand::SetManagementKey(args) } => {
+            with_path(|path| auth::set_management_key(&Config::load(None, None), path, &args))
+        }
+        Command::Update => meta::update().map(|reply| render(&reply)),
+        Command::Context(args) => meta::context(&api, &args).map(|reply| render(&reply)),
+        Command::Teams { command: TeamsCommand::List } => meta::teams(&api).map(|reply| render(&reply)),
+        Command::Presence(args) => meta::presence(&api, &args).map(|reply| render(&reply)),
+        Command::Chat { command: ChatCommand::Listen(args) } => {
+            return chat::listen(&api, &args, &config.api_url).map(|()| None);
+        }
+        Command::Chat { command: ChatCommand::Reply(args) } => chat::reply(&api, &args),
         Command::Project { command } => commands::project::run(&api, command).map(|reply| render(&reply)),
         Command::Section { command } => commands::section::run(&api, &command).map(|reply| render(&reply)),
         Command::Labels { command } => commands::labels::run(&api, &command).map(|reply| render(&reply)),
@@ -215,16 +279,11 @@ fn main() -> ExitCode {
             commands::admin::run(&LazyClient::new(&admin), &command).map(|reply| render(&reply))
         }
     };
-    match result {
-        Ok(output) => {
-            emit(&output);
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            eprintln!("{}", error.render(cli.json));
-            ExitCode::from(error.exit_code())
-        }
-    }
+    output.map(Some)
+}
+
+fn with_path(command: impl FnOnce(&Path) -> Result<String, CliError>) -> Result<String, CliError> {
+    command(&config_path()?)
 }
 
 /// Writes one stdout line. A reader that closed the pipe early (`| head`) is not an error.
@@ -233,45 +292,11 @@ fn emit(text: &str) {
 }
 
 /// The login report in the Zig CLI's field order. A failed login still prints it, then exits nonzero.
-fn status(config: &Config) -> Result<String, CliError> {
-    let path = config_path()?;
-    let hello = config.require_token().map(|token| ApiClient::new(&config.api_url, token.clone()).send("/mcp/hello"));
-    let (state, verified, failure) = match hello {
-        Err(error) => ("missing_token".to_owned(), true, Some(error)),
-        Ok(Err(error)) => ("unverified".to_owned(), false, Some(error)),
-        Ok(Ok((code, body))) => {
-            let reply: Value = serde_json::from_str(&body).unwrap_or_default();
-            let reason = reply["reason"].as_str().unwrap_or_default();
-            match code {
-                200..300 if reply["success"] == true => ("authenticated".to_owned(), true, None),
-                401 | 403 => {
-                    let state = if reason.is_empty() { "invalid_token" } else { reason };
-                    (state.to_owned(), true, Some(CliError::from_status(code, reason)))
-                }
-                _ => ("unverified".to_owned(), false, Some(CliError::Server(format!("HTTP {code} from /mcp/hello")))),
-            }
-        }
-    };
-    let mut report = json!({"authenticated": failure.is_none(), "verified": verified, "status": state});
-    report["hasToken"] = config.token.is_some().into();
-    if failure.is_some() {
-        let retry = "Could not verify this login. Check the connection and retry: hypertask status";
-        report["message"] = (if verified { RECOVERY_HINT } else { retry }).into();
-    }
-    report["apiUrl"] = config.api_url.clone().into();
-    report["configPath"] = path.display().to_string().into();
+fn status(api: &dyn Api, config: &Config, path: &Path) -> Result<String, CliError> {
+    let (report, failure) = auth::status(api, config, path);
     let Some(error) = failure else { return Ok(report.to_string()) };
     emit(&report.to_string());
     Err(error)
-}
-
-/// The user context with the boards and URL formats merged in, like the Zig CLI.
-fn context(config: &Config) -> Result<String, CliError> {
-    let client = ApiClient::new(&config.api_url, config.require_token()?.clone());
-    let mut context = client.get("/mcp/user/context")?;
-    context["projects"] = client.get("/mcp/projects?status=Normal&limit=100")?["projects"].take();
-    context["urlFormats"] = serde_json::from_str::<Value>(CAPABILITIES).unwrap_or_default()["urlFormats"].take();
-    Ok(context.to_string())
 }
 
 #[cfg(test)]
@@ -282,6 +307,8 @@ mod tests {
 
     use super::{CAPABILITIES, Cli, Command};
 
+    const AUTH_GROUPS: [&str; 9] =
+        ["login", "logout", "status", "token", "update", "context", "teams", "presence", "chat"];
     const BOARD_GROUPS: [&str; 9] =
         ["project", "section", "labels", "fields", "view", "task", "search", "comment", "blockers"];
     const WORKSPACE_GROUPS: [&str; 11] =
@@ -315,7 +342,7 @@ mod tests {
         let catalog: Value = serde_json::from_str(CAPABILITIES).unwrap();
         let mut root = Cli::command();
         root.build();
-        for group in BOARD_GROUPS.iter().chain(&WORKSPACE_GROUPS) {
+        for group in AUTH_GROUPS.iter().chain(&BOARD_GROUPS).chain(&WORKSPACE_GROUPS) {
             let entry = catalog["commands"].as_array().unwrap().iter().find(|entry| entry["name"] == *group).unwrap();
             assert_catalogued(&root, entry, "hypertask");
         }

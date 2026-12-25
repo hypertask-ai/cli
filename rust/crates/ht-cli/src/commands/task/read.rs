@@ -174,15 +174,19 @@ pub fn restore(api: &dyn Api, args: &RestoreArgs) -> Result<Value, CliError> {
 }
 
 pub fn context(api: &dyn Api, args: &ContextArgs) -> Result<Value, CliError> {
-    let found = Ticket::new(api, &args.ticket, args.project.as_deref())?.task()?;
-    if let Some(project) = &args.project
+    ticket_context(api, &args.ticket, args.project.as_deref(), args.summary)
+}
+
+pub fn ticket_context(api: &dyn Api, ticket: &str, project: Option<&str>, summary: bool) -> Result<Value, CliError> {
+    let found = Ticket::new(api, ticket, project)?.task()?;
+    if let Some(project) = project
         && positive_id(project, "project")? != found.project_id
     {
-        return Err(usage(format!("{} is on project {}, not project {project}", args.ticket, found.project_id)));
+        return Err(usage(format!("{ticket} is on project {}, not project {project}", found.project_id)));
     }
     let mut path = Query::new("/mcp/tasks/context");
     path.add("task_id", &found.id.to_string()).add("project_id", &found.project_id.to_string());
-    if args.summary {
+    if summary {
         path.add("summary", "true");
     }
     api.get(path.as_str())

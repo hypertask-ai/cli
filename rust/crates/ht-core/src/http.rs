@@ -81,6 +81,31 @@ pub fn decode(status: u16, body: &str) -> Result<Value, CliError> {
     Ok(value)
 }
 
+pub fn send_once(
+    url: &str,
+    headers: &[(&str, &str)],
+    post: Option<&str>,
+    timeout: Duration,
+) -> Result<(u16, String), CliError> {
+    let network = |err: ureq::Error| CliError::Network(format!("could not reach {url}: {err}"));
+    if timeout.is_zero() {
+        return Err(CliError::Network(format!("could not reach {url}: timed out")));
+    }
+    let config = Agent::config_builder().timeout_global(Some(timeout)).http_status_as_error(false);
+    let agent = config.build().new_agent();
+    let sent = match post {
+        Some(body) => with_headers(agent.post(url), headers).send(body),
+        None => with_headers(agent.get(url), headers).call(),
+    };
+    let mut response = sent.map_err(network)?;
+    let text = response.body_mut().read_to_string().map_err(network)?;
+    Ok((response.status().as_u16(), text))
+}
+
+fn with_headers<B>(builder: RequestBuilder<B>, headers: &[(&str, &str)]) -> RequestBuilder<B> {
+    headers.iter().fold(builder, |builder, &(name, value)| builder.header(name, value))
+}
+
 /// A blocking client for the `/api/mcp/*` routes, sending the Zig CLI's headers.
 pub struct ApiClient {
     agent: Agent,
