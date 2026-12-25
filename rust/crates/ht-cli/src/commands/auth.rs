@@ -233,19 +233,22 @@ pub fn set_management_key(stored: &Config, path: &Path, args: &ManagementKeyArgs
 type Check = (String, bool, Option<CliError>);
 
 fn check_hello(api: &dyn Api) -> Check {
-    let unverified = || ("unverified".to_owned(), false, Some(CliError::Rejected(UNUSABLE.into())));
-    let Ok((code, body)) = api.request(Method::Get, "/mcp/hello", None) else { return unverified() };
+    let unverified = |cause: &str| ("unverified".to_owned(), false, Some(CliError::Rejected(cause.to_owned())));
+    let (code, body) = match api.request(Method::Get, "/mcp/hello", None) {
+        Ok(reply) => reply,
+        Err(error) => return unverified(error.message()),
+    };
     let reply: Value = serde_json::from_str(&body).unwrap_or_default();
     match code {
         200..=299 if reply["success"] == true => ("authenticated".to_owned(), true, None),
-        401 | 403 => {
+        401 => {
             let reason = reply["reason"].as_str().unwrap_or_default();
             let state = if reason.is_empty() { "invalid_token" } else { reason };
             let refused = CliError::from_status(code, reason).message().to_owned();
             let guidance = format!("hypertask: {refused}\nNext: {RECOVERY_HINT}");
             (state.to_owned(), true, Some(CliError::Rejected(refused).with_stderr(guidance)))
         }
-        _ => unverified(),
+        _ => unverified(UNUSABLE),
     }
 }
 
@@ -547,7 +550,13 @@ Or just ask your agent: \"What's on my Hypertask board?\"
         let human = config(&json!({}), Some("h.eyJ1c2VySWQiOjQyLCJleHAiOi01fQ.s"));
         let (report, failure) = status(&offline, &human, &path);
         assert_eq!((report["status"].as_str(), report["identity"].as_str()), (Some("unverified"), Some("user")));
-        assert_eq!(failure.unwrap().message(), "the server returned a response the CLI could not use");
+        let failure = failure.unwrap();
+        assert_eq!((failure.message(), failure.process_code()), ("connection refused", 4));
+        let forbidden = FakeApi::new(&[(403, r#"{"error":"Forbidden"}"#)]);
+        let (report, failure) = status(&forbidden, &human, &path);
+        assert_eq!((report["status"].as_str(), report["verified"].as_bool()), (Some("unverified"), Some(false)));
+        let text = format!("{report}{}", failure.unwrap().report());
+        assert!(!text.contains("rotate-token"), "{text}");
         let (report, failure) = status(&FakeApi::new(&[]), &config(&json!({}), None), &path);
         assert_eq!((report["status"].as_str(), report["hasToken"].as_bool()), (Some("missing_token"), Some(false)));
         assert_eq!(failure.unwrap().exit_code(), 2);

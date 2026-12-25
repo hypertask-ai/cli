@@ -4,6 +4,16 @@ use crate::config::RECOVERY_HINT;
 
 pub const UNUSABLE: &str = "the server returned a response the CLI could not use";
 const NO_ACCESS: &str = "this token does not have the required access";
+const LOGIN_HINT: &str = concat!(
+    "run: hypertask status. If the login is refused, copy the current token from https://app.hypertask.ai/agents, ",
+    "then run: hypertask login --token <token>. ",
+    "For environment or --token logins, replace that token at its source."
+);
+const MEMBERSHIP_HINT: &str = concat!(
+    "check the board or resource ID with: hypertask project list. ",
+    "If the ID is correct, ask an owner to confirm this login is a member of that workspace and board. ",
+    "Keep the current token; replacing it does not grant access."
+);
 
 /// A command failure with a fixed exit code from 2 to 9; `Rejected` shares 4 with the Zig CLI.
 #[derive(Debug, PartialEq, Eq)]
@@ -145,13 +155,20 @@ impl CliError {
 fn next_step(kind: &str, body: &str) -> String {
     let step = match kind {
         "usage" => "run the same command with --help.",
-        "auth" | "permission" => return invite_hint(body).unwrap_or_else(|| RECOVERY_HINT.to_owned()),
+        "auth" if token_ended(body) => RECOVERY_HINT,
+        "auth" => LOGIN_HINT,
+        "permission" => return invite_hint(body).unwrap_or_else(|| MEMBERSHIP_HINT.to_owned()),
         "not_found" if body.starts_with("this token is not a member of ") => "ask the project owner to add it.",
         "not_found" => "check the requested identifier and retry.",
         "rate_limited" => "wait a minute, then retry the same command once.",
         _ => "retry the same command once.",
     };
     step.to_owned()
+}
+
+fn token_ended(body: &str) -> bool {
+    let reply: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    matches!(reply["reason"].as_str(), Some("token_expired" | "token_revoked"))
 }
 
 fn invite_hint(body: &str) -> Option<String> {
@@ -210,5 +227,34 @@ mod tests {
         let invite = r#"{"error":"No access. Ask a member of Board to run hypertask project invite 15"}"#;
         let refused = CliError::from_status(403, "No access").with_stdout(invite).report();
         assert!(refused.ends_with("Next: Ask a member of Board to run hypertask project invite 15"), "{refused}");
+    }
+
+    #[test]
+    fn only_an_ended_token_suggests_rotation() {
+        let login = "hypertask login --token";
+        let boards = "hypertask project list";
+        let invite = r#"{"error":"No access. Ask a member of Board to run hypertask project invite 15"}"#;
+        let cases = [
+            (401, r#"{"error":"Unauthorized","reason":"token_expired"}"#, "rotate-token"),
+            (401, r#"{"error":"Unauthorized","reason":"token_revoked"}"#, "rotate-token"),
+            (401, r#"{"error":"Unauthorized","reason":"missing_token"}"#, login),
+            (401, r#"{"error":"Unauthorized","reason":"invalid_token"}"#, login),
+            (401, r#"{"error":"Unauthorized","reason":"agent_token_superseded"}"#, login),
+            (401, "", login),
+            (403, r#"{"success":false,"error":"Project not found or access denied"}"#, boards),
+            (403, r#"{"error":"Forbidden","reason":"token_revoked"}"#, boards),
+            (403, "", boards),
+            (403, invite, "hypertask project invite 15"),
+            (404, r#"{"error":"Project not found or access denied"}"#, "check the requested identifier"),
+            (429, r#"{"error":"Too many requests"}"#, "wait a minute"),
+            (503, r#"{"error":"Unavailable"}"#, "retry the same command once"),
+        ];
+        for (status, body, want) in cases {
+            let report = CliError::from_status(status, "").with_stdout(body).report();
+            let (_, next) = report.split_once("\nNext: ").unwrap();
+            assert!(next.contains(want), "{status} {body}: {next}");
+            assert_eq!(next.contains("rotate-token"), want == "rotate-token", "{status} {body}: {next}");
+            assert!(!next.contains("--management-key"), "{status} {body}: {next}");
+        }
     }
 }
