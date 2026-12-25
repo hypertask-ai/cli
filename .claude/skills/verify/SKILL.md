@@ -1,6 +1,6 @@
 ---
 name: verify
-description: "Drive any compiled Hypertask CLI binary (Rust since 0.2.72, Zig before) the way an agent or a person does and capture proof: parity and discovery, auth and context, tasks and comments, boards and views, and the fleet installer. Use before shipping a change to hypertask-ai/cli, when a ticket needs live proof, or when a CLI behaviour looks wrong."
+description: "Drive any compiled Hypertask CLI binary (Rust since 0.2.72, Zig before) the way an agent or a person does and capture proof: parity and discovery, auth and context, tasks and comments, boards and views, rate-limit and outage stress with safe retried creates, and the fleet installer. Use before shipping a change to hypertask-ai/cli, when a ticket needs live proof, or when a CLI behaviour looks wrong."
 ---
 
 # Verify the Hypertask CLI
@@ -121,14 +121,17 @@ That removes the scratch home and the downloads. `cli-verify` removes its own te
 V="$REPO/.claude/skills/verify/bin/cli-verify"
 "$V" doctor --bin "$HYPERTASK_BIN" --out "$EVIDENCE_DIR"
 "$V" drive parity-discovery --bin "$HYPERTASK_BIN" --out "$EVIDENCE_DIR"
+"$V" drive fault-and-stress --bin "$HYPERTASK_BIN" --out "$EVIDENCE_DIR"
 "$V" drive tasks-comments --bin target/release/hypertask --stub --out "$EVIDENCE_DIR/rust"
 HYPERTASK_QA_TOKEN=... "$V" drive boards-views --bin "$HYPERTASK_BIN" --api-url https://api.hypertask.ai/api --out "$EVIDENCE_DIR"
 ```
 
-- `--bin` is the only thing that changes between builds. Every area asserts the same exit codes, JSON keys and stub routes, so a pass on a Rust build and on a Zig release up to 0.2.71 is a parity proof.
-- Areas: `parity-discovery`, `auth-context`, `tasks-comments`, `boards-views`, one per feature file.
+- `--bin` (or `--binary`) is the only thing that changes between builds. Every area asserts the same exit codes, JSON keys and stub routes, so a pass on two builds is a parity proof. `fault-and-stress` needs 0.2.73 or later.
+- Areas: `parity-discovery`, `auth-context`, `tasks-comments`, `boards-views`, `fault-and-stress`, one per feature file. `doctor` lists them under `data.drives` with what each proves and whether it can run live.
+- `fault-and-stress` swaps the read-only stub for a loopback server that rate-limits, fails and drops requests, and accepts creates. It refuses `--api-url`, so it can never write to a real board.
+- The `test` job in `.github/workflows/ci.yml` runs every drive `doctor` lists against the release binary. Auto-merge waits for that job, so a failing drive blocks the merge and a new area is covered without editing CI.
 - Each run gets a fresh `tempfile.mkdtemp` `HOME` and an allowlisted environment, so `~/.hypertask/config.json`, `HT_TOKEN` and `HYPERTASKS_JWT_TOKEN` from the host never reach the binary. The temp `HOME` is removed in `finally`; `<out>/<area>.json` (or `doctor.json`) is written after that and survives.
-- `--stub` is the default: a read-only HTTP server on `127.0.0.1:0` with fixed boards, tickets, comments and views. It answers 401 to any other token, 404 to an unknown route, 400 to a wrong query key and 405 to a write, and each read must echo a stub value, so a pass proves the CLI called the right route. `stub_requests` in the evidence lists them.
+- `--stub` is the default: outside `fault-and-stress`, a read-only HTTP server on `127.0.0.1:0` with fixed boards, tickets, comments and views. It answers 401 to any other token, 404 to an unknown route, 400 to a wrong query key and 405 to a write, and each read must echo a stub value, so a pass proves the CLI called the right route. `stub_requests` in the evidence lists them.
 - `--api-url` drives a live API with `HYPERTASK_QA_TOKEN`, or else `HYPERTASKS_JWT_TOKEN`, passed by environment only. Every command it runs is a read.
 - Stdout and evidence are redacted: known tokens, `Bearer ...` and `eyJ...` become `[REDACTED]`. Never paste a token elsewhere in `$EVIDENCE_DIR`.
 - `python3 scripts/verify_skill_test.py [binary]` checks this skill's layout and runs the helper offline against the binary, `rust/target/release/hypertask`, or a mock CLI.
@@ -139,6 +142,7 @@ HYPERTASK_QA_TOKEN=... "$V" drive boards-views --bin "$HYPERTASK_BIN" --api-url 
 - [Auth and context](./features/auth-context.md)
 - [Tasks and comments](./features/tasks-comments.md)
 - [Boards and views](./features/boards-views.md)
+- [Faults and stress](./features/fault-and-stress.md)
 - [Fleet install](./features/fleet-install.md)
 
 After a merge that changes CLI behaviour, run `/maintain-verification-skill` to bring this map back in line.

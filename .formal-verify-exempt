@@ -1,0 +1,1 @@
+The only model covered the Zig device-login worker threads, deleted in 0.2.72. The Rust CLI has no worker thread outside tests and forbids unsafe code; `cli-verify drive fault-and-stress` checks its retry and idempotency behaviour on the built binary.

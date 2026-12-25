@@ -36,4 +36,5 @@ Each feature file opens with an H1 and one paragraph of user-visible behaviour, 
 - [Auth and context](./auth-context.md) covers `status --json` in every token state, `context --json`, login, and the loopback approval stub.
 - [Tasks and comments](./tasks-comments.md) covers read-only ticket reads: task list, task get, task search, comment list.
 - [Boards and views](./boards-views.md) covers board reads: manifest, sections, labels, saved views.
+- [Faults and stress](./fault-and-stress.md) covers rate-limit bursts, outages, retried creates that must save one item, wrong-board errors, and `skills create --markdown`.
 - [Fleet install](./fleet-install.md) covers the fleet installer, the release pull timer, and dry-run safety.
