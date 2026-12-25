@@ -12,8 +12,17 @@ pub const DEFAULT_API_URL: &str = "https://api.hypertask.ai/api";
 const LEGACY_API_URL: &str = "https://app.hypertask.ai/api";
 /// Read in this order, so a later name wins, as in the Zig CLI.
 const TOKEN_VARIABLES: [&str; 3] = ["HYPERTASKS_JWT_TOKEN", "HT_AGENT_TOKEN", "HT_TOKEN"];
-const TOKEN_HINT: &str = "create or open an agent at https://app.hypertask.ai/agents, copy its token, then run: hypertask login --token <token>";
-pub const RECOVERY_HINT: &str = "Open https://app.hypertask.ai/agents. An owner can renew the SAME agent using: hypertask agents rotate-token --id <agent-id> --management-key <owner-management-key>. The old token stops working. Then run: hypertask login --token <new-token>. For environment or --token logins, replace that token at its source. Revoked tokens cannot be refreshed; do not create another identity.";
+const TOKEN_HINT: &str = concat!(
+    "create or open an agent at https://app.hypertask.ai/agents, copy its token, ",
+    "then run: hypertask login --token <token>"
+);
+pub const RECOVERY_HINT: &str = concat!(
+    "Open https://app.hypertask.ai/agents. An owner can renew the SAME agent using: ",
+    "hypertask agents rotate-token --id <agent-id> --management-key <owner-management-key>. ",
+    "The old token stops working. Then run: hypertask login --token <new-token>. ",
+    "For environment or --token logins, replace that token at its source. ",
+    "Revoked tokens cannot be refreshed; do not create another identity."
+);
 
 /// A JWT whose `Debug` output never shows it.
 #[derive(Clone)]
@@ -23,6 +32,12 @@ impl SecretToken {
     #[must_use]
     pub fn expose(&self) -> &str {
         &self.0
+    }
+}
+
+impl From<String> for SecretToken {
+    fn from(value: String) -> Self {
+        Self(value)
     }
 }
 
@@ -43,7 +58,8 @@ pub struct Config {
 }
 
 impl Config {
-    /// Precedence, lowest first: the `config.json` value, environment, flags. Empty environment values are ignored.
+    /// Precedence, lowest first: the `config.json` value, environment, flags. Empty environment values are ignored,
+    /// except an empty `HYPERTASK_MANAGEMENT_KEY`, which hides the saved key as in the Zig CLI.
     #[must_use]
     pub fn resolve(
         file: &Value,
@@ -58,7 +74,7 @@ impl Config {
             saved("apiUrl").map(|saved| if saved == LEGACY_API_URL { DEFAULT_API_URL.to_owned() } else { saved });
         let url = url.or_else(|| var("HYPERTASKS_API_URL")).or(file_url);
         let api_url = url.as_deref().unwrap_or(DEFAULT_API_URL).trim_end_matches('/').to_owned();
-        let management_key = var("HYPERTASK_MANAGEMENT_KEY").or_else(|| saved("managementKey"));
+        let management_key = env("HYPERTASK_MANAGEMENT_KEY").or_else(|| saved("managementKey"));
         let secret = |value: Option<String>| value.filter(|value| !value.is_empty()).map(SecretToken);
         Self {
             token: secret(token),
@@ -279,5 +295,19 @@ mod tests {
         Config::resolve(&json!({}), &|_| None, None, None).save_token(&path, "t").unwrap();
         let mode = |file: &std::path::Path| std::fs::metadata(file).unwrap().permissions().mode() & 0o777;
         assert_eq!((mode(path.as_path()), mode(directory)), (0o600, 0o700));
+    }
+
+    #[test]
+    fn management_key_comes_from_environment_then_file() {
+        let key = |file: &str, env: &[(&str, &str)]| {
+            let var = |name: &str| env.iter().find(|(key, _)| *key == name).map(|&(_, value)| value.to_owned());
+            let config = Config::resolve(&serde_json::from_str(file).unwrap(), &var, None, None);
+            config.management_key.map(|key| key.expose().to_owned())
+        };
+        let file = r#"{"managementKey":"htmk_file"}"#;
+        assert_eq!(key(file, &[]).as_deref(), Some("htmk_file"));
+        assert_eq!(key(file, &[("HYPERTASK_MANAGEMENT_KEY", "htmk_env")]).as_deref(), Some("htmk_env"));
+        assert_eq!(key(file, &[("HYPERTASK_MANAGEMENT_KEY", "")]), None);
+        assert_eq!(key("{}", &[]), None);
     }
 }
