@@ -11,13 +11,9 @@ const MARKDOWN_LIMIT: usize = 2 * 1024 * 1024;
 
 #[derive(Subcommand, Debug)]
 pub enum SkillsCommand {
-    #[command(
-        about = "List personal or project skills. Piped output is plain, tab-separated, complete, and machine-readable (no truncation, no color codes) - safe to parse directly without --json."
-    )]
+    #[command(about = "List personal or project skills. Piped output is JSON, the same as --json.")]
     List(SkillList),
-    #[command(
-        about = "Get a skill. Piped output is plain, tab-separated, complete, and machine-readable (no truncation, no color codes) - safe to parse directly without --json."
-    )]
+    #[command(about = "Get a skill. Piped output is JSON, the same as --json.")]
     Get(SkillId),
     #[command(about = "Create a personal or project skill")]
     Create(SkillCreate),

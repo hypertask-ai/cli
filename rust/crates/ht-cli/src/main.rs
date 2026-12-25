@@ -48,10 +48,7 @@ const CHAT_ABOUT: &str = concat!(
     "Attach the logged-in agent session to in-app Agent Chat. Run hypertask chat listen in the background; ",
     "answer with hypertask chat reply <chat-id> --text <text>."
 );
-const SEARCH_ABOUT: &str = concat!(
-    "Search tasks. Piped output is plain, tab-separated, complete, and machine-readable ",
-    "(no truncation, no color codes) - safe to parse directly without --json."
-);
+const SEARCH_ABOUT: &str = "Search tasks. Piped output is JSON, the same as --json.";
 const FEEDBACK_ABOUT: &str = concat!(
     "File AI feedback with a kind and a short note, one note per call. ",
     "There is no list command: filed feedback appears on the board as an ai-feedback ticket."
@@ -507,7 +504,10 @@ mod tests {
                 let declares = |arg: &clap::Arg| {
                     arg.get_long() == Some(long) || arg.get_all_aliases().is_some_and(|known| known.contains(&long))
                 };
-                assert!(command.get_arguments().any(declares), "{trail} lacks --{long}");
+                let arg = command.get_arguments().find(|arg| declares(arg));
+                let arg = arg.unwrap_or_else(|| panic!("{trail} lacks --{long}"));
+                let valued = option["flags"].as_str().unwrap().contains('<');
+                assert_eq!(arg.get_action().takes_values(), valued, "{trail} --{long}");
             }
         }
         for argument in entry["arguments"].as_array().into_iter().flatten() {
