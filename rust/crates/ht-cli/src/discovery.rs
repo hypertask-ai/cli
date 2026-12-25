@@ -11,7 +11,6 @@ const SEE_HELP: &str = "run the same command with --help.";
 const MISSING: &str = "required command input is missing";
 const INVALID: &str = "command input is invalid";
 const GLOBAL_FLAGS: [&str; 6] = ["api-url", "help", "human", "json", "token", "version"];
-const UNLISTED_SWITCHES: [&str; 2] = ["help", "human"];
 const NO_PAGE: &str = concat!(
     "run `hypertask help` for the command list, ",
     "or `hypertask capabilities --json` for every command and option.",
@@ -175,18 +174,18 @@ fn takes_value(scopes: &[&Value], name: &str) -> bool {
         .iter()
         .rev()
         .find_map(|scope| list(scope, "options").iter().find(|option| flag_names(option).any(|known| known == name)));
-    declared.map_or(!UNLISTED_SWITCHES.contains(&name), is_valued)
+    declared.map_or(name != "help", is_valued)
 }
 
 fn is_valued(option: &Value) -> bool {
     field(option, "flags").contains('<')
 }
 
-fn list<'a>(entry: &'a Value, key: &str) -> &'a [Value] {
+pub fn list<'a>(entry: &'a Value, key: &str) -> &'a [Value] {
     entry[key].as_array().map_or(&[], Vec::as_slice)
 }
 
-fn field<'a>(entry: &'a Value, key: &str) -> &'a str {
+pub fn field<'a>(entry: &'a Value, key: &str) -> &'a str {
     entry[key].as_str().unwrap_or_default()
 }
 
@@ -329,7 +328,7 @@ fn check_options(catalog: &Value, given: &Words) -> Result<(), Refusal> {
         command = child;
         accepted.extend(option_names(child));
     }
-    let shared: Vec<&str> = option_names(catalog).chain(UNLISTED_SWITCHES).collect();
+    let shared: Vec<&str> = option_names(catalog).chain(["help"]).collect();
     let Some(unknown) = given.options.iter().find(|name| !accepted.contains(*name) && !shared.contains(name)) else {
         return Ok(());
     };
@@ -556,6 +555,7 @@ mod tests {
             ("task get HTPR-1 --nope 1", "unknown option: --nope\naccepted flags: --fields, --project, --task"),
             ("status --nope", "unknown option: --nope\naccepted flags: --api-url, --help, --human, --json"),
             ("task list --project", "missing value for --project"),
+            ("completion", "valid commands: bash zsh fish"),
             ("project list --limit 5 extra", "unexpected argument: extra\naccepted arguments: (none)"),
         ];
         for (line, want) in cases {
@@ -589,6 +589,12 @@ mod tests {
     fn valid_commands_pass_through() {
         let lines = [
             "commands --json",
+            "version",
+            "completion bash",
+            "completion zsh",
+            "completion fish",
+            "agents webhook test",
+            "labels list 15",
             "capabilities --human",
             "search help",
             "help features",

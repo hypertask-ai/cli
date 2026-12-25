@@ -6,11 +6,13 @@ Ticket: https://app.hypertask.ai/detail/project-15/5726
 
 ## Command coverage
 
-The embedded catalog contains **167 leaf commands**.
+The embedded catalog contains **175 leaf commands**.
 
 ```bash
 hypertask capabilities --json
 ```
+
+`hypertask capabilities --check` compares that catalog with the commands the binary accepts, in both directions. It prints `{"ok":true,"drift":[]}`, or lists each difference and exits 1. `cargo test` runs the same check, so a new command, option, alias or argument needs its entry in `src/capabilities.json` before CI passes.
 
 JSON is the default output. Pass `--human` for the minimal human-readable mode.
 
@@ -27,6 +29,16 @@ JSON is the default output. Pass `--human` for the minimal human-readable mode.
 A guess from the wrong command says where the work lives: `hypertask task comments 44` prints `unknown command: comments`, the commands that do exist, and `a ticket's comments are read with: hypertask comment list <ticket>`.
 
 Help names where a topic's help lives. `hypertask help task`, `hypertask --help task`, `hypertask task --help` and `hypertask task help` all print that command's page, and the task page says a ticket's comments are read with `hypertask comment list <ticket>`. `hypertask help features` keeps its own command, and any other topic with no command path names `hypertask capabilities --json`, instead of replying `unknown command`. `hypertask help` with no topic prints the top-level page, which ends with the list of commands.
+
+## Shell completion
+
+`hypertask completion bash|zsh|fish` prints a completion script for commands, subcommands and options. It needs no login. Load it from the shell's startup file:
+
+```bash
+source <(hypertask completion bash)     # ~/.bashrc
+source <(hypertask completion zsh)      # ~/.zshrc, after compinit
+hypertask completion fish | source      # ~/.config/fish/config.fish
+```
 
 ## Failure contract
 
