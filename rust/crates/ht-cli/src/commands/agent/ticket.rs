@@ -5,7 +5,7 @@ use super::guard::guard;
 use super::state::{append_seen, paths};
 use super::{HandArgs, JoinArgs, MoveArgs, SayArgs, Session, TicketArgs};
 use crate::commands::resolve::{self, TaskRef, integer_field};
-use crate::commands::{board, missing, positive, render, usage};
+use crate::commands::{board, idempotency, missing, positive, render, usage};
 
 const USER_OWNER: &str =
     "agent owner is only available on an agent bearer token. User logins can use: hypertask context";
@@ -47,7 +47,7 @@ pub fn say(session: &Session, args: &SayArgs) -> Result<String, CliError> {
             body.insert(field.into(), positive(&value, label)?.into());
         }
     }
-    let reply = session.api.post("/mcp/comments", Some(&body.into()))?;
+    let reply = idempotency::create(session.api, "/mcp/comments", &body.into())?;
     if let Some(id) = integer_field(&reply["comment"], "id") {
         let identity = target.scope.identity(None);
         if let Ok(paths) = paths(session, &identity) {

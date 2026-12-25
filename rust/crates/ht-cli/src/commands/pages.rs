@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 
 use super::resolve::is_numeric;
 use super::task::{insert_text, positive_id};
-use super::{missing, read_file, usage};
+use super::{idempotency, missing, read_file, usage};
 
 const CONTENT_LIMIT: usize = 10 * 1024 * 1024;
 
@@ -165,7 +165,7 @@ pub struct PageSearch {
 
 pub fn run(api: &dyn Api, command: &PagesCommand) -> Result<Value, CliError> {
     match command {
-        PagesCommand::Create(args) => api.post("/mcp/pages/create", Some(&create_body(args)?)),
+        PagesCommand::Create(args) => idempotency::create(api, "/mcp/pages/create", &create_body(args)?),
         PagesCommand::Get(args) => {
             let mut path = Query::new("/mcp/pages/get");
             path.add("id", &args.page.id).add("format", args.format.as_deref().unwrap_or("markdown"));

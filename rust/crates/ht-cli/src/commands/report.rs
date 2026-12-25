@@ -5,7 +5,7 @@ use ht_core::{Api, CliError, Query};
 use serde_json::{Map, Value};
 
 use super::task::{insert_text, positive_id};
-use super::{confirm, read_file};
+use super::{confirm, idempotency, read_file};
 
 const HTML_LIMIT: usize = 500_000;
 
@@ -79,14 +79,17 @@ pub fn run(api: &dyn Api, command: &ReportCommand) -> Result<Value, CliError> {
     match command {
         ReportCommand::List(args) => read(api, "/mcp/reports/list", &args.project, None),
         ReportCommand::Get(args) => read(api, "/mcp/reports/get", &args.project, Some(args.slug.as_str())),
-        ReportCommand::Create(args) => write(api, "/mcp/reports/create", &args.target, Some(&args.fields), false),
+        ReportCommand::Create(args) => {
+            idempotency::create(api, "/mcp/reports/create", &report_body(&args.target, Some(&args.fields), false)?)
+        }
         ReportCommand::Update(args) => {
-            write(api, "/mcp/reports/update", &args.target, Some(&args.fields), args.clear_description)
+            let body = report_body(&args.target, Some(&args.fields), args.clear_description)?;
+            api.post("/mcp/reports/update", Some(&body))
         }
         ReportCommand::Delete(args) => {
             positive_id(&args.target.project, "project")?;
             confirm(args.confirm)?;
-            write(api, "/mcp/reports/delete", &args.target, None, false)
+            api.post("/mcp/reports/delete", Some(&report_body(&args.target, None, false)?))
         }
     }
 }
@@ -97,13 +100,7 @@ fn read(api: &dyn Api, route: &str, project: &str, slug: Option<&str>) -> Result
     api.get(path.as_str())
 }
 
-fn write(
-    api: &dyn Api,
-    route: &str,
-    target: &ReportSlug,
-    fields: Option<&ReportFields>,
-    clear: bool,
-) -> Result<Value, CliError> {
+fn report_body(target: &ReportSlug, fields: Option<&ReportFields>, clear: bool) -> Result<Value, CliError> {
     let mut body = Map::new();
     body.insert("project_id".into(), positive_id(&target.project, "project")?.into());
     body.insert("slug".into(), target.slug.clone().into());
@@ -120,7 +117,7 @@ fn write(
             insert_text(&mut body, "body_html", fields.body.as_deref());
         }
     }
-    api.post(route, Some(&body.into()))
+    Ok(body.into())
 }
 
 #[cfg(test)]

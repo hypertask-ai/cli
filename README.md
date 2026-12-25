@@ -41,6 +41,10 @@ Exit codes are stable:
 
 Scripts may use the exit code category, while people and agents should follow the `Next:` line.
 
+### Retrying a create
+
+Every create sends an `Idempotency-Key` header, and the server answers a repeated key with the first result for 24 hours. The CLI repeats a create on its own after a dropped connection, a `429`, or a `502` to `504`, always with the same key. If `task create`, `comment add` or `activity add` still fails that way, the `Next:` line names the key: run the same command again with `--idempotency-key <key>`. The input must be unchanged, because the server matches the key and the content together. `comment add --improve` writes new text on each run, so check `hypertask comment list <ticket>` before you repeat it.
+
 ## Release notes: native 0.2.68
 
 - A wrong command no longer claims the program is missing. `hypertask task comments HTPR-1` still prints `unknown command: comments`, the commands that exist, and `a ticket's comments are read with: hypertask comment list <ticket>`, but the closing line is now `hypertask: that command does not exist` instead of `hypertask: command not found`, which read as if `hypertask` were not installed (HTPR-9096).

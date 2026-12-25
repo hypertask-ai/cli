@@ -12,6 +12,7 @@ pub mod device_login;
 pub mod draft;
 pub mod feedback;
 pub mod fields;
+pub mod idempotency;
 pub mod inbox;
 pub mod labels;
 pub mod messages;
@@ -73,6 +74,11 @@ impl<'a> LazyClient<'a> {
         };
         Ok(self.client.get_or_init(|| ApiClient::new(&self.config.api_url, token)))
     }
+
+    fn keep(&self, reply: (u16, String)) -> (u16, String) {
+        *self.body.borrow_mut() = Some(reply.1.clone());
+        reply
+    }
 }
 
 #[must_use]
@@ -82,9 +88,11 @@ pub fn management_key(config: &Config, flag: Option<&SecretToken>) -> Option<Sec
 
 impl Api for LazyClient<'_> {
     fn request(&self, method: Method, path: &str, body: Option<&Value>) -> Result<(u16, String), CliError> {
-        let reply = self.client()?.request(method, path, body)?;
-        *self.body.borrow_mut() = Some(reply.1.clone());
-        Ok(reply)
+        self.client()?.request(method, path, body).map(|reply| self.keep(reply))
+    }
+
+    fn create(&self, path: &str, body: &Value, key: &str) -> Result<(u16, String), CliError> {
+        self.client()?.create(path, body, key).map(|reply| self.keep(reply))
     }
 }
 
@@ -247,17 +255,23 @@ pub mod fake {
     #[derive(Default)]
     pub struct FakeApi {
         calls: RefCell<Vec<Call>>,
+        keys: RefCell<Vec<String>>,
         replies: RefCell<VecDeque<(u16, String)>>,
     }
 
     impl FakeApi {
         pub fn new(replies: &[(u16, &str)]) -> Self {
             let replies = replies.iter().map(|&(status, body)| (status, body.to_owned())).collect();
-            Self { calls: RefCell::default(), replies: RefCell::new(replies) }
+            Self { calls: RefCell::default(), keys: RefCell::default(), replies: RefCell::new(replies) }
         }
 
         pub fn calls(&self) -> Vec<Call> {
             self.calls.borrow().clone()
+        }
+
+        /// The idempotency key of every create.
+        pub fn keys(&self) -> Vec<String> {
+            self.keys.borrow().clone()
         }
 
         /// The method and path of every request, as `GET /mcp/...`.
@@ -271,6 +285,11 @@ pub mod fake {
             self.calls.borrow_mut().push((method, path.to_owned(), body.cloned()));
             let (status, text) = self.replies.borrow_mut().pop_front().unwrap_or((200, "{}".to_owned()));
             if status == 0 { Err(CliError::Network(text)) } else { Ok((status, text)) }
+        }
+
+        fn create(&self, path: &str, body: &Value, key: &str) -> Result<(u16, String), CliError> {
+            self.keys.borrow_mut().push(key.to_owned());
+            self.request(Method::Post, path, Some(body))
         }
     }
 }

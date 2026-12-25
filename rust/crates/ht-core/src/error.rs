@@ -65,6 +65,21 @@ impl CliError {
         Self::Detailed(Box::new(Detail { cause: self, stdout: None, stderr: Some(text) }))
     }
 
+    /// Replaces the next step of a failure worth repeating and keeps the server's reply. A refusal is unchanged.
+    #[must_use]
+    pub fn with_retry_step(self, step: &str) -> Self {
+        let wait = match self.kind() {
+            "rate_limited" => "wait a minute, then ",
+            "network" | "server" => "",
+            _ => return self,
+        };
+        let report = self.report();
+        let summary = report.rsplit_once("\nNext: ").map_or(report.as_str(), |(summary, _)| summary);
+        let stderr = Some(format!("{summary}\nNext: {wait}{step}"));
+        let stdout = self.stdout().map(str::to_owned);
+        Self::Detailed(Box::new(Detail { cause: self, stdout, stderr }))
+    }
+
     /// The server's own reply, which goes to stdout even when the command fails.
     #[must_use]
     pub fn stdout(&self) -> Option<&str> {
@@ -227,6 +242,22 @@ mod tests {
         let invite = r#"{"error":"No access. Ask a member of Board to run hypertask project invite 15"}"#;
         let refused = CliError::from_status(403, "No access").with_stdout(invite).report();
         assert!(refused.ends_with("Next: Ask a member of Board to run hypertask project invite 15"), "{refused}");
+    }
+
+    #[test]
+    fn a_retry_step_replaces_the_next_line_and_keeps_the_reply() {
+        let failed = CliError::from_status(503, "down").with_stdout("down").with_retry_step("retry with k.");
+        assert_eq!((failed.stdout(), failed.process_code(), failed.kind()), (Some("down"), 4, "server"));
+        let want = "hypertask: the server could not complete the command (HTTP 503: down)\nNext: retry with k.";
+        assert_eq!((failed.report().as_str(), failed.report_name(Some(503))), (want, Some("ApiFailure")));
+        let limited = CliError::from_status(429, "").with_retry_step("retry with k.").report();
+        assert!(limited.ends_with("\nNext: wait a minute, then retry with k."), "{limited}");
+        assert!(Network("lost".into()).with_retry_step("retry with k.").report().ends_with("Next: retry with k."));
+        for status in [400, 401, 403, 404, 422] {
+            let refused = CliError::from_status(status, "no").with_stdout("no");
+            let before = refused.report();
+            assert_eq!(refused.with_retry_step("retry with k.").report(), before, "{status}");
+        }
     }
 
     #[test]

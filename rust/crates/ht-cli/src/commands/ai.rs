@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 use super::resolve::{self, TaskRef};
 use super::rich_text::improve_command;
 use super::task::{invalid, positive_id};
-use super::{missing, read_stdin, usage};
+use super::{idempotency, missing, read_stdin, usage};
 
 const TEXT_LIMIT: usize = 2 * 1024 * 1024;
 
@@ -103,7 +103,7 @@ fn create_from_prompt(api: &dyn Api, args: &WriteArgs) -> Result<Value, CliError
     let project = board_id(args.project.as_deref())?;
     let extra = args.instructions.as_deref().unwrap_or("");
     let body = json!({"project_id": project, "compose": true, "prompt": args.prompt, "custom_instructions": extra});
-    api.post("/mcp/tasks/create", Some(&body))
+    idempotency::create(api, "/mcp/tasks/create", &body)
 }
 
 fn write(api: &dyn Api, args: &WriteArgs) -> Result<Value, CliError> {
@@ -159,9 +159,9 @@ fn apply(api: &dyn Api, mut generated: Value, task: i64, mode: &str) -> Result<V
     let html = generated.get("html").and_then(Value::as_str).unwrap_or_default();
     let mut body = Map::new();
     body.insert("task_id".into(), task.into());
-    let route = if mode == "write_with_ai" {
+    if mode == "write_with_ai" {
         body.insert("text".into(), html.into());
-        "/mcp/comments"
+        idempotency::create(api, "/mcp/comments", &body.into())?;
     } else {
         if !html.is_empty() {
             body.insert("description".into(), html.into());
@@ -174,9 +174,8 @@ fn apply(api: &dyn Api, mut generated: Value, task: i64, mode: &str) -> Result<V
                 body.insert(key.into(), value.into());
             }
         }
-        "/mcp/tasks/update"
-    };
-    api.post(route, Some(&body.into()))?;
+        api.post("/mcp/tasks/update", Some(&body.into()))?;
+    }
     generated["applied"] = true.into();
     Ok(generated)
 }

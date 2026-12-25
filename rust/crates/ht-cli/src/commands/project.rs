@@ -7,7 +7,7 @@ use ht_core::{Api, CliError, Query};
 use serde_json::{Map, Value, json};
 
 use super::labels::{self, LabelCreateArgs, LabelListArgs};
-use super::{BoardArg, ListArgs, board, missing, option_list, read_stdin, usage};
+use super::{BoardArg, ListArgs, board, idempotency, missing, option_list, read_stdin, usage};
 
 const DEFAULT_SECTIONS: [&str; 3] = ["To Do", "In Progress", "Done"];
 
@@ -191,7 +191,7 @@ pub fn run(api: &dyn Api, command: ProjectCommand) -> Result<Value, CliError> {
         }
         ProjectCommand::CreateBoard(args) => {
             let (path, body) = create_board_request(&args)?;
-            api.post(&path, Some(&body))
+            idempotency::create(api, &path, &body)
         }
         ProjectCommand::Github { board, action, repository_ids, stdin } => {
             let path = resource(&board, "github")?;

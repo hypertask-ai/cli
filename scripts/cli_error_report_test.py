@@ -80,7 +80,7 @@ def main():
                 env.pop(name, None)
             env.update(HOME=str(home), VCC_HELPER="0", VCC_HELPER_PROC_ROOT=str(home / "no-proc"))
             base = f"http://127.0.0.1:{server.server_port}"
-            default_args = ("task", "create", "--project", "12345", "--title", PRIVATE)
+            default_args = ("task", "update", "HTPR-12345", "--title", PRIVATE)
 
             def run(*args, opt_out=None, token="test-token", helper=False):
                 nonlocal cases
@@ -112,7 +112,7 @@ def main():
                 body = json.loads(raw)
                 assert method == "POST" and path == REPORT and authorization == "Bearer test-token"
                 assert set(body) == {"command", "error", "status", "version", "os"}
-                assert body["command"] == "task create" and body["error"] == "ApiFailure" and body["status"] == 503
+                assert body["command"] == "task update" and body["error"] == "ApiFailure" and body["status"] == 503
                 assert body["os"] == "linux" and re.fullmatch(r"\d+\.\d+\.\d+", body["version"]), body  # app schema: bare semver
                 assert all(value not in raw.decode() for value in (PRIVATE, "12345", "test-token"))
             for value in ("1", "true", "false", "anything"):
