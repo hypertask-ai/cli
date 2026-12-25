@@ -55,8 +55,19 @@ pub fn run(api: &dyn Api, args: &FeedbackArgs, json: bool) -> Result<String, Cli
     if status == 429 {
         return Err(CliError::RateLimited("Feedback rate limit reached, try again later".into()));
     }
+    if status == 400
+        && let Some(message) = refusal(&text)
+    {
+        eprintln!("hypertask feedback: {message}");
+    }
     let reply = decode(status, &text)?;
     if json { Ok(render(&reply)) } else { filed(&reply) }
+}
+
+fn refusal(text: &str) -> Option<String> {
+    let reply: Value = serde_json::from_str(text).ok()?;
+    let message = reply.get("error").or_else(|| reply.get("message"))?;
+    message.as_str().map(str::to_owned)
 }
 
 fn feedback_body(args: &FeedbackArgs) -> Result<Value, CliError> {

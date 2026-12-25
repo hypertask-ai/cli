@@ -162,7 +162,7 @@ def main():
                 broken_pipe = subprocess.run([str(CLI), "--token", "test-token", "--api-url", base, "raw", "GET", "/fixture"], env=env, stdout=write_end, stderr=subprocess.PIPE, text=True, timeout=6)
                 cases += 1
                 assert broken_pipe.returncode == 141 and not broken_pipe.stderr
-                assert len(Handler.requests) == 1 and Handler.requests[0][1] != REPORT
+                assert [entry[1] for entry in Handler.requests] == ["/fixture"] * 3, Handler.requests
             finally:
                 os.close(write_end)
             cfg.parent.mkdir()

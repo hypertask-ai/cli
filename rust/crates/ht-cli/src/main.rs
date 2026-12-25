@@ -1,6 +1,7 @@
 mod commands;
 mod discovery;
 mod output;
+mod reports;
 
 use std::io::{self, Write};
 use std::path::Path;
@@ -250,6 +251,8 @@ fn main() -> ExitCode {
         Ok(cli) => cli,
         Err(error) => return refuse(&discovery::invalid_input(&error)),
     };
+    let flags = (cli.token.clone(), cli.api_url.clone());
+    let reportable = !matches!(cli.command, Command::Login(_));
     match run(cli) {
         Ok(output) => {
             if let Some(output) = output {
@@ -262,6 +265,9 @@ fn main() -> ExitCode {
                 emit(body);
             }
             eprintln!("{}", error.report());
+            if reportable {
+                reports::send(&words, &Config::load(flags.0, flags.1), &error);
+            }
             ExitCode::from(error.process_code())
         }
     }
@@ -273,10 +279,15 @@ fn refuse(refusal: &Refusal) -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<Option<String>, CliError> {
-    let config = Config::load(cli.token.clone(), cli.api_url.clone());
+    let mut config = Config::load(cli.token.clone(), cli.api_url.clone());
+    if !manages_token(&cli.command) {
+        config = auth::renew(config);
+    }
     let api = LazyClient::new(&config);
     let flag_token = cli.token.as_deref();
-    let human = cli.human;
+    let is_json_first =
+        matches!(cli.command, Command::Feedback(_) | Command::Comment { command: CommentCommand::Add(_) });
+    let human = cli.human && !(cli.json && is_json_first);
     let printed = match cli.command {
         Command::Version => Ok(format!("hypertask {VERSION}")),
         Command::Capabilities => {
@@ -337,7 +348,7 @@ fn run(cli: Cli) -> Result<Option<String>, CliError> {
                 api: &api,
                 api_url: &config.api_url,
                 env: &commands::agent::environment,
-                out: &emit,
+                out: &show,
                 deliver: &ht_core::http::deliver,
                 now: commands::agent::now(),
             };
@@ -352,9 +363,34 @@ fn with_path(command: impl FnOnce(&Path) -> Result<String, CliError>) -> Result<
     command(&config_path()?)
 }
 
-/// Writes one stdout line. A reader that closed the pipe early (`| head`) is not an error.
+/// Commands that need no login, or that replace, drop or check the saved token themselves.
+fn manages_token(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Version
+            | Command::Capabilities
+            | Command::Login(_)
+            | Command::Logout
+            | Command::Status
+            | Command::Token { .. }
+            | Command::Update
+    )
+}
+
+fn print_line(text: &str) -> io::Result<()> {
+    writeln!(io::stdout().lock(), "{}", text.trim_end_matches('\n'))
+}
+
+/// Writes one stdout line for a command that still has work to do, so a closed pipe does not end it.
+fn show(text: &str) {
+    print_line(text).ok();
+}
+
+/// Writes the final output. A reader that closed the pipe early (`| head`) ends the process quietly, as in Unix tools.
 fn emit(text: &str) {
-    writeln!(io::stdout().lock(), "{}", text.trim_end_matches('\n')).ok();
+    if print_line(text).is_err_and(|error| error.kind() == io::ErrorKind::BrokenPipe) {
+        std::process::exit(141);
+    }
 }
 
 /// The login report in the Zig CLI's field order. A failed login still prints it, then exits nonzero.

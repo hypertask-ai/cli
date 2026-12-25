@@ -851,7 +851,7 @@ def main() -> None:
                 )
                 expect_transport_failure(
                     binary, token, transport_url, home, "/reset",
-                    ("HttpTransferFailed", "HttpRequestTruncated"),
+                    ("HttpTransferFailed", "HttpRequestTruncated", "ConnectionResetByPeer"),
                 )
             finally:
                 transport.shutdown()

@@ -55,6 +55,8 @@ pub struct Config {
     pub error_reports: bool,
     pub mission: String,
     pub profile: String,
+    /// The token came from `config.json`, not from the environment or a flag.
+    pub is_saved_token: bool,
 }
 
 impl Config {
@@ -69,7 +71,9 @@ impl Config {
     ) -> Self {
         let var = |name: &str| env(name).filter(|value| !value.is_empty());
         let saved = |key: &str| file[key].as_str().map(str::to_owned);
-        let token = token.or_else(|| TOKEN_VARIABLES.into_iter().rev().find_map(var)).or_else(|| saved("token"));
+        let given = token.or_else(|| TOKEN_VARIABLES.into_iter().rev().find_map(var));
+        let is_saved_token = given.is_none();
+        let token = given.or_else(|| saved("token"));
         let file_url =
             saved("apiUrl").map(|saved| if saved == LEGACY_API_URL { DEFAULT_API_URL.to_owned() } else { saved });
         let url = url.or_else(|| var("HYPERTASKS_API_URL")).or(file_url);
@@ -83,6 +87,7 @@ impl Config {
             error_reports: file["error_reports"].as_bool().unwrap_or(true),
             mission: saved("mission").unwrap_or_default(),
             profile: saved("profile").unwrap_or_default(),
+            is_saved_token,
         }
     }
 
@@ -91,6 +96,11 @@ impl Config {
         let flag = flag.filter(|key| !key.is_empty()).map(|key| SecretToken(key.to_owned()));
         let key = flag.or_else(|| self.management_key.clone()).or_else(|| self.token.clone());
         Self { token: self.token.as_ref().and(key), management_key: None, ..self.clone() }
+    }
+
+    #[must_use]
+    pub fn with_token(self, token: &str) -> Self {
+        Self { token: Some(SecretToken(token.to_owned())), ..self }
     }
 
     /// Reads `config.json`, when it exists and parses, and the process environment.

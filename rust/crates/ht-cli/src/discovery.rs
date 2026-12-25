@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
-use clap::error::ErrorKind;
+use clap::error::{ContextKind, ContextValue, ErrorKind};
 use serde_json::Value;
 
 use crate::{CAPABILITIES, VERSION};
@@ -72,6 +72,8 @@ const ROOT_HELP: &str = concat!(
     "AI agents: run `hypertask feedback --kind bug --tool \"task get\" \"what went wrong\"` on your own when ",
     "a hypertask command fails unexpectedly. The kind and the note are kept on the filed ticket for our own ",
     "team's agents and dropped for customer agents. Never include task, board or comment content.\n",
+    "Unexpected failures send command name and error type only, no task content; disable with ",
+    "HYPERTASK_NO_ERROR_REPORTS=1 or error_reports=false in ~/.hypertask/config.json.\n",
     "\n",
     "Commands:",
 );
@@ -121,8 +123,40 @@ pub fn invalid_input(error: &clap::Error) -> Refusal {
     let rendered = error.to_string();
     let detail = rendered.split("\n\n").next().unwrap_or_default();
     let missing = matches!(error.kind(), ErrorKind::MissingRequiredArgument | ErrorKind::MissingSubcommand);
-    let detail = detail.strip_prefix("error: ").unwrap_or(detail);
-    Refusal::new(2, detail, if missing { MISSING } else { INVALID }, SEE_HELP)
+    let mut detail = detail.strip_prefix("error: ").unwrap_or(detail).to_owned();
+    for flag in missing_flags(error) {
+        let _ = write!(detail, "\nrequired option: {flag}");
+    }
+    Refusal::new(2, &detail, if missing { MISSING } else { INVALID }, SEE_HELP)
+}
+
+fn missing_flags(error: &clap::Error) -> Vec<&str> {
+    match error.get(ContextKind::InvalidArg) {
+        Some(ContextValue::Strings(names)) if error.kind() == ErrorKind::MissingRequiredArgument => {
+            names.iter().filter(|name| name.starts_with("--")).filter_map(|name| name.split(' ').next()).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The catalogued command in `words`, with no argument or option value: `task create`.
+#[must_use]
+pub fn command_path(words: &[String]) -> Option<String> {
+    let catalog: Value = serde_json::from_str(CAPABILITIES).unwrap_or_default();
+    let given = split_words(words);
+    if given.path.first() == Some(&"raw") {
+        return Some("raw".to_owned());
+    }
+    let mut command = &catalog;
+    let mut matched = Vec::new();
+    for word in given.path.iter().take(2) {
+        if list(command, "commands").is_empty() {
+            break;
+        }
+        command = find(command, word)?;
+        matched.push(*word);
+    }
+    (!matched.is_empty()).then(|| matched.join(" "))
 }
 
 fn all_digits(word: &str) -> bool {
@@ -436,7 +470,7 @@ fn write_leaves(page: &mut String, prefix: &str, parent: &Value) {
 mod tests {
     use clap::Parser;
 
-    use super::{Refusal, invalid_input, markdown, preflight};
+    use super::{Refusal, command_path, invalid_input, markdown, preflight};
     use crate::Cli;
 
     fn check(line: &str) -> Result<Option<String>, Refusal> {
@@ -514,6 +548,21 @@ mod tests {
         ];
         for line in lines {
             assert_eq!(check(line), Ok(None), "{line}");
+        }
+    }
+
+    #[test]
+    fn command_paths_never_carry_user_text() {
+        let cases = [
+            ("task create --project 12345 --title PRIVATE", Some("task create")),
+            ("search PRIVATE", Some("search")),
+            ("raw GET /private", Some("raw")),
+            ("tasks get PRIVATE-1", Some("tasks get")),
+            ("PRIVATE", None),
+        ];
+        for (line, want) in cases {
+            let words: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
+            assert_eq!(command_path(&words).as_deref(), want, "{line}");
         }
     }
 
