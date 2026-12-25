@@ -11,46 +11,7 @@ const SEE_HELP: &str = "run the same command with --help.";
 const MISSING: &str = "required command input is missing";
 const INVALID: &str = "command input is invalid";
 const GLOBAL_FLAGS: [&str; 6] = ["api-url", "help", "human", "json", "token", "version"];
-const SWITCHES: [&str; 38] = [
-    "help",
-    "version",
-    "json",
-    "human",
-    "force",
-    "all",
-    "all-boards",
-    "enabled",
-    "disabled",
-    "confirm",
-    "clear",
-    "restore",
-    "create",
-    "stdin",
-    "off",
-    "has-due-date",
-    "summary",
-    "markdown",
-    "clear-due",
-    "clear-parent",
-    "comment",
-    "compose",
-    "html",
-    "canvas",
-    "dry-run",
-    "apply",
-    "clear-description",
-    "running",
-    "default",
-    "clear-labels",
-    "clear-assignees",
-    "add",
-    "self",
-    "yes",
-    "improve",
-    "include-activity",
-    "once",
-    "print-token",
-];
+const UNLISTED_SWITCHES: [&str; 2] = ["help", "human"];
 const NO_PAGE: &str = concat!(
     "run `hypertask help` for the command list, ",
     "or `hypertask capabilities --json` for every command and option.",
@@ -98,7 +59,7 @@ struct Words<'a> {
 
 pub fn preflight(words: &[String]) -> Result<Option<String>, Refusal> {
     let catalog: Value = serde_json::from_str(CAPABILITIES).unwrap_or_default();
-    let given = split_words(words);
+    let given = split_words(&catalog, words);
     let topic = help_topic(&catalog, &given);
     if !given.path.is_empty() && topic.is_none() {
         check_path(&catalog, &given.path)?;
@@ -129,12 +90,19 @@ fn all_digits(word: &str) -> bool {
     !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-fn split_words(words: &[String]) -> Words<'_> {
+fn split_words<'a>(catalog: &Value, words: &'a [String]) -> Words<'a> {
     let mut given = Words::default();
-    let mut rest = words.iter().map(String::as_str).peekable();
+    let mut scopes = vec![catalog];
+    let mut rest = words.iter().map(String::as_str);
     let mut only_positional = false;
     while let Some(word) = rest.next() {
         let Some(short) = word.strip_prefix('-').filter(|tail| !only_positional && !tail.is_empty()) else {
+            if given.path.is_empty() && word == "create-board" {
+                given.path.push("project");
+                scopes.extend(find(catalog, "project"));
+            }
+            let child = scopes.last().and_then(|scope| find(scope, word));
+            scopes.extend(child);
             given.path.push(word);
             continue;
         };
@@ -157,18 +125,26 @@ fn split_words(words: &[String]) -> Words<'_> {
         if inline {
             continue;
         }
-        if raw == "version" && rest.peek().is_some_and(|value| all_digits(value)) {
-            rest.next();
+        if raw != "V" && takes_value(&scopes, name) {
+            if rest.next().is_none() {
+                given.unfinished = Some(name);
+            }
         } else if name == "version" {
             given.version = true;
-        } else if !SWITCHES.contains(&name) && rest.next().is_none() {
-            given.unfinished = Some(name);
         }
     }
-    if given.path.first() == Some(&"create-board") {
-        given.path.insert(0, "project");
-    }
     given
+}
+
+fn takes_value(scopes: &[&Value], name: &str) -> bool {
+    let declared = scopes.iter().rev().find_map(|scope| {
+        list(scope, "options").iter().find(|option| flag_names(option).any(|known| known == name))
+    });
+    declared.map_or(!UNLISTED_SWITCHES.contains(&name), is_valued)
+}
+
+fn is_valued(option: &Value) -> bool {
+    field(option, "flags").contains('<')
 }
 
 fn list<'a>(entry: &'a Value, key: &str) -> &'a [Value] {
@@ -227,8 +203,8 @@ fn check_arguments(command: &Value, given: &[&str]) -> Result<(), Refusal> {
     let names: Vec<&str> = accepted.iter().map(|argument| field(argument, "name")).collect();
     let names = if names.is_empty() { "(none)".to_owned() } else { names.join(" ") };
     let mut detail = format!("unexpected argument: {extra}\naccepted arguments: {names}");
-    let flags = list(command, "options").iter().map(|option| field(option, "flags"));
-    let valued: Vec<&str> = flags.filter(|flags| flags.contains('<')).collect();
+    let valued = list(command, "options").iter().filter(|option| is_valued(option));
+    let valued: Vec<&str> = valued.map(|option| field(option, "flags")).collect();
     if !valued.is_empty() {
         let _ = write!(detail, "\noptions that take a value: {}", valued.join(", "));
     }
@@ -297,7 +273,11 @@ fn edit_distance(from: &[u8], to: &[u8]) -> usize {
 }
 
 fn option_names(entry: &Value) -> impl Iterator<Item = &str> {
-    list(entry, "options").iter().flat_map(|option| field(option, "flags").split(',')).filter_map(|flag| {
+    list(entry, "options").iter().flat_map(flag_names)
+}
+
+fn flag_names(option: &Value) -> impl Iterator<Item = &str> {
+    field(option, "flags").split(',').filter_map(|flag| {
         let flag = flag.trim();
         match flag.strip_prefix("--") {
             Some(long) => long.split([' ', '\t', '<']).next(),
@@ -314,7 +294,7 @@ fn check_options(catalog: &Value, given: &Words) -> Result<(), Refusal> {
         command = child;
         accepted.extend(option_names(child));
     }
-    let shared: Vec<&str> = option_names(catalog).chain(["help", "human"]).collect();
+    let shared: Vec<&str> = option_names(catalog).chain(UNLISTED_SWITCHES).collect();
     let Some(unknown) = given.options.iter().find(|name| !accepted.contains(*name) && !shared.contains(name)) else {
         return Ok(());
     };
@@ -435,9 +415,10 @@ fn write_leaves(page: &mut String, prefix: &str, parent: &Value) {
 #[cfg(test)]
 mod tests {
     use clap::Parser;
+    use serde_json::Value;
 
-    use super::{Refusal, invalid_input, markdown, preflight};
-    use crate::Cli;
+    use super::{Refusal, field, flag_names, invalid_input, is_valued, list, markdown, preflight, split_words};
+    use crate::{CAPABILITIES, Cli};
 
     fn check(line: &str) -> Result<Option<String>, Refusal> {
         let words: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
@@ -447,6 +428,74 @@ mod tests {
     fn refused(line: &str) -> (u8, String) {
         let refusal = check(line).unwrap_err();
         (refusal.code, refusal.text)
+    }
+
+    fn owned(path: &[&str], tail: &[&str]) -> Vec<String> {
+        path.iter().chain(tail).map(|word| (*word).to_owned()).collect()
+    }
+
+    fn leaves<'a>(parent: &'a Value, path: &[&'a str], inherited: &[&'a Value]) -> Vec<(Vec<&'a str>, Vec<&'a Value>)> {
+        let options: Vec<&Value> = inherited.iter().copied().chain(list(parent, "options")).collect();
+        let commands = list(parent, "commands");
+        if commands.is_empty() {
+            return vec![(path.to_vec(), options)];
+        }
+        let descend = |child: &'a Value| leaves(child, &[path, &[field(child, "name")]].concat(), &options);
+        commands.iter().flat_map(descend).collect()
+    }
+
+    #[test]
+    fn every_value_option_accepts_its_value_in_both_forms() {
+        let catalog: Value = serde_json::from_str(CAPABILITIES).unwrap();
+        let mut checked = 0;
+        for (path, options) in leaves(&catalog, &[], &[]) {
+            for option in options.into_iter().filter(|option| is_valued(option)) {
+                for name in flag_names(option) {
+                    let spaced = owned(&path, &[&format!("--{name}"), "# hi"]);
+                    let joined = owned(&path, &[&format!("--{name}=# hi")]);
+                    for words in [spaced, joined] {
+                        assert_eq!(preflight(&words), Ok(None), "{words:?}");
+                        assert_eq!(split_words(&catalog, &words).path, path, "{words:?}");
+                    }
+                    let bare = preflight(&owned(&path, &[&format!("--{name}")])).unwrap_err();
+                    assert!(bare.text.starts_with(&format!("missing value for --{name}\n")), "{}", bare.text);
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 100, "{checked}");
+    }
+
+    #[test]
+    fn markdown_takes_a_value_only_where_the_command_declares_one() {
+        let cases: [&[&str]; 8] = [
+            &["skills", "create", "--name", "x", "--markdown", "# hi"],
+            &["skills", "create", "--name", "x", "--markdown=# hi"],
+            &["skills", "update", "1", "--markdown", "./skill.md"],
+            &["skills", "update", "--markdown", "./skill.md", "1"],
+            &["task", "create", "--project", "1", "--title", "x", "--markdown"],
+            &["task", "create", "--markdown", "--project", "1", "--title", "x"],
+            &["comment", "add", "HTPR-1", "--body", "hi", "--markdown"],
+            &["comment", "add", "--markdown", "HTPR-1", "--body", "hi"],
+        ];
+        for case in cases {
+            assert_eq!(preflight(&owned(case, &[])), Ok(None), "{case:?}");
+            let parsed = Cli::try_parse_from(["hypertask"].iter().chain(case));
+            assert!(parsed.is_ok(), "{case:?}: {:?}", parsed.err());
+        }
+        let (code, text) = refused("skills create --name x --markdown");
+        assert_eq!(code, 2);
+        assert!(text.starts_with("missing value for --markdown\n"), "{text}");
+        assert!(refused("task create --title x --markdown extra").1.starts_with("unexpected argument: extra\n"));
+    }
+
+    #[test]
+    fn help_says_piped_output_is_json() {
+        for line in ["task list --help", "task get --help", "search --help"] {
+            let page = check(line).unwrap().unwrap();
+            assert!(page.contains("Piped output is JSON, the same as --json."), "{line}: {page}");
+        }
+        assert!(!CAPABILITIES.contains("tab-separated"));
     }
 
     #[test]
@@ -508,6 +557,7 @@ mod tests {
             "help features",
             "raw GET /mcp/hello",
             "create-board --team t1 --title B",
+            "create-board --stdin --title B",
             "task blocker-comment HTPR-1 --comment-id -1",
             "task description-restore HTPR-1 --version 3",
             "inbox archive 9 -35688",
