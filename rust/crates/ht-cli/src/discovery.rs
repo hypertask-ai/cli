@@ -137,9 +137,10 @@ fn split_words<'a>(catalog: &Value, words: &'a [String]) -> Words<'a> {
 }
 
 fn takes_value(scopes: &[&Value], name: &str) -> bool {
-    let declared = scopes.iter().rev().find_map(|scope| {
-        list(scope, "options").iter().find(|option| flag_names(option).any(|known| known == name))
-    });
+    let declared = scopes
+        .iter()
+        .rev()
+        .find_map(|scope| list(scope, "options").iter().find(|option| flag_names(option).any(|known| known == name)));
     declared.map_or(!UNLISTED_SWITCHES.contains(&name), is_valued)
 }
 
