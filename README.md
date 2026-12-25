@@ -505,8 +505,13 @@ refreshes a token or changes your saved login.
 An owner or a management key with write access can renew an **existing** agent:
 
 ```sh
-hypertask agents rotate-token --id <agent-id> --management-key <owner-management-key>
+read -rs HYPERTASK_MANAGEMENT_KEY
+export HYPERTASK_MANAGEMENT_KEY
+hypertask agents rotate-token --id <agent-id>
 ```
+
+The variable keeps the owner's management key out of the process list and shell history.
+A wrong board or missing membership is not a login problem, so do not rotate the token for it.
 
 This shows the replacement token once and invalidates the old token. It preserves
 the agent's identity and board grants. Never create a second identity to recover

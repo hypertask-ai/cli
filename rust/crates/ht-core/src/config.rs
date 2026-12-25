@@ -17,8 +17,8 @@ const TOKEN_HINT: &str = concat!(
     "then run: hypertask login --token <token>"
 );
 pub const RECOVERY_HINT: &str = concat!(
-    "Open https://app.hypertask.ai/agents. An owner can renew the SAME agent using: ",
-    "hypertask agents rotate-token --id <agent-id> --management-key <owner-management-key>. ",
+    "Open https://app.hypertask.ai/agents. An owner can renew the SAME agent: set HYPERTASK_MANAGEMENT_KEY, ",
+    "then run: hypertask agents rotate-token --id <agent-id>. ",
     "The old token stops working. Then run: hypertask login --token <new-token>. ",
     "For environment or --token logins, replace that token at its source. ",
     "Revoked tokens cannot be refreshed; do not create another identity."
