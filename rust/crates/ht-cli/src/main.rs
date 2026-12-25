@@ -1,4 +1,6 @@
 mod commands;
+mod discovery;
+mod output;
 
 use std::io::{self, Write};
 use std::path::Path;
@@ -24,7 +26,7 @@ use commands::fields::FieldsCommand;
 use commands::inbox::InboxCommand;
 use commands::labels::LabelsCommand;
 use commands::messages::MessagesCommand;
-use commands::meta::{ContextArgs, PresenceArgs, TeamsCommand};
+use commands::meta::{ContextArgs, HelpCommand, PresenceArgs, RawArgs, TeamsCommand};
 use commands::pages::PagesCommand;
 use commands::project::{CreateBoardArgs, ProjectCommand};
 use commands::report::ReportCommand;
@@ -37,6 +39,7 @@ use commands::user::UserCommand;
 use commands::view::ViewCommand;
 use commands::webhook::WebhookCommand;
 use commands::{LazyClient, auth, chat, meta, render};
+use discovery::Refusal;
 
 const CAPABILITIES: &str = include_str!("../../../../src/capabilities.json");
 const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (rust)");
@@ -55,10 +58,12 @@ const FEEDBACK_ABOUT: &str = concat!(
 
 #[derive(Parser)]
 #[command(name = "hypertask", version = VERSION, about = "CLI tool for HyperTask task management")]
-#[command(arg_required_else_help = true, args_override_self = true)]
+#[command(arg_required_else_help = true, args_override_self = true, disable_help_subcommand = true)]
 struct Cli {
     #[arg(long, global = true, help = "Display raw output as JSON")]
     json: bool,
+    #[arg(long, global = true, help = "Print readable text instead of JSON")]
+    human: bool,
     #[arg(long, global = true, value_name = "jwt", help = "JWT token (overrides saved token)")]
     token: Option<String>,
     #[arg(long, global = true, value_name = "url", help = "API URL (default: https://api.hypertask.ai/api)")]
@@ -71,8 +76,15 @@ struct Cli {
 enum Command {
     /// Print the CLI version
     Version,
-    /// Print the full command catalogue as JSON
+    #[command(alias = "commands", about = "Print the full command catalogue")]
     Capabilities,
+    #[command(about = "Show help and live product features")]
+    Help {
+        #[command(subcommand)]
+        command: HelpCommand,
+    },
+    #[command(hide = true, about = "Send one API request")]
+    Raw(RawArgs),
     #[command(about = "Login to HyperTask via browser")]
     Login(LoginArgs),
     #[command(about = "Logout from HyperTask")]
@@ -225,8 +237,19 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    let json = cli.json;
+    let words: Vec<String> = std::env::args_os().skip(1).map(|word| word.to_string_lossy().into_owned()).collect();
+    match discovery::preflight(&words) {
+        Ok(None) => {}
+        Ok(Some(page)) => {
+            emit(&page);
+            return ExitCode::SUCCESS;
+        }
+        Err(refusal) => return refuse(&refusal),
+    }
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => return refuse(&discovery::invalid_input(&error)),
+    };
     match run(cli) {
         Ok(output) => {
             if let Some(output) = output {
@@ -235,22 +258,35 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error) => {
-            eprintln!("{}", error.render(json));
-            ExitCode::from(error.exit_code())
+            if let Some(body) = error.stdout() {
+                emit(body);
+            }
+            eprintln!("{}", error.report());
+            ExitCode::from(error.process_code())
         }
     }
+}
+
+fn refuse(refusal: &Refusal) -> ExitCode {
+    eprintln!("{}", refusal.text);
+    ExitCode::from(refusal.code)
 }
 
 fn run(cli: Cli) -> Result<Option<String>, CliError> {
     let config = Config::load(cli.token.clone(), cli.api_url.clone());
     let api = LazyClient::new(&config);
     let flag_token = cli.token.as_deref();
-    let output = match cli.command {
+    let human = cli.human;
+    let printed = match cli.command {
         Command::Version => Ok(format!("hypertask {VERSION}")),
-        Command::Capabilities => Ok(CAPABILITIES.to_owned()),
+        Command::Capabilities => {
+            return Ok(Some(if cli.json { CAPABILITIES.to_owned() } else { discovery::markdown() }));
+        }
+        Command::Help { command: HelpCommand::Features } => meta::features(&api, cli.json),
+        Command::Raw(args) => meta::raw(&api, &args).map(|reply| render(&reply)),
         Command::Login(args) => with_path(|path| auth::login(&Live, &config, path, &args, flag_token)),
         Command::Logout => with_path(|path| auth::logout(&api, &config, path, flag_token.is_some())),
-        Command::Status => with_path(|path| status(&api, &config, path)),
+        Command::Status => with_path(|path| status(&api, &config, path, human)),
         Command::Token { command: TokenCommand::Refresh } => {
             let persist = flag_token.is_none() && !has_environment_token();
             with_path(|path| auth::refresh(&api, &config, path, persist).map(|reply| render(&reply)))
@@ -278,8 +314,8 @@ fn run(cli: Cli) -> Result<Option<String>, CliError> {
         Command::Search(args) => commands::task::list::search(&api, &args).map(|reply| render(&reply)),
         Command::Comment { command } => commands::comment::run(&api, &command, cli.json),
         Command::Activity { command } => commands::comment::run_activity(&api, &command, cli.json),
-        Command::Blockers(args) => commands::blockers::run(&api, &args, cli.json),
-        Command::Inbox { command } => commands::inbox::run(&api, &command, cli.json),
+        Command::Blockers(args) => commands::blockers::run(&api, &args, !human),
+        Command::Inbox { command } => commands::inbox::run(&api, &command, !human),
         Command::Messages { command } => commands::messages::run(&api, &command),
         Command::Time { command } => commands::time::run(&api, &command).map(|reply| render(&reply)),
         Command::Pages { command } => commands::pages::run(&api, &command).map(|reply| render(&reply)),
@@ -305,10 +341,11 @@ fn run(cli: Cli) -> Result<Option<String>, CliError> {
                 deliver: &ht_core::http::deliver,
                 now: commands::agent::now(),
             };
-            return commands::agent::run(&session, &command).map(|text| Some(text).filter(|text| !text.is_empty()));
+            let text = commands::agent::run(&session, &command)?;
+            return Ok(Some(text).filter(|text| !text.is_empty()).map(|text| output::present(text, None, human)));
         }
     };
-    output.map(Some)
+    printed.map(|text| Some(output::present(text, api.take_body().as_deref(), human)))
 }
 
 fn with_path(command: impl FnOnce(&Path) -> Result<String, CliError>) -> Result<String, CliError> {
@@ -321,10 +358,10 @@ fn emit(text: &str) {
 }
 
 /// The login report in the Zig CLI's field order. A failed login still prints it, then exits nonzero.
-fn status(api: &dyn Api, config: &Config, path: &Path) -> Result<String, CliError> {
+fn status(api: &dyn Api, config: &Config, path: &Path, human: bool) -> Result<String, CliError> {
     let (report, failure) = auth::status(api, config, path);
     let Some(error) = failure else { return Ok(report.to_string()) };
-    emit(&report.to_string());
+    emit(&output::present(report.to_string(), None, human));
     Err(error)
 }
 
@@ -334,7 +371,7 @@ mod tests {
     use clap::{CommandFactory, Parser};
     use serde_json::Value;
 
-    use super::{CAPABILITIES, Cli, Command};
+    use super::{CAPABILITIES, Cli, Command, discovery, output};
 
     const AUTH_GROUPS: [&str; 9] =
         ["login", "logout", "status", "token", "update", "context", "teams", "presence", "chat"];
@@ -365,6 +402,40 @@ mod tests {
         assert_eq!(kind(&["hypertask", "nope"]), Some(ErrorKind::InvalidSubcommand));
         let shorthand = Cli::try_parse_from(["hypertask", "create-board", "--team", "t1", "--title", "B"]).unwrap();
         assert!(matches!(shorthand.command, Command::CreateBoard(_)));
+    }
+
+    #[test]
+    fn commands_is_an_alias_of_capabilities_and_needs_no_login() {
+        for name in ["capabilities", "commands"] {
+            let words = [name.to_owned(), "--json".to_owned()];
+            assert_eq!(discovery::preflight(&words), Ok(None));
+            let cli = Cli::try_parse_from(["hypertask", name, "--json"]).unwrap();
+            assert!(matches!(cli.command, Command::Capabilities));
+            assert_eq!(super::run(cli).unwrap().unwrap(), CAPABILITIES);
+            let text = super::run(Cli::try_parse_from(["hypertask", name]).unwrap()).unwrap().unwrap();
+            assert!(text.contains("## URL formats") && text.contains("`task get`"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_missing_login_points_at_the_agents_page() {
+        let config = ht_core::Config::resolve(&Value::Null, &|_| None, None, None);
+        let error = config.require_token().unwrap_err();
+        assert_eq!((error.process_code(), error.stdout()), (2, None));
+        let report = error.report();
+        assert!(report.starts_with("hypertask: authentication token is missing\nNext: "), "{report}");
+        assert!(report.contains("https://app.hypertask.ai/agents"), "{report}");
+    }
+
+    #[test]
+    fn human_is_global_and_reaches_login() {
+        let cli = Cli::try_parse_from(["hypertask", "login", "--token", "t", "--human", "--json"]).unwrap();
+        assert!(cli.human && cli.json);
+        let cli = Cli::try_parse_from(["hypertask", "task", "list", "--human"]).unwrap();
+        assert!(cli.human);
+        let saved = r#"{"success":true,"saved":true,"configPath":"~/.hypertask/config.json"}"#;
+        let want = "success: true\nsaved: true\nconfigPath: ~/.hypertask/config.json";
+        assert_eq!(output::present(saved.to_owned(), None, true), want);
     }
 
     #[test]

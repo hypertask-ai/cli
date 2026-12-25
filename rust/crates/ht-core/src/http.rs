@@ -1,12 +1,16 @@
+use std::io::ErrorKind;
 use std::time::Duration;
 
 use serde_json::Value;
+use ureq::http::Response;
 use ureq::typestate::WithBody;
 use ureq::{Agent, Body, RequestBuilder};
 
+use crate::error::UNUSABLE;
 use crate::{CliError, SecretToken};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const IDENTITY: (&str, &str) = ("Accept-Encoding", "identity");
 
 /// The HTTP methods the `/api/mcp/*` routes use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,15 +74,35 @@ pub fn decode(status: u16, body: &str) -> Result<Value, CliError> {
     let detail = ["error", "message"].iter().find_map(|key| value.get(key).and_then(Value::as_str));
     let detail: String = detail.unwrap_or(if value.is_null() { body } else { "" }).trim().chars().take(400).collect();
     if !(200..300).contains(&status) {
-        return Err(CliError::from_status(status, &detail));
+        return Err(CliError::from_status(status, &detail).with_stdout(body));
     }
     if body.trim().is_empty() {
         return Ok(Value::Null);
     }
-    if value["success"] == false || !value.is_object() {
-        return Err(CliError::Server(format!("the server could not complete the command ({detail})")));
+    if value["success"] == false {
+        let failed = format!("the server could not complete the command (HTTP {status}: {detail})");
+        return Err(CliError::Server(failed).with_stdout(body));
+    }
+    if !value.is_object() {
+        return Err(CliError::Server(UNUSABLE.into()));
     }
     Ok(value)
+}
+
+fn unreachable_host(url: &str, err: &ureq::Error) -> CliError {
+    let reset = matches!(err, ureq::Error::Io(source) if source.kind() == ErrorKind::ConnectionReset);
+    let cause = if reset { " (HttpTransferFailed)" } else { "" };
+    CliError::Network(format!("could not reach {url}{cause}: {err}"))
+}
+
+fn read_text(response: &mut Response<Body>) -> Result<String, CliError> {
+    response.body_mut().read_to_string().map_err(|err| {
+        let cause = match &err {
+            ureq::Error::Io(source) if source.kind() == ErrorKind::UnexpectedEof => "HttpRequestTruncated",
+            _ => "HttpTransferFailed",
+        };
+        CliError::Network(format!("command failed ({cause}): {err}"))
+    })
 }
 
 pub fn send_once(
@@ -87,18 +111,20 @@ pub fn send_once(
     post: Option<&str>,
     timeout: Duration,
 ) -> Result<(u16, String), CliError> {
-    let network = |err: ureq::Error| CliError::Network(format!("could not reach {url}: {err}"));
+    let network = |err: ureq::Error| unreachable_host(url, &err);
     if timeout.is_zero() {
         return Err(CliError::Network(format!("could not reach {url}: timed out")));
     }
     let config = Agent::config_builder().timeout_global(Some(timeout)).http_status_as_error(false);
     let agent = config.build().new_agent();
+    let headers = [headers, &[IDENTITY]].concat();
+    let headers = headers.as_slice();
     let sent = match post {
         Some(body) => with_headers(agent.post(url), headers).send(body),
         None => with_headers(agent.get(url), headers).call(),
     };
     let mut response = sent.map_err(network)?;
-    let text = response.body_mut().read_to_string().map_err(network)?;
+    let text = read_text(&mut response)?;
     Ok((response.status().as_u16(), text))
 }
 
@@ -142,6 +168,7 @@ impl ApiClient {
     fn headers<B>(&self, builder: RequestBuilder<B>) -> RequestBuilder<B> {
         builder
             .header("Authorization", format!("Bearer {}", self.token.expose()))
+            .header(IDENTITY.0, IDENTITY.1)
             .header("X-CLI-Version", VERSION)
             .header("User-Agent", format!("hypertask/{VERSION}"))
     }
@@ -150,7 +177,7 @@ impl ApiClient {
         &self,
         builder: RequestBuilder<WithBody>,
         body: Option<&Value>,
-    ) -> Result<ureq::http::Response<Body>, ureq::Error> {
+    ) -> Result<Response<Body>, ureq::Error> {
         let builder = self.headers(builder);
         match body {
             Some(body) => builder.header("Content-Type", "application/json").send(body.to_string()),
@@ -161,7 +188,7 @@ impl ApiClient {
 
 impl Api for ApiClient {
     fn request(&self, method: Method, path: &str, body: Option<&Value>) -> Result<(u16, String), CliError> {
-        let network = |err: ureq::Error| CliError::Network(format!("could not reach {}: {err}", self.api_url));
+        let network = |err: ureq::Error| unreachable_host(&self.api_url, &err);
         let url = format!("{}{path}", self.api_url);
         let url = url.as_str();
         let sent = match method {
@@ -173,7 +200,7 @@ impl Api for ApiClient {
             Method::Patch => self.send_body(self.agent.patch(url), body),
         };
         let mut response = sent.map_err(network)?;
-        let text = response.body_mut().read_to_string().map_err(network)?;
+        let text = read_text(&mut response)?;
         Ok((response.status().as_u16(), text))
     }
 }
@@ -195,6 +222,10 @@ mod tests {
         assert_eq!(decode(404, r#"{"error":"gone"}"#).unwrap_err().exit_code(), 4);
         assert_eq!(decode(200, r#"{"success":false,"error":"no"}"#).unwrap_err().exit_code(), 7);
         assert_eq!(decode(200, "[1]").unwrap_err().exit_code(), 7);
+        let refused = decode(200, r#"{"success":false,"error":"no"}"#).unwrap_err();
+        assert_eq!((refused.stdout(), refused.process_code()), (Some(r#"{"success":false,"error":"no"}"#), 4));
+        let cut = decode(200, r#"{"tasks":["#).unwrap_err();
+        assert_eq!((cut.stdout(), cut.message()), (None, crate::error::UNUSABLE));
         assert!(decode(500, "plain failure").unwrap_err().render(false).contains("plain failure"));
     }
 
@@ -221,6 +252,25 @@ mod tests {
         }
         stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
         String::from_utf8(seen).unwrap()
+    }
+
+    #[test]
+    fn a_short_body_is_a_clean_network_failure() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut head = [0_u8; 4096];
+            let read = stream.read(&mut head).unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n{\"tasks\"").unwrap();
+            String::from_utf8_lossy(&head[..read]).to_ascii_lowercase()
+        });
+        let config = Config::resolve(&Value::Null, &|_| None, Some("e30.e30.sig".into()), Some(url));
+        let client = ApiClient::new(&config.api_url, config.token.unwrap());
+        let error = client.get("/mcp/tasks").unwrap_err();
+        assert!(server.join().unwrap().contains("accept-encoding: identity"));
+        assert!(error.report().contains("HttpRequestTruncated"), "{error:?}");
+        assert_eq!((error.process_code(), error.stdout()), (1, None));
     }
 
     #[test]

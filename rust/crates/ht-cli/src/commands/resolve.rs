@@ -1,10 +1,20 @@
-//! Turns a section name or a task reference into the ids the API routes take, like the Zig CLI's `resolve.zig`.
+use std::fmt::Write;
+
 use ht_core::http::decode;
 use ht_core::ids::BoardId;
 use ht_core::{Api, CliError, Method, Query};
 use serde_json::{Map, Value};
 
 use super::{positive, usage};
+
+const BARE_NUMBER: &str = concat!(
+    "A bare number is an internal id on any board; pass the ticket number, ",
+    "or --project with the board, when the board matters"
+);
+const TICKET_NUMBER: &str = concat!(
+    "A bare number is a task id on any board; pass the ticket key, ",
+    "or --project with the board, when it is a ticket number"
+);
 
 /// An integer field, also accepted as a numeric string.
 pub fn integer_field(row: &Value, name: &str) -> Option<i64> {
@@ -49,8 +59,47 @@ pub fn section_id(api: &dyn Api, board: &BoardId, value: &str) -> Result<u64, Cl
         let id = integer_field(row, "id").and_then(|id| u64::try_from(id).ok());
         return id.ok_or_else(|| invalid_response("section id"));
     }
-    let titles: Vec<&str> = columns.map(|(title, _)| title).collect();
-    Err(CliError::NotFound(format!("section not found: {value}; sections on this board: {}", titles.join(", "))))
+    let titles: Vec<&str> = columns.clone().map(|(title, _)| title).collect();
+    let roles: Vec<(&str, &str)> = columns.map(|(title, row)| (title, column_role(title, &row["isDone"]))).collect();
+    let titles = titles.join(", ");
+    let error = CliError::NotFound(format!("section not found: {value}; sections on this board: {titles}"));
+    Err(error.with_stderr(section_choices(value, &roles)))
+}
+
+fn section_choices(value: &str, roles: &[(&str, &str)]) -> String {
+    let suffix = |role: &str| if role.is_empty() { String::new() } else { format!(" ({role})") };
+    let choices: Vec<String> = roles.iter().map(|&(title, role)| format!("{title}{}", suffix(role))).collect();
+    let mut text = format!("section not found: {value}\nsections on this board: {}\n", choices.join(", "));
+    let reviews = roles.iter().filter(|(_, role)| role.ends_with("-review"));
+    let reviews: Vec<&str> = reviews.map(|&(title, _)| title).collect();
+    if value.eq_ignore_ascii_case("QA") && !reviews.is_empty() {
+        let _ = writeln!(text, "this board has no QA column; for merged-work review use: {}", reviews.join(", "));
+    }
+    text.push_str(
+        "Next: pick a column from the list above; boards without QA use their review column (for example AI Review).",
+    );
+    text
+}
+
+fn column_role(title: &str, is_done: &Value) -> &'static str {
+    const ROLES: [(&str, &[&str]); 7] = [
+        ("intake", &["triage", "inbox", "intake"]),
+        ("backlog", &["backlog"]),
+        ("ready", &["ready"]),
+        ("in-progress", &["in progress", "doing", "wip"]),
+        ("ai-review", &["ai review"]),
+        ("human-review", &["valentin review", "review", "qa"]),
+        ("done", &["done", "complete", "shipped"]),
+    ];
+    if *is_done == true {
+        return "done";
+    }
+    let title = title.to_ascii_lowercase();
+    let spoken: Vec<&str> = title.split(|c: char| !c.is_ascii_alphanumeric()).filter(|word| !word.is_empty()).collect();
+    let spoken = format!(" {} ", spoken.join(" "));
+    let named = ROLES.iter().find(|(_, keywords)| keywords.iter().any(|word| spoken.contains(&format!(" {word} "))));
+    let role = named.map_or("", |&(role, _)| role);
+    if role == "done" && *is_done == false { "" } else { role }
 }
 
 pub fn identifier<'a>(positional: Option<&'a str>, flag: Option<&'a str>) -> Result<&'a str, CliError> {
@@ -211,16 +260,14 @@ pub fn task(api: &dyn Api, reference: &TaskRef, project: Option<&str>) -> Result
 
 fn note(number: &str, id: i64, ticket: Option<&str>, board: Option<&str>) -> String {
     format!(
-        "{number} is task id {id}: {} on {}. A bare number is an internal id on any board; pass the ticket number, or --project with the board, when the board matters",
+        "{number} is task id {id}: {} on {}. {BARE_NUMBER}",
         ticket.unwrap_or("an untitled task"),
         board.unwrap_or("a board the token can see"),
     )
 }
 
 pub fn miss_note(number: &str) -> String {
-    format!(
-        "no task has id {number}. A bare number is a task id on any board; pass the ticket key, or --project with the board, when it is a ticket number"
-    )
+    format!("no task has id {number}. {TICKET_NUMBER}")
 }
 
 pub fn read_note(number: &str, reply: &Value) -> Option<String> {
@@ -240,13 +287,11 @@ pub fn refuse_bare_write(api: &dyn Api, reference: &TaskRef, project: Option<&st
         return Ok(());
     }
     let Ok(Some(found)) = fetch(api, "task_id", number, None) else { return Ok(()) };
-    Err(usage(format!(
-        "nothing was written: {number} is task id {}: {} on {}. Pass the ticket number to write to the ticket, or id:{} to write to that task",
-        found.id,
-        found.ticket_number.as_deref().unwrap_or("an unnamed task"),
-        found.board.as_deref().unwrap_or("another board"),
-        found.id
-    )))
+    let id = found.id;
+    let ticket = found.ticket_number.as_deref().unwrap_or("an unnamed task");
+    let board = found.board.as_deref().unwrap_or("another board");
+    let advice = format!("Pass the ticket number to write to the ticket, or id:{id} to write to that task");
+    Err(usage(format!("nothing was written: {number} is task id {id}: {ticket} on {board}. {advice}")))
 }
 
 /// A bare number on a named board: the board index and the internal id must not name two different tasks.
@@ -256,10 +301,13 @@ fn on_board(api: &dyn Api, number: &str, project: &str) -> Result<Task, CliError
     let by_id = fetch(api, "task_id", number, None)?;
     let by_id_here = by_id.clone().filter(|found| found.project_id == project_id);
     match (by_index, by_id_here) {
-        (Some(index), Some(listed)) if index.id != listed.id => Err(usage(format!(
-            "{number} with --project {project} matches unique_index task id {} and list id {}; use PREFIX-{number} or id:{}",
-            index.id, listed.id, listed.id
-        ))),
+        (Some(index), Some(listed)) if index.id != listed.id => {
+            let ids = format!("unique_index task id {} and list id {}", index.id, listed.id);
+            Err(usage(format!(
+                "{number} with --project {project} matches {ids}; use PREFIX-{number} or id:{}",
+                listed.id
+            )))
+        }
         (Some(found), _) | (None, Some(found)) => Ok(found),
         (None, None) => Err(match by_id {
             Some(found) => usage(format!(
@@ -333,6 +381,12 @@ mod tests {
         assert_eq!(section_id(&api, &board, "done").unwrap(), 9);
         let missing = section_id(&api, &board, "QA").unwrap_err();
         assert!(missing.render(false).contains("sections on this board: Doing, Done"), "{missing:?}");
+        let want = concat!(
+            "section not found: QA\nsections on this board: Doing (in-progress), Done (done)\n",
+            "Next: pick a column from the list above; ",
+            "boards without QA use their review column (for example AI Review)."
+        );
+        assert_eq!((missing.report().as_str(), missing.stdout(), missing.process_code()), (want, None, 4));
         assert_eq!(section_id(&api, &board, "Doing").unwrap_err().exit_code(), 4);
         assert_eq!(section_id(&api, &board, "12").unwrap(), 12);
         assert_eq!(api.lines(), ["GET /mcp/projects/15/sections"; 3]);

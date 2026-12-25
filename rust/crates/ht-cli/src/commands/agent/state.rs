@@ -41,7 +41,9 @@ pub struct Cursors {
 
 #[must_use]
 pub fn missing_identity() -> CliError {
-    CliError::Usage("required command input is missing: pass --agent-id or set HT_AGENT_ID, then retry".into())
+    let step = "pass --agent-id or set HT_AGENT_ID, then retry";
+    CliError::Usage(format!("required command input is missing: {step}"))
+        .with_stderr(format!("hypertask: required command input is missing\nNext: {step}."))
 }
 
 pub fn paths(session: &Session, identity: &Identity) -> Result<Paths, CliError> {

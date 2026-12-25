@@ -15,20 +15,29 @@ use serde_json::{Value, json};
 use super::{missing, usage};
 
 const TOKEN_REQUIRED: &str = "Agent Chat requires an authorized agent token";
-const ENDPOINT_MISSING: &str = "chat endpoint or session not found; the app must support POST /api/mcp/chat/heartbeat and GET /api/mcp/chat/pending";
+const ENDPOINT_MISSING: &str = concat!(
+    "chat endpoint or session not found; the app must support POST /api/mcp/chat/heartbeat and GET ",
+    "/api/mcp/chat/pending"
+);
+const LISTEN_ABOUT: &str = concat!(
+    "Poll the agent inbox, send a fresh heartbeat, and print each new message once across restarts. Run ",
+    "hypertask chat listen in the background; answer with hypertask chat reply <chat-id> --text <text>. State ",
+    "is stored under ~/.hypertask/chat; it contains message IDs, never message text. Delivery is ",
+    "at-most-once: state is saved before stdout."
+);
+const REPLY_ABOUT: &str = concat!(
+    "Reply to the latest human message in this chat as the logged-in agent. The server deduplicates retries ",
+    "by message ID."
+);
 const REQUEST_REJECTED: &str = "the server rejected the chat request";
 const POLL_FAILED: &str = "the chat request failed; retry after the server recovers";
 const UNUSABLE: &str = "the server returned a response the CLI could not use";
 
 #[derive(Subcommand, Debug)]
 pub enum ChatCommand {
-    #[command(
-        about = "Poll the agent inbox, send a fresh heartbeat, and print each new message once across restarts. Run hypertask chat listen in the background; answer with hypertask chat reply <chat-id> --text <text>. State is stored under ~/.hypertask/chat; it contains message IDs, never message text. Delivery is at-most-once: state is saved before stdout."
-    )]
+    #[command(about = LISTEN_ABOUT)]
     Listen(ListenArgs),
-    #[command(
-        about = "Reply to the latest human message in this chat as the logged-in agent. The server deduplicates retries by message ID."
-    )]
+    #[command(about = REPLY_ABOUT)]
     Reply(ReplyArgs),
 }
 
@@ -84,7 +93,7 @@ fn invalid_response() -> CliError {
 }
 
 fn retryable(error: &CliError) -> bool {
-    matches!(error, CliError::Server(_) | CliError::Network(_))
+    matches!(error.kind(), "server" | "network")
 }
 
 fn state_error(err: &io::Error) -> CliError {

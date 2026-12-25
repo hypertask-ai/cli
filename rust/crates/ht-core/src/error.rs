@@ -1,5 +1,8 @@
 use serde_json::json;
 
+use crate::config::RECOVERY_HINT;
+
+pub const UNUSABLE: &str = "the server returned a response the CLI could not use";
 const NO_ACCESS: &str = "this token does not have the required access";
 
 /// A command failure with a fixed exit code from 2 to 9; `Rejected` shares 4 with the Zig CLI.
@@ -14,12 +17,65 @@ pub enum CliError {
     Network(String),
     Config(String),
     Rejected(String),
+    Detailed(Box<Detail>),
+}
+
+/// A failure with its own output: the server's body for stdout, or the exact stderr text.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Detail {
+    cause: CliError,
+    stdout: Option<String>,
+    stderr: Option<String>,
 }
 
 impl CliError {
     #[must_use]
     pub fn exit_code(&self) -> u8 {
         self.parts().0
+    }
+
+    /// The process exit code, as in the Zig CLI: 2 for bad input, 4 for a server refusal, 1 for anything else.
+    #[must_use]
+    pub fn process_code(&self) -> u8 {
+        match self.kind() {
+            "usage" => 2,
+            "network" | "config" => 1,
+            _ => 4,
+        }
+    }
+
+    #[must_use]
+    pub fn with_stdout(self, body: &str) -> Self {
+        let stdout = Some(body.to_owned()).filter(|body| !body.trim().is_empty());
+        Self::Detailed(Box::new(Detail { cause: self, stdout, stderr: None }))
+    }
+
+    #[must_use]
+    pub fn with_stderr(self, text: String) -> Self {
+        Self::Detailed(Box::new(Detail { cause: self, stdout: None, stderr: Some(text) }))
+    }
+
+    /// The server's own reply, which goes to stdout even when the command fails.
+    #[must_use]
+    pub fn stdout(&self) -> Option<&str> {
+        if let Self::Detailed(detail) = self { detail.stdout.as_deref() } else { None }
+    }
+
+    /// The stderr text: what failed, then the next step. It is plain text with and without `--json`.
+    #[must_use]
+    pub fn report(&self) -> String {
+        if let Self::Detailed(detail) = self
+            && let Some(text) = &detail.stderr
+        {
+            return text.clone();
+        }
+        let (_, kind, message) = self.parts();
+        let body = self.stdout();
+        let summary = match body {
+            Some(_) if kind != "server" => message.split(" (HTTP ").next().unwrap_or(message),
+            _ => message,
+        };
+        format!("hypertask: {summary}\nNext: {}", next_step(kind, body.unwrap_or(message)))
     }
 
     #[must_use]
@@ -65,8 +121,26 @@ impl CliError {
             Self::Network(m) => (8, "network", m),
             Self::Config(m) => (9, "config", m),
             Self::Rejected(m) => (4, "rejected", m),
+            Self::Detailed(detail) => detail.cause.parts(),
         }
     }
+}
+
+fn next_step(kind: &str, body: &str) -> String {
+    let step = match kind {
+        "usage" => "run the same command with --help.",
+        "auth" | "permission" => return invite_hint(body).unwrap_or_else(|| RECOVERY_HINT.to_owned()),
+        "not_found" => "check the requested identifier and retry.",
+        "rate_limited" => "wait a minute, then retry the same command once.",
+        _ => "retry the same command once.",
+    };
+    step.to_owned()
+}
+
+fn invite_hint(body: &str) -> Option<String> {
+    let reply: serde_json::Value = serde_json::from_str(body).ok()?;
+    let error = reply["error"].as_str()?;
+    error.find("Ask a member of ").map(|at| error[at..].to_owned()).filter(|hint| hint.contains("project invite"))
 }
 
 #[cfg(test)]
@@ -85,5 +159,24 @@ mod tests {
         assert_eq!(error.render(false), "hypertask: this token does not have the required access (HTTP 401: revoked)");
         let json: serde_json::Value = serde_json::from_str(&error.render(true)).unwrap();
         assert_eq!((json["exitCode"].as_u64(), json["kind"].as_str()), (Some(3), Some("auth")));
+    }
+
+    #[test]
+    fn process_codes_and_reports_match_the_zig_cli() {
+        let all: [fn(String) -> CliError; 9] =
+            [Usage, Auth, NotFound, Permission, RateLimited, Server, Network, Config, Rejected];
+        assert_eq!(all.map(|make| make(String::new()).process_code()), [2, 4, 4, 4, 4, 4, 1, 1, 4]);
+        let body = r#"{"success":false,"error":"Task not found"}"#;
+        let missing = CliError::from_status(404, "Task not found").with_stdout(body);
+        assert_eq!((missing.process_code(), missing.stdout()), (4, Some(body)));
+        let want = "hypertask: the requested item was not found\nNext: check the requested identifier and retry.";
+        assert_eq!(missing.report(), want);
+        let failed = CliError::from_status(500, "boom").with_stdout("boom").report();
+        assert!(failed.starts_with("hypertask: the server could not complete the command (HTTP 500: boom)\n"));
+        let exact = Usage("a".into()).with_stderr("b\nNext: c".into());
+        assert_eq!((exact.report().as_str(), exact.message(), exact.exit_code()), ("b\nNext: c", "a", 2));
+        let invite = r#"{"error":"No access. Ask a member of Board to run hypertask project invite 15"}"#;
+        let refused = CliError::from_status(403, "No access").with_stdout(invite).report();
+        assert!(refused.ends_with("Next: Ask a member of Board to run hypertask project invite 15"), "{refused}");
     }
 }
