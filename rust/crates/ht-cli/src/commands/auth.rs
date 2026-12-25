@@ -306,9 +306,9 @@ Or just ask your agent: \"What's on my Hypertask board?\"
         Config::resolve(file, &|_| None, token.map(str::to_owned), Some("http://127.0.0.1:9/api".into()))
     }
 
-    fn login(argv: &[&str], net: &FakeNet, file: &Value, path: &Path) -> Result<String, CliError> {
-        let cli = Cli::try_parse_from(argv.iter().copied()).unwrap();
-        let Command::Login(args) = cli.command else { panic!("not a login command: {argv:?}") };
+    fn login(input: &[&str], net: &FakeNet, file: &Value, path: &Path) -> Result<String, CliError> {
+        let cli = Cli::try_parse_from(input.iter().copied()).unwrap();
+        let Command::Login(args) = cli.command else { panic!("not a login command: {input:?}") };
         super::login(net, &config(file, cli.token.as_deref()), path, &args, cli.token.as_deref())
     }
 
@@ -419,7 +419,7 @@ Or just ask your agent: \"What's on my Hypertask board?\"
         let file = json!({"token": "t", "managementKey": "htmk_x", "error_reports": false});
         let api = FakeApi::new(&[]);
         assert!(logout(&api, &config(&file, None), &path, true).unwrap().contains("unchanged"));
-        assert!(api.lines().is_empty());
+        assert_eq!(api.lines(), [] as [String; 0]);
         let done = logout(&api, &config(&file, None), &path, false).unwrap();
         assert_eq!(done, r#"{"success":true,"message":"Logged out"}"#);
         assert_eq!(api.lines(), ["DELETE /mcp/token"]);

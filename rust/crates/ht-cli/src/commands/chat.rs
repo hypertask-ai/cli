@@ -310,7 +310,7 @@ mod tests {
         let restarted = FakeApi::new(&[(200, "{}"), (200, INBOX)]);
         let mut again = Vec::new();
         poll(&restarted, &directory, &mut again).unwrap();
-        assert!(again.is_empty());
+        assert_eq!(again, [] as [u8; 0]);
         let persisted = std::fs::read_to_string(directory.join("seen")).unwrap();
         assert_eq!(persisted, "[\"chat-1\",\"m1\"]\n[\"chat-2\",\"m2\"]\n");
     }
@@ -341,7 +341,7 @@ mod tests {
         ];
         for (status, body, once, code) in cases {
             let (delays, _, failure) = drive(&FakeApi::new(&[(status, body)]), &directory, 5, once, 3);
-            assert!(delays.is_empty());
+            assert_eq!(delays, [] as [u64; 0]);
             assert_eq!(failure, Some(code), "{status} {body}");
         }
     }
@@ -391,7 +391,7 @@ mod tests {
         for argv in refusals {
             assert_eq!(run(&api, &parse_chat(&argv), "https://x.test/api").unwrap_err().exit_code(), 2);
         }
-        assert!(api.lines().is_empty());
+        assert_eq!(api.lines(), [] as [String; 0]);
         let long = "x".repeat(8001);
         let too_long = parse_chat(&["hypertask", "chat", "reply", "c", "--text", long.as_str()]);
         assert_eq!(run(&api, &too_long, "https://x.test/api").unwrap_err().exit_code(), 2);

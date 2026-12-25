@@ -125,13 +125,13 @@ mod tests {
     use crate::commands::fake::FakeApi;
     use crate::{Cli, Command};
 
-    fn run(argv: &[&str], replies: &[(u16, &str)]) -> (FakeApi, Result<Value, ht_core::CliError>) {
+    fn run(input: &[&str], replies: &[(u16, &str)]) -> (FakeApi, Result<Value, ht_core::CliError>) {
         let api = FakeApi::new(replies);
-        let result = match Cli::try_parse_from(argv.iter().copied()).unwrap().command {
+        let result = match Cli::try_parse_from(input.iter().copied()).unwrap().command {
             Command::Context(args) => super::context(&api, &args),
             Command::Teams { command: TeamsCommand::List } => super::teams(&api),
             Command::Presence(args) => super::presence(&api, &args),
-            _ => panic!("not a meta command: {argv:?}"),
+            _ => panic!("not a meta command: {input:?}"),
         };
         (api, result)
     }
@@ -154,7 +154,7 @@ mod tests {
         for argv in [["hypertask", "context", "--summary"], ["hypertask", "context", "--project=15"]] {
             let (api, result) = run(&argv, &[]);
             assert_eq!(result.unwrap_err().exit_code(), 2);
-            assert!(api.lines().is_empty());
+            assert_eq!(api.lines(), [] as [String; 0]);
         }
     }
 
