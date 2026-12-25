@@ -187,6 +187,17 @@ pub fn send_once(
     Ok((response.status().as_u16(), text))
 }
 
+/// Downloads one public file of at most `limit` bytes over HTTPS. It sends no login.
+pub fn download(url: &str, limit: u64, timeout: Duration) -> Result<Vec<u8>, CliError> {
+    let wire = Wire::default();
+    let config = Agent::config_builder().timeout_global(Some(timeout)).https_only(true);
+    let client = format!("hypertask/{VERSION}");
+    let request = with_headers(agent(config.build(), &wire).get(url), &[("User-Agent", client.as_str()), IDENTITY]);
+    let mut response = request.call().map_err(|err| unreachable_host(url, &err, &wire))?;
+    let body = response.body_mut().with_config().limit(limit).read_to_vec();
+    body.map_err(|err| unreachable_host(url, &err, &wire))
+}
+
 fn with_headers<B>(builder: RequestBuilder<B>, headers: &[(&str, &str)]) -> RequestBuilder<B> {
     headers.iter().fold(builder, |builder, &(name, value)| builder.header(name, value))
 }

@@ -1,9 +1,39 @@
-use serde_json::{Map, Value};
+mod html;
+mod table;
+mod views;
+
+use std::io::IsTerminal;
+
+use serde_json::Value;
+
+use table::{Screen, terminal_width};
+
+const AGENT_MARKERS: [&str; 6] =
+    ["AI_AGENT", "ANTIGRAVITY_AGENT", "CLAUDECODE", "CODEX_CI", "CURSOR_AGENT", "GEMINI_CLI"];
+
+/// Whether plain `hypertask ...` should print readable text: a person is at the terminal, not an agent or a script.
+#[must_use]
+pub fn is_for_a_person(is_terminal: bool, env: &dyn Fn(&str) -> Option<String>) -> bool {
+    let is = |name: &str, value: &str| env(name).is_some_and(|found| found == value);
+    let is_agent = AGENT_MARKERS.iter().any(|name| env(name).is_some_and(|value| !value.is_empty()));
+    is_terminal && !is_agent && !is("HYPERTASK_OUTPUT", "json") && !is("TERM", "dumb")
+}
+
+#[must_use]
+pub fn is_a_person_here() -> bool {
+    is_for_a_person(std::io::stdout().is_terminal(), &variable)
+}
+
+fn variable(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
 
 #[must_use]
 pub fn present(text: String, body: Option<&str>, human: bool) -> String {
     if human {
-        return format_human(&text);
+        let is_terminal = std::io::stdout().is_terminal();
+        let measured = if is_terminal { terminal_width() } else { None };
+        return views::format(&text, &Screen::new(is_terminal, &variable, measured));
     }
     match body {
         Some(body) if same_document(&text, body) => body.to_owned(),
@@ -16,117 +46,9 @@ fn same_document(text: &str, body: &str) -> bool {
     parse(text).is_some_and(|printed| parse(body) == Some(printed))
 }
 
-#[must_use]
-pub fn format_human(text: &str) -> String {
-    let Ok(value) = serde_json::from_str::<Value>(text) else { return text.to_owned() };
-    let mut out = String::new();
-    write_value(&mut out, &value, 0);
-    out.trim_end_matches('\n').to_owned()
-}
-
-fn write_value(out: &mut String, value: &Value, indent: usize) {
-    match value {
-        Value::Object(fields) => {
-            for (key, field) in fields {
-                pad(out, indent);
-                out.push_str(&flat(key));
-                if is_scalar(field) {
-                    out.push_str(": ");
-                    out.push_str(&cell(field));
-                    out.push('\n');
-                } else {
-                    out.push_str(":\n");
-                    write_value(out, field, indent + 2);
-                }
-            }
-        }
-        Value::Array(rows) => write_rows(out, rows, indent),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {
-            pad(out, indent);
-            out.push_str(&cell(value));
-            out.push('\n');
-        }
-    }
-}
-
-fn write_rows(out: &mut String, rows: &[Value], indent: usize) {
-    if rows.is_empty() {
-        pad(out, indent);
-        out.push_str("(none)\n");
-        return;
-    }
-    if let Some(columns) = table_columns(rows) {
-        let header: Vec<String> = columns.keys().map(|key| flat(key)).collect();
-        write_line(out, &header, indent);
-        for row in rows {
-            let cells: Vec<String> = columns.keys().map(|key| cell(&row[key.as_str()])).collect();
-            write_line(out, &cells, indent);
-        }
-        return;
-    }
-    for row in rows {
-        pad(out, indent);
-        if is_scalar(row) {
-            out.push_str("- ");
-            out.push_str(&cell(row));
-            out.push('\n');
-        } else {
-            out.push_str("-\n");
-            write_value(out, row, indent + 2);
-        }
-    }
-}
-
-fn table_columns(rows: &[Value]) -> Option<&Map<String, Value>> {
-    let columns = rows.first()?.as_object()?;
-    let fits = |row: &Value| {
-        row.as_object().is_some_and(|fields| {
-            fields.len() == columns.len() && columns.keys().all(|key| fields.get(key).is_some_and(is_scalar))
-        })
-    };
-    rows.iter().all(fits).then_some(columns)
-}
-
-fn write_line(out: &mut String, cells: &[String], indent: usize) {
-    pad(out, indent);
-    out.push_str(&cells.join("\t"));
-    out.push('\n');
-}
-
-fn pad(out: &mut String, indent: usize) {
-    out.extend(std::iter::repeat_n(' ', indent));
-}
-
-fn is_scalar(value: &Value) -> bool {
-    !value.is_object() && !value.is_array()
-}
-
-fn cell(value: &Value) -> String {
-    match value {
-        Value::Null => "-".to_owned(),
-        Value::String(text) => flat(text),
-        Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => value.to_string(),
-    }
-}
-
-fn flat(text: &str) -> String {
-    text.replace(['\t', '\r', '\n'], " ")
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{format_human, present};
-
-    #[test]
-    fn human_output_matches_the_zig_layout() {
-        let projected = r#"{"success":true,"tasks":[{"title":"Search"}],"total":1,"boardId":15,"nextCursor":"32507"}"#;
-        let want = "success: true\ntasks:\n  title\n  Search\ntotal: 1\nboardId: 15\nnextCursor: 32507";
-        assert_eq!(format_human(projected), want);
-        let nested = r#"{"a":[],"b":[1,"x\ty"],"c":[{"d":null,"e":[2]}]}"#;
-        let want = "a:\n  (none)\nb:\n  - 1\n  - x y\nc:\n  -\n    d: -\n    e:\n      - 2";
-        assert_eq!(format_human(nested), want);
-        assert_eq!(format_human("ticket\tstate"), "ticket\tstate");
-    }
+    use super::{is_for_a_person, present};
 
     #[test]
     fn an_unchanged_reply_is_printed_byte_for_byte() {
@@ -136,5 +58,17 @@ mod tests {
         assert_eq!(present("{}".to_owned(), Some(body), false), "{}");
         assert_eq!(present(printed.to_owned(), None, false), printed);
         assert_eq!(present(printed.to_owned(), Some(body), true), "success: true\ntext: résumé");
+    }
+
+    #[test]
+    fn only_a_person_at_a_terminal_gets_readable_text_by_default() {
+        let shows = |is_terminal: bool, name: &'static str, value: &'static str| {
+            is_for_a_person(is_terminal, &move |asked: &str| (asked == name).then(|| value.to_owned()))
+        };
+        assert!(shows(true, "TERM", "xterm-256color") && shows(true, "HYPERTASK_OUTPUT", ""));
+        assert!(!shows(false, "TERM", "xterm-256color"));
+        for (name, value) in [("HYPERTASK_OUTPUT", "json"), ("TERM", "dumb"), ("CLAUDECODE", "1"), ("CODEX_CI", "1")] {
+            assert!(!shows(true, name, value), "{name}");
+        }
     }
 }

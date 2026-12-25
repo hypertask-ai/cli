@@ -26,6 +26,7 @@ pub mod section;
 pub mod skills;
 pub mod task;
 pub mod time;
+pub mod update;
 pub mod user;
 pub mod view;
 pub mod webhook;

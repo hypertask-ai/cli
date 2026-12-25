@@ -45,6 +45,6 @@ Preconditions:
 - `project manifest` accepts the board as `--project <id>` or as a positional id. Naming two different boards in one call is an error, and naming none is an error. Drive the flag form.
 - `task list` without `--project` reads across boards the token can see, which breaks the "same board as the manifest" assertion. Always pass `--project`.
 - A numeric reference is a board index by default. With `--project` set, it means that board's index. Two boards with the same number are different tickets, so assert on the ticket key, never on the index.
-- `task list --human` output is a table and is not stable. Assert on `--json`, or on the default output, which is the same JSON, piped or not.
+- `task list --human` output is a table and is not stable, and a terminal shows that table by default. Assert on `--json`, or on piped output, which is the same JSON. `python3 scripts/human_terminal_test.py "$HYPERTASK_BIN"` proves both modes on a pseudo-terminal; it requires a build with HTPR-10669.
 - A refused write exits 4, the same code as an expired credential. Read the message before concluding the token is dead.
 - Never run this journey with the fleet binary's saved token. The run must name `--token "$HYPERTASK_QA_TOKEN"` explicitly, because a stale saved token on the host would answer instead.

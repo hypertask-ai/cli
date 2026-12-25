@@ -42,6 +42,6 @@ Say in your PR which implementation you covered. A fix in one implementation onl
 
 `project manifest`, `project members`, `project sections`, `project labels`, `project playbook`, and `project instructions` accept the board as `--project <id>` or as the positional id, matching the task commands. Two different boards named in one call is an error, and naming none is an error.
 
-## Known gap
+## Output for people and for programs
 
-The native CLI prints raw JSON for every command. The Node implementation prints readable tables. That is the one thing stopping a human from switching, and it is phase 2 of the retirement plan.
+A terminal gets readable text; a pipe gets the server's exact JSON. The switch is `is_for_a_person` in `rust/crates/ht-cli/src/output.rs`, and `scripts/human_terminal_test.py` proves both sides on a real pseudo-terminal. An agent that runs on a terminal should set `HYPERTASK_OUTPUT=json` or pass `--json`. Lists get their columns from `LISTS` in `output/views.rs`; every other reply uses the general layout.
