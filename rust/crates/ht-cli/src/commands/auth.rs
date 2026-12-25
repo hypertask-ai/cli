@@ -22,7 +22,7 @@ pub struct LoginArgs {
     #[arg(long, value_name = "code", help = "Five-minute agent sign-in code")]
     code: Option<String>,
     #[arg(long, help = "Print the approval link and sign-in guide as text")]
-    human: bool,
+    pub human: bool,
 }
 
 #[derive(Subcommand, Debug)]

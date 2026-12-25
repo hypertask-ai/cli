@@ -14,7 +14,9 @@ hypertask capabilities --json
 
 `hypertask capabilities --check` compares that catalog with the commands the binary accepts, in both directions. It prints `{"ok":true,"drift":[]}`, or lists each difference and exits 1. `cargo test` runs the same check, so a new command, option, alias or argument needs its entry in `src/capabilities.json` before CI passes.
 
-JSON is the default output. Pass `--human` for the minimal human-readable mode.
+A person at a terminal gets aligned tables and plain text. Pipes, scripts and agents get JSON, unchanged. `--json` always prints JSON and `--human` always prints readable text, piped or not. The readable views leave out some fields and cut long titles; use `--json` for everything.
+
+Known coding agents (Claude Code, Codex, Gemini, Antigravity, Cursor, or any tool that sets `AI_AGENT`) get JSON even on a terminal. Set `HYPERTASK_OUTPUT=json` to keep JSON on your own terminal. `raw`, `agent` and `messages` print JSON unless you pass `--human`. Colour appears only on a terminal, and `NO_COLOR=1` or `CLICOLOR=0` turns it off.
 
 `hypertask create-board` is a shorthand for `hypertask project create-board` and accepts the same flags, manifest input, and help.
 
@@ -245,7 +247,7 @@ hypertask logout
 
 `hypertask login --code` signs an agent in with the five-minute code from https://app.hypertask.ai/login/agent. You approve that code in the browser before the agent receives its new board. A copied token still works: obtain a JWT in the Hypertask web app, then pass it to `login --token`. Saved user tokens refresh automatically during their final seven days, including legacy tokens issued before refresh support.
 
-After saving the token, login shows your identity, starting board, and the server's suggested commands to try next (three commands on older servers). Use `hypertask login --token '<jwt>' --human` for a readable guide (JSON is the default). The optional guide waits at most about 1.5 seconds; if the server is unavailable, the token is still saved and login succeeds.
+After saving the token, login shows your identity, starting board, and the server's suggested commands to try next (three commands on older servers). Use `hypertask login --token '<jwt>' --human` for a readable guide (the default in a terminal; JSON when piped). The optional guide waits at most about 1.5 seconds; if the server is unavailable, the token is still saved and login succeeds.
 
 Token lookup supports `--token`, `HT_TOKEN`, `HYPERTASKS_JWT_TOKEN`, and `~/.hypertask/config.json`. API URL lookup supports `--api-url`, `HYPERTASKS_API_URL`, and the saved config.
 
@@ -504,7 +506,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for bug reports, ideas, and our contribut
 
 `hypertask blockers` lists blockers waiting on the authenticated user. It is an alias for `hypertask inbox list --waiting-on me`. Use `--user <me|user-id>` to select a user (`--waiting-on` is also accepted), repeat `--project <id>` to filter boards, and use `--state waiting|answered|no-question` to filter by state.
 
-JSON is returned unchanged by default (or with `--json`). Use `--human` for a compact tab-separated table, including when piped. Question and recommendation text is shortened; links remain complete. Use JSON for full text and all fields.
+JSON is returned unchanged by default (or with `--json`). Use `--human` for a compact tab-separated table when piped; a terminal shows the same rows lined up. Question and recommendation text is shortened; links remain complete. Use JSON for full text and all fields.
 
 ```bash
 hypertask blockers --project 15 --project 16 --state waiting --human
@@ -536,8 +538,11 @@ replace the environment/explicit token if that is how the session authenticates.
 A revoked token cannot recover itself with `token refresh`.
 
 Owners can also open https://app.hypertask.ai/agents to manage the same agent.
-Run `hypertask update` to check the latest published native release and get the
-install command. It checks without sending your login to GitHub.
+Run `hypertask update` to install the latest published release, or
+`hypertask update --check` to only see whether there is one. The download must match
+the release's SHA-256 checksum before it replaces the program, and a failed update
+leaves the old one in place. On Windows it prints the download link instead. Your
+login is never sent to GitHub.
 
 - HTPR-8861 CLI: a revoked login looks fine and gives no next step — native 0.2.54
   verifies status and explains owner recovery.

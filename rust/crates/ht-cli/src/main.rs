@@ -38,6 +38,7 @@ use commands::skills::SkillsCommand;
 use commands::task::TaskCommand;
 use commands::task::list::SearchArgs;
 use commands::time::TimeCommand;
+use commands::update::UpdateArgs;
 use commands::user::UserCommand;
 use commands::view::ViewCommand;
 use commands::webhook::WebhookCommand;
@@ -63,7 +64,7 @@ const FEEDBACK_ABOUT: &str = concat!(
 struct Cli {
     #[arg(long, global = true, help = "Display raw output as JSON")]
     json: bool,
-    #[arg(long, global = true, help = "Print readable text instead of JSON")]
+    #[arg(long, global = true, help = "Print readable text instead of JSON (the default in a terminal)")]
     human: bool,
     #[arg(long, global = true, value_name = "jwt", help = "JWT token (overrides saved token)")]
     token: Option<String>,
@@ -106,7 +107,7 @@ enum Command {
         command: TokenCommand,
     },
     #[command(about = "Update HyperTask CLI to the latest version")]
-    Update,
+    Update(UpdateArgs),
     #[command(
         about = "Get your user context. Pass a ticket to get that ticket's context, same as hypertask task context."
     )]
@@ -295,7 +296,8 @@ fn run(cli: Cli) -> Result<Option<String>, CliError> {
     let flag_token = cli.token.as_deref();
     let is_json_first =
         matches!(cli.command, Command::Feedback(_) | Command::Comment { command: CommentCommand::Add(_) });
-    let human = cli.human && !(cli.json && is_json_first);
+    let is_automatic = !cli.json && !is_for_programs(&cli.command) && output::is_a_person_here();
+    let human = (cli.human || is_automatic) && !(cli.json && is_json_first);
     let printed = match cli.command {
         Command::Version => Ok(format!("hypertask {VERSION}")),
         Command::Completion { shell } => return Ok(Some(completions::script(shell, Cli::command()))),
@@ -305,7 +307,10 @@ fn run(cli: Cli) -> Result<Option<String>, CliError> {
         }
         Command::Help { command: HelpCommand::Features } => meta::features(&api, cli.json),
         Command::Raw(args) => meta::raw(&api, &args).map(|reply| render(&reply)),
-        Command::Login(args) => with_path(|path| auth::login(&Live, &config, path, &args, flag_token)),
+        Command::Login(mut args) => {
+            args.human |= human;
+            with_path(|path| auth::login(&Live, &config, path, &args, flag_token))
+        }
         Command::Logout => with_path(|path| auth::logout(&api, &config, path, flag_token.is_some())),
         Command::Status => with_path(|path| status(&api, &config, path, human)),
         Command::Token { command: TokenCommand::Refresh } => {
@@ -315,7 +320,7 @@ fn run(cli: Cli) -> Result<Option<String>, CliError> {
         Command::Token { command: TokenCommand::SetManagementKey(args) } => {
             with_path(|path| auth::set_management_key(&Config::load(None, None), path, &args))
         }
-        Command::Update => meta::update().map(|reply| render(&reply)),
+        Command::Update(args) => commands::update::run(&args).map(|reply| render(&reply)),
         Command::Context(args) => meta::context(&api, &args).map(|reply| render(&reply)),
         Command::Teams { command: TeamsCommand::List } => meta::teams(&api).map(|reply| render(&reply)),
         Command::Presence(args) => meta::presence(&api, &args).map(|reply| render(&reply)),
@@ -384,8 +389,13 @@ fn manages_token(command: &Command) -> bool {
             | Command::Logout
             | Command::Status
             | Command::Token { .. }
-            | Command::Update
+            | Command::Update(_)
     )
+}
+
+/// Commands whose reply a program reads, so a terminal alone does not turn it into readable text.
+fn is_for_programs(command: &Command) -> bool {
+    matches!(command, Command::Raw(_) | Command::Agent { .. } | Command::Messages { .. })
 }
 
 fn print_line(text: &str) -> io::Result<()> {
