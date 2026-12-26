@@ -1,4 +1,5 @@
 use clap::{Args, Subcommand};
+use ht_api::generated::{CreateKeyRequest, MintTokenRequest, RevokeKeyRequest, RevokeTokenRequest};
 use ht_core::query::encode;
 use ht_core::{Api, CliError, Method, Query};
 use serde_json::{Map, Value, json};
@@ -135,15 +136,19 @@ fn keys(api: &dyn Api, command: &KeysCommand) -> Result<Value, CliError> {
     match command {
         KeysCommand::List => api.get("/mcp/admin/keys"),
         KeysCommand::Create(args) => {
-            let mut body = Map::new();
-            body.insert("name".into(), args.name.clone().into());
-            body.insert("scope".into(), args.scope.as_deref().unwrap_or("management").into());
-            if let Some(days) = &args.expires_in_days {
-                body.insert("expiresInDays".into(), positive_id(days, "expires-in-days")?.into());
-            }
-            api.post("/mcp/admin/keys", Some(&body.into()))
+            let days = args.expires_in_days.as_deref();
+            let request = CreateKeyRequest {
+                name: args.name.clone(),
+                scope: Some(args.scope.clone().unwrap_or_else(|| "management".to_owned())),
+                expires_in_days: days.map(|days| positive_id(days, "expires-in-days")).transpose()?,
+                team_id: None,
+            };
+            api.post("/mcp/admin/keys", Some(&ht_api::body(&request)?))
         }
-        KeysCommand::Revoke(args) => api.call(Method::Delete, "/mcp/admin/keys", Some(&json!({"keyId": args.key}))),
+        KeysCommand::Revoke(args) => {
+            let request = RevokeKeyRequest { key_id: args.key.clone() };
+            api.call(Method::Delete, "/mcp/admin/keys", Some(&ht_api::body(&request)?))
+        }
     }
 }
 
@@ -180,15 +185,16 @@ fn tokens(api: &dyn Api, command: &TokensCommand) -> Result<Value, CliError> {
     match command {
         TokensCommand::Mint(args) => {
             let days = positive_id(args.expires_in_days.as_deref().unwrap_or("30"), "expires-in-days")?;
-            api.post("/mcp/admin/tokens", Some(&json!({"expires_in_days": days})))
+            let request = MintTokenRequest { expires_in_days: Some(days) };
+            api.post("/mcp/admin/tokens", Some(&ht_api::body(&request)?))
         }
         TokensCommand::Revoke(args) => {
-            let body = match (&args.account_token, args.all) {
-                (None, true) => json!({"revoke_all": true}),
-                (Some(token), false) => json!({"token": token}),
+            let request = match (&args.account_token, args.all) {
+                (None, true) => RevokeTokenRequest { token: None, revoke_all: Some(true) },
+                (Some(token), false) => RevokeTokenRequest { token: Some(token.clone()), revoke_all: None },
                 _ => return Err(usage("name one account token with --account-token <jwt>, or pass --all")),
             };
-            api.call(Method::Delete, "/mcp/admin/tokens", Some(&body))
+            api.call(Method::Delete, "/mcp/admin/tokens", Some(&ht_api::body(&request)?))
         }
     }
 }

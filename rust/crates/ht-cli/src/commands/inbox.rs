@@ -1,4 +1,5 @@
 use clap::{Args, Subcommand};
+use ht_api::generated::NotificationIdsRequest;
 use ht_core::{Api, CliError, Query};
 use serde_json::{Map, Value, json};
 
@@ -54,8 +55,9 @@ pub fn run(api: &dyn Api, command: &InboxCommand, json: bool) -> Result<String, 
 }
 
 fn archive(api: &dyn Api, route: &str, args: &NotificationIds) -> Result<String, CliError> {
-    let ids = args.ids.iter().map(|id| integer(id, "ids")).collect::<Result<Vec<_>, _>>()?;
-    api.post(route, Some(&json!({"notification_ids": ids}))).map(|reply| render(&reply))
+    let notification_ids = args.ids.iter().map(|id| integer(id, "ids")).collect::<Result<Vec<_>, _>>()?;
+    let request = NotificationIdsRequest { notification_ids };
+    api.post(route, Some(&ht_api::body(&request)?)).map(|reply| render(&reply))
 }
 
 struct Inbox<'a> {

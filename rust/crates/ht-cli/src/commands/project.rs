@@ -2,7 +2,7 @@
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
-use ht_api::generated::ListProjectsQuery;
+use ht_api::generated::{ListProjectsQuery, UpdateInstructionsRequest, UpdateProjectRequest};
 use ht_core::query::encode;
 use ht_core::{Api, CliError};
 use serde_json::{Map, Value, json};
@@ -156,7 +156,8 @@ pub fn run(api: &dyn Api, command: ProjectCommand) -> Result<Value, CliError> {
         ProjectCommand::List { offset, list } => api.get(&list_path(offset.as_deref(), &list)?),
         ProjectCommand::Show { id } => show(api, &id),
         ProjectCommand::Update { id, title } => {
-            api.patch(&format!("/mcp/projects/{}", board(&id)?.get()), &json!({"title": title}))
+            let path = format!("/mcp/projects/{}", board(&id)?.get());
+            api.patch(&path, &ht_api::body(&UpdateProjectRequest { title })?)
         }
         ProjectCommand::Manifest(board) => api.get(&resource(&board, "manifest")?),
         ProjectCommand::Members(board) => api.get(&resource(&board, "members")?),
@@ -171,7 +172,10 @@ pub fn run(api: &dyn Api, command: ProjectCommand) -> Result<Value, CliError> {
         ProjectCommand::Instructions { board, text, model } => {
             let path = resource(&board, "instructions")?;
             match text {
-                Some(text) => api.put(&path, &instructions_body(text, model)),
+                Some(text) => {
+                    let request = UpdateInstructionsRequest { custom_instruction: text, model_selected: model };
+                    api.put(&path, &ht_api::body(&request)?)
+                }
                 None => api.get(&path),
             }
         }
@@ -281,15 +285,6 @@ fn playbook_body(args: &PlaybookArgs) -> Result<Option<Value>, CliError> {
         body.insert("notes".into(), notes.clone().into());
     }
     Ok(Some(body.into()))
-}
-
-fn instructions_body(text: String, model: Option<String>) -> Value {
-    let mut body = Map::new();
-    body.insert("custom_instruction".into(), text.into());
-    if let Some(model) = model {
-        body.insert("model_selected".into(), model.into());
-    }
-    body.into()
 }
 
 /// A numeric `--user` is a user id; anything else (email, agent UUID) is sent as text.
