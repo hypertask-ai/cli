@@ -1403,11 +1403,38 @@
           "agents.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "display_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "project_ids": {
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "read",
+                      "write",
+                      "admin"
+                    ]
+                  }
+                },
+                "required": [
+                  "display_name"
+                ]
               }
             }
           }
@@ -1514,11 +1541,20 @@
           "agents.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "agent_id": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "agent_id"
+                ]
               }
             }
           }
@@ -1570,11 +1606,20 @@
           "agents.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "agent_id": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "agent_id"
+                ]
               }
             }
           }
@@ -1958,7 +2003,20 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "sequence": {},
+                  "worker_id": {},
+                  "runtime": {},
+                  "model": {},
+                  "scope_label": {},
+                  "cadence_seconds": {},
+                  "last_progress_at": {},
+                  "queue": {},
+                  "processed_tickets": {},
+                  "source_sections": {}
+                },
+                "additionalProperties": {}
               }
             }
           }
@@ -2809,7 +2867,54 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "task_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "ticket_number": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 50,
+                    "pattern": "^[a-zA-Z0-9_-]+$"
+                  },
+                  "unique_index": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "project_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "intent": {
+                    "description": "assign: idempotent add \u2014 assigns if not already assigned; if already assigned, no-op. unassign: remove this user from assignees.",
+                    "type": "string",
+                    "enum": [
+                      "assign",
+                      "unassign"
+                    ]
+                  },
+                  "user_id": {
+                    "description": "User ID to assign or unassign (use intent: unassign to remove).",
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "agent_id": {
+                    "description": "Agent owner only: assign or unassign one of your own agents to the task, no user_id needed. Mirrors the REST agent_id field.",
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "assign_self": {
+                    "description": "Agent token only: assign the calling agent to the task, no user_id needed. Mirrors the REST assign_self flag.",
+                    "type": "boolean"
+                  }
+                }
               }
             }
           }
@@ -2934,7 +3039,9 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
               }
             }
           }
@@ -3211,7 +3318,18 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "replyToMessageId": {
+                    "type": "string"
+                  },
+                  "ticketNumber": {
+                    "type": "string"
+                  }
+                }
               }
             }
           }
@@ -3317,11 +3435,25 @@
           "agents.chat"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8000
+                  },
+                  "replyToMessageId": {
+                    "type": "string"
+                  },
+                  "proposal": {}
+                },
+                "required": [
+                  "text"
+                ]
               }
             }
           }
@@ -4362,11 +4494,58 @@
           "boards.structure"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "project_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "name": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "Number",
+                      "Text",
+                      "Select",
+                      "Date"
+                    ]
+                  },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "\\S"
+                        },
+                        "label": {
+                          "type": "string",
+                          "pattern": "\\S"
+                        },
+                        "color": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "label"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "project_id",
+                  "name"
+                ]
               }
             }
           }
@@ -4804,11 +4983,79 @@
           "decisions.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "task_id": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "ticket_number": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "project_id": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "unique_index": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "question": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "options": {
+                    "description": "Distinct choices for the human. Required for create.",
+                    "minItems": 2,
+                    "maxItems": 10,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 200
+                    }
+                  }
+                },
+                "required": [
+                  "question",
+                  "options"
+                ]
               }
             }
           }
@@ -5072,11 +5319,33 @@
           "decisions.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "answer",
+                      "cancel"
+                    ]
+                  },
+                  "selected_option": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "note": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "action"
+                ]
               }
             }
           }
@@ -5304,11 +5573,48 @@
           "drafts.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "draft_type": {
+                    "type": "string",
+                    "enum": [
+                      "comment",
+                      "description"
+                    ]
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "task_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "ticket_number": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 50,
+                    "pattern": "^[a-zA-Z0-9_-]+$"
+                  },
+                  "unique_index": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "project_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "draft_type",
+                  "text"
+                ]
               }
             }
           }
@@ -5414,11 +5720,19 @@
           "drafts.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "text"
+                ]
               }
             }
           }
@@ -5759,11 +6073,79 @@
           "feedback.report"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "surface": {
+                    "type": "string",
+                    "enum": [
+                      "mcp",
+                      "cli",
+                      "api",
+                      "agent"
+                    ]
+                  },
+                  "kind": {
+                    "description": "What the reporter saw: bug, friction, missing or idea. Our own team's agents only; kept on the ticket.",
+                    "type": "string",
+                    "enum": [
+                      "bug",
+                      "friction",
+                      "missing",
+                      "idea"
+                    ]
+                  },
+                  "client": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$"
+                  },
+                  "tool": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9_.:\\/-]{1,80}$"
+                  },
+                  "status": {
+                    "type": "integer",
+                    "minimum": 100,
+                    "maximum": 599
+                  },
+                  "errorCode": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$"
+                  },
+                  "category": {
+                    "default": "other",
+                    "description": "Structured failure category; defaults to other.",
+                    "type": "string",
+                    "enum": [
+                      "call_failed",
+                      "empty_result",
+                      "unexpected_result",
+                      "auth_failed",
+                      "slow",
+                      "user_reported_broken",
+                      "other"
+                    ]
+                  },
+                  "error": {
+                    "description": "Accepted for compatibility. Free text is never stored.",
+                    "type": "string",
+                    "maxLength": 5000
+                  },
+                  "note": {
+                    "description": "A short plain note. Kept, cleaned first, only for our own team's agents; never stored for customer agents.",
+                    "type": "string",
+                    "maxLength": 5000
+                  }
+                },
+                "required": [
+                  "surface"
+                ],
+                "additionalProperties": false
               }
             }
           }
@@ -6587,11 +6969,25 @@
           "inbox.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "notification_ids": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  }
+                },
+                "required": [
+                  "notification_ids"
+                ]
               }
             }
           }
@@ -6799,7 +7195,37 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100
+                      }
+                    ]
+                  },
+                  "page_id": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100
+                      }
+                    ]
+                  }
+                }
               }
             }
           }
@@ -7157,11 +7583,50 @@
           "pages.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "version_id": {
+                    "description": "Required when action is restore.",
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "id": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100
+                      }
+                    ]
+                  },
+                  "page_id": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "version_id"
+                ]
               }
             }
           }
@@ -7775,11 +8240,28 @@
           "boards.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "project_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "Archive",
+                      "Normal"
+                    ]
+                  }
+                },
+                "required": [
+                  "project_id"
+                ]
               }
             }
           }
@@ -8363,11 +8845,19 @@
           "boards.structure"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
               }
             }
           }
@@ -8567,11 +9057,30 @@
           "boards.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "userToAdd": {
+                    "description": "Required when action is invite_member.",
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "userToAdd"
+                ]
               }
             }
           }
@@ -8681,7 +9190,25 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "definition_of_done": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 500
+                    }
+                  },
+                  "working_rules": {
+                    "type": "string",
+                    "maxLength": 5000
+                  },
+                  "notes": {
+                    "type": "string",
+                    "maxLength": 5000
+                  }
+                }
               }
             }
           }
@@ -8965,11 +9492,24 @@
           "boards.structure"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "after_section_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "title"
+                ]
               }
             }
           }
@@ -9059,7 +9599,49 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "description": "Column title. Required for create. Optional for update (rename).",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "move_after_section_id": {
+                    "description": "For update: move column to appear after this section ID.",
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "is_done": {
+                    "description": "For update: tickets here are finished for reports, Inbox Zero and blocking. null clears the flag and guesses from the column name.",
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "auto_assign": {
+                    "description": "For update: numeric user ID or agent UUID to auto-assign tickets entering this column. null clears the rule.",
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
               }
             }
           }
@@ -9160,11 +9742,44 @@
           }
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "project_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "slug": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "body_html": {
+                    "type": "string",
+                    "maxLength": 500000
+                  },
+                  "description": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "project_id",
+                  "slug",
+                  "title",
+                  "body_html"
+                ]
               }
             }
           }
@@ -9216,11 +9831,25 @@
           "reports.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "project_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "slug": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "project_id",
+                  "slug"
+                ]
               }
             }
           }
@@ -9541,11 +10170,28 @@
           "reports.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "project_id": {
+                    "type": [
+                      "number",
+                      "string"
+                    ]
+                  },
+                  "range": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "project_id"
+                ]
               }
             }
           }
@@ -9618,11 +10264,42 @@
           "reports.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "project_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "slug": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "description": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "body_html": {
+                    "type": "string",
+                    "maxLength": 500000
+                  }
+                },
+                "required": [
+                  "project_id",
+                  "slug"
+                ]
               }
             }
           }
@@ -10972,11 +11649,86 @@
           "tasks.assignment"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "task_id": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "ticket_number": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 50,
+                    "pattern": "^[a-zA-Z0-9_-]+$"
+                  },
+                  "unique_index": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "project_id": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "comment_id": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "files": {
+                    "minItems": 1,
+                    "maxItems": 10,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "filename": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255
+                        },
+                        "content_type": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128
+                        },
+                        "data": {
+                          "description": "Base64-encoded raw file bytes (not data URLs)",
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 4259840
+                        },
+                        "url": {
+                          "description": "HTTP(S) URL of the file; backend may fetch and store",
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 4096
+                        }
+                      },
+                      "required": [
+                        "filename",
+                        "content_type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "inline_images": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "files"
+                ]
               }
             }
           }
@@ -11076,7 +11828,20 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "op": {},
+                  "task_ids": {},
+                  "ticket_numbers": {},
+                  "identifiers": {},
+                  "project_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "updates": {}
+                },
+                "additionalProperties": {}
               }
             }
           }
@@ -11584,11 +12349,41 @@
           "tasks.context"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "version_id": {
+                    "description": "Required when action is restore.",
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "task_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "ticket_number": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "unique_index": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "project_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "version_id"
+                ]
               }
             }
           }
@@ -11729,7 +12524,25 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "task_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "ticket_number": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "project_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "reason": {},
+                  "attempts_summary": {}
+                }
               }
             }
           }
@@ -12015,11 +12828,34 @@
           "tasks.queue"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "task_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "ttl_seconds": {
+                    "type": "number"
+                  },
+                  "lease_token": {},
+                  "require_assignment": {
+                    "type": "boolean"
+                  },
+                  "require_unassigned": {
+                    "type": "boolean"
+                  },
+                  "require_no_agent_assignment": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "task_id"
+                ]
               }
             }
           }
@@ -12071,11 +12907,25 @@
           "tasks.queue"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "task_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "ttl_seconds": {
+                    "type": "number"
+                  },
+                  "lease_token": {}
+                },
+                "required": [
+                  "task_id"
+                ]
               }
             }
           }
@@ -12127,11 +12977,22 @@
           "tasks.queue"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "task_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "lease_token": {}
+                },
+                "required": [
+                  "task_id"
+                ]
               }
             }
           }
@@ -12540,7 +13401,40 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "task_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "ticket_number": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 50,
+                    "pattern": "^[a-zA-Z0-9_-]+$"
+                  },
+                  "unique_index": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "project_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                }
               }
             }
           }
@@ -12675,11 +13569,68 @@
           "tasks.relations"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "relation_type": {
+                    "description": "Required when action is link.",
+                    "type": "string",
+                    "enum": [
+                      "RelatedTo",
+                      "BlockedBy",
+                      "BlockedTo"
+                    ]
+                  },
+                  "source_task_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "source_ticket_number": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "source_unique_index": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "source_project_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "target_task_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "target_ticket_number": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "target_unique_index": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "target_project_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "project_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "relation_type"
+                ]
               }
             }
           }
@@ -13875,11 +14826,126 @@
           }
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "New board title"
+                  },
+                  "sections": {
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": [
+                        "title"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "description": "Workflow columns left to right: intake \u2192 committed \u2192 building \u2192 verify \u2192 done. Use domain-specific titles, not phases, unless the user asked for a phased roadmap."
+                  },
+                  "description": {
+                    "description": "Optional board description (HTML if product requires)",
+                    "type": "string"
+                  },
+                  "labels": {
+                    "description": "Area, component or risk (e.g. Frontend, Security); workflow state belongs in sections.",
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
+                        },
+                        "color": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "tasks": {
+                    "description": "Starter tasks, often 100\u2013250+ for large sources. Each needs exactly one of section_index or section_title, plus priority and estimate unless the user opted out. Leave Shipped empty unless work is done. The list is flat; add subtasks later with create_task and parent_task_id.",
+                    "maxItems": 500,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 500
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "section_index": {
+                          "description": "0-based index into sections[]. New work belongs in early columns unless sources say it is active.",
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "section_title": {
+                          "description": "Must match one sections[].title exactly. Use for placement by workflow state, not theme.",
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "label_names": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "priority": {
+                          "description": "Always set when generating a board: 0=None, 1=Urgent, 2=High, 3=Medium, 4=Low.",
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 4
+                        },
+                        "estimate": {
+                          "description": "Relative size: 0 = no size, 2 = XS \u2026 6 = XL. Omit if the user declined estimates.",
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "due_date": {
+                          "description": "ISO 8601 date when source material implies a milestone or deadline.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "title"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "title",
+                  "sections"
+                ]
               }
             }
           }
@@ -13987,11 +15053,45 @@
           "time.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "task": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "task id, unique index, or ticket id"
+                  },
+                  "minutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1440
+                  },
+                  "date": {
+                    "description": "logged day in YYYY-MM-DD format; omitted means today",
+                    "type": "string"
+                  },
+                  "note": {
+                    "description": "log note; trimmed to 500 characters",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "timezone_offset_minutes": {
+                    "description": "minutes west of UTC for local noon on date (JavaScript getTimezoneOffset)",
+                    "type": "integer",
+                    "minimum": -840,
+                    "maximum": 840
+                  }
+                },
+                "required": [
+                  "task",
+                  "minutes"
+                ],
+                "additionalProperties": {}
               }
             }
           }
@@ -14112,11 +15212,22 @@
           "time.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "task": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "task id, unique index, or ticket id"
+                  }
+                },
+                "required": [
+                  "task"
+                ],
+                "additionalProperties": {}
               }
             }
           }
@@ -14455,11 +15566,22 @@
           "time.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "task": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "task id, unique index, or ticket id"
+                  }
+                },
+                "required": [
+                  "task"
+                ],
+                "additionalProperties": {}
               }
             }
           }
@@ -14701,11 +15823,22 @@
           "time.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "task": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "task id, unique index, or ticket id"
+                  }
+                },
+                "required": [
+                  "task"
+                ],
+                "additionalProperties": {}
               }
             }
           }
@@ -14826,11 +15959,22 @@
           "time.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "task": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "task id, unique index, or ticket id"
+                  }
+                },
+                "required": [
+                  "task"
+                ],
+                "additionalProperties": {}
               }
             }
           }
@@ -14986,11 +16130,22 @@
           "time.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "task": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "task id, unique index, or ticket id"
+                  }
+                },
+                "required": [
+                  "task"
+                ],
+                "additionalProperties": {}
               }
             }
           }
@@ -16503,11 +17658,127 @@
           "webhooks.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "agent_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Use self with agent credentials, or an owned agent UUID with human credentials."
+                      },
+                      "action": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "configure",
+                              "test",
+                              "replay",
+                              "rotate"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "rotate_secret": {},
+                      "url": {
+                        "type": "string",
+                        "maxLength": 2000,
+                        "format": "uri"
+                      },
+                      "project_id": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "events": {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "comment.mention",
+                            "task.assigned",
+                            "task.unassigned",
+                            "comment.created",
+                            "task.updated",
+                            "task.created",
+                            "chat.message",
+                            "comment.reaction",
+                            "run.created",
+                            "run.prompted",
+                            "run.stopped"
+                          ]
+                        }
+                      },
+                      "active": {
+                        "type": "boolean"
+                      },
+                      "delivery_id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "auth_header_name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "auth_header_value": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      },
+                      "bearer_secret": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1990
+                      },
+                      "clear_auth_header": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "agent_id"
+                    ],
+                    "additionalProperties": {}
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "project_id": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "url": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      },
+                      "events": {}
+                    },
+                    "required": [
+                      "project_id",
+                      "url"
+                    ],
+                    "additionalProperties": {}
+                  }
+                ]
               }
             }
           }
