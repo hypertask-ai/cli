@@ -185,7 +185,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "ht-api"
-version = "0.2.75"
+version = "0.2.76"
 dependencies = [
  "ht-core",
  "serde",
@@ -194,7 +194,7 @@ dependencies = [
 
 [[package]]
 name = "ht-cli"
-version = "0.2.75"
+version = "0.2.76"
 dependencies = [
  "base64",
  "clap",
@@ -207,7 +207,7 @@ dependencies = [
 
 [[package]]
 name = "ht-core"
-version = "0.2.75"
+version = "0.2.76"
 dependencies = [
  "miniz_oxide",
  "serde",
