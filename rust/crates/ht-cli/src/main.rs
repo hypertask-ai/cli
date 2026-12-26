@@ -263,7 +263,9 @@ fn main() -> ExitCode {
         Err(error) => return fail(&discovery::invalid_input(&error), json, false),
     };
     let flags = (cli.token.clone(), cli.api_url.clone());
-    let human = !json && is_human(&cli);
+    let is_json_first =
+        matches!(cli.command, Command::Feedback(_) | Command::Comment { command: CommentCommand::Add(_) });
+    let human = is_human(&cli) && !(cli.json && is_json_first);
     let reportable = !matches!(cli.command, Command::Login(_) | Command::Status);
     match run(cli) {
         Ok(output) => {
