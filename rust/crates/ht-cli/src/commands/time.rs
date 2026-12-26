@@ -309,10 +309,10 @@ mod tests {
         assert_eq!(plan(&report, 30).unwrap(), Correction::Delete(119));
         assert_eq!(plan(&report, 31).unwrap_err().exit_code(), 2);
         let running = json!({"entries": [{"id": 120, "seconds": 60, "endedAt": null}, {"id": 1, "seconds": 60}]});
-        assert!(plan(&running, 1).unwrap_err().to_string().contains("no completed time entry"));
+        assert!(plan(&running, 1).unwrap_err().message().contains("no completed time entry"));
         let ragged = json!({"entries": [{"id": 119, "seconds": 90, "endedAt": "t"}]});
-        assert!(plan(&ragged, 1).unwrap_err().to_string().contains("whole number of minutes"));
-        assert!(plan(&json!({"entries": {}}), 1).unwrap_err().to_string().contains("usable completed entry"));
+        assert!(plan(&ragged, 1).unwrap_err().message().contains("whole number of minutes"));
+        assert!(plan(&json!({"entries": {}}), 1).unwrap_err().message().contains("usable completed entry"));
     }
 
     #[test]
