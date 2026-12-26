@@ -193,10 +193,10 @@ def token_refresh_still_saves_a_user_credential(api_url: str) -> None:
 
 
 def main() -> None:
-    assert_failure(run("not-a-command"), 1, "valid commands:")
+    assert_failure(run("not-a-command"), 2, "valid commands:")
     # A wrong command is answered as a command even when a flag follows it (HTPR-8379).
-    assert_failure(run("not-a-command", "--bogus"), 1, "unknown command: not-a-command", "valid commands:")
-    assert_failure(run("task", "view-hint", "HTPR-1", "--project", "15"), 1, "unknown command: view-hint")
+    assert_failure(run("not-a-command", "--bogus"), 2, "unknown command: not-a-command", "valid commands:")
+    assert_failure(run("task", "view-hint", "HTPR-1", "--project", "15"), 2, "unknown command: view-hint")
     assert_failure(run("task", "list", "--project", "15", "--bogus"), 2, "unknown option: --bogus")
     assert_failure(run("task"), 2, "valid commands:")
     assert_failure(run("status", "ignored"), 2, "unexpected argument: ignored", "accepted arguments: (none)")
@@ -274,19 +274,19 @@ def main() -> None:
         assert json.loads(comments.stdout)["comments"] == [{"id": 7546}], comments.stdout
 
         success_false = run("task", "get", "HTPR-1", api_url=api_url)
-        assert_failure(success_false, 4, "task read did not run")
+        assert_failure(success_false, 7, "task read did not run")
 
         token_refresh_failure = run("token", "refresh", api_url=api_url)
-        assert_failure(token_refresh_failure, 4, "token refresh did not run")
+        assert_failure(token_refresh_failure, 7, "token refresh did not run")
 
         manual_fetch_failure = run("comment", "list", "HTPR-1", api_url=api_url)
-        assert_failure(manual_fetch_failure, 4, "comment read did not run")
+        assert_failure(manual_fetch_failure, 7, "comment read did not run")
 
         field_lookup_failure = run(
             "fields", "delete", "--project", "15", "--name", "Missing",
             api_url=api_url,
         )
-        assert_failure(field_lookup_failure, 4, "custom field lookup did not run")
+        assert_failure(field_lookup_failure, 7, "custom field lookup did not run")
 
         with_labels = run(
             "task", "create", "--project", "5156", "--section", "Backlog", "--title", "x", "--labels", "Infra",

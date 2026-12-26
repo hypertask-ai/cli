@@ -1,3 +1,4 @@
+use std::io::{self, Write};
 use std::time::Duration;
 
 use ht_core::http::{deliver_within, last_status};
@@ -7,6 +8,22 @@ use serde_json::json;
 use crate::discovery;
 
 const DEADLINE: Duration = Duration::from_millis(1500);
+
+pub fn catch_crashes(words: &[String], json: bool) {
+    let error = crash(discovery::command_path(words).as_deref());
+    std::panic::set_hook(Box::new(move |_| {
+        if let Some(text) = error.render(json) {
+            writeln!(io::stdout(), "{text}").ok();
+        }
+        writeln!(io::stderr(), "{}", error.report()).ok();
+        std::process::exit(error.exit_code().into());
+    }));
+}
+
+fn crash(command: Option<&str>) -> CliError {
+    let command = command.unwrap_or("unknown");
+    CliError::Unexpected(format!("the CLI crashed (command: {command}, version: {})", env!("CARGO_PKG_VERSION")))
+}
 
 /// Tells the server which command failed and how, best effort: no arguments, no content, one try.
 pub fn send(words: &[String], config: &Config, error: &CliError) {
@@ -47,7 +64,18 @@ fn system() -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::is_opt_out;
+    use super::{crash, is_opt_out};
+    use crate::discovery::command_path;
+
+    #[test]
+    fn a_crash_names_only_the_command_and_the_version() {
+        let words = ["--token", "SECRET", "task", "create", "--title", "PRIVATE"].map(str::to_owned);
+        let error = crash(command_path(&words).as_deref());
+        let version = env!("CARGO_PKG_VERSION");
+        let want = format!("the CLI crashed (command: task create, version: {version})");
+        assert_eq!((error.message(), error.exit_code()), (want.as_str(), 1));
+        assert!(crash(None).message().contains("command: unknown,"));
+    }
 
     #[test]
     fn any_value_but_zero_opts_out() {

@@ -47,6 +47,11 @@ pub fn access_denied(status: u16, body: &str) -> bool {
         })
 }
 
+pub fn not_a_member(status: u16, project: &BoardId) -> CliError {
+    let message = format!("this token is not a member of project {project}");
+    if status == 404 { CliError::NotFound(message) } else { CliError::Permission(message) }
+}
+
 /// A section id as given, or the id of the column whose title matches case-insensitively.
 pub fn section_id(api: &dyn Api, board: &BoardId, value: &str) -> Result<u64, CliError> {
     if is_numeric(value) {
@@ -54,7 +59,7 @@ pub fn section_id(api: &dyn Api, board: &BoardId, value: &str) -> Result<u64, Cl
     }
     let (status, body) = api.request(Method::Get, &format!("/mcp/projects/{}/sections", board.get()), None)?;
     if access_denied(status, &body) {
-        return Err(CliError::NotFound(format!("this token is not a member of project {}", board.get())));
+        return Err(not_a_member(status, board));
     }
     let reply = decode(status, &body)?;
     let sections = reply["sections"].as_array().ok_or_else(|| invalid_response("sections"))?;
@@ -346,14 +351,18 @@ mod tests {
         let api = FakeApi::new(&[(200, sections), (200, sections), (403, "{}")]);
         assert_eq!(section_id(&api, &board, "done").unwrap(), 9);
         let missing = section_id(&api, &board, "QA").unwrap_err();
-        assert!(missing.render(false).contains("sections on this board: Doing, Done"), "{missing:?}");
+        assert!(missing.message().contains("sections on this board: Doing, Done"), "{missing:?}");
         let want = concat!(
             "section not found: QA\nsections on this board: Doing (in-progress), Done (done)\n",
             "Next: pick a column from the list above; ",
             "boards without QA use their review column (for example AI Review)."
         );
-        assert_eq!((missing.report().as_str(), missing.stdout(), missing.process_code()), (want, None, 4));
-        assert_eq!(section_id(&api, &board, "Doing").unwrap_err().exit_code(), 4);
+        assert_eq!((missing.report().as_str(), missing.stdout(), missing.exit_code()), (want, None, 4));
+        assert_eq!(section_id(&api, &board, "Doing").unwrap_err().exit_code(), 5);
+        let hidden = FakeApi::new(&[(404, r#"{"success":false,"error":"Project not found or access denied"}"#)]);
+        let error = section_id(&hidden, &board, "Doing").unwrap_err();
+        assert_eq!(error.exit_code(), 4);
+        assert!(error.report().ends_with("Next: ask the project owner to add it."), "{error:?}");
         assert_eq!(section_id(&api, &board, "12").unwrap(), 12);
         assert_eq!(api.lines(), ["GET /mcp/projects/15/sections"; 3]);
     }

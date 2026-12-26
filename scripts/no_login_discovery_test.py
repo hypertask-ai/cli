@@ -54,7 +54,7 @@ def main():
                 assert json.loads(result.stdout)["urlFormats"] == EXPECTED_URL_FORMATS
             passed += 1
         status = run(binary, home, "task", "list")
-        assert status.returncode == 2, status.returncode
+        assert status.returncode == 10, status.returncode
         assert URL in status.stderr, status.stderr
         passed += 1
         passed += test_completion(binary, home)

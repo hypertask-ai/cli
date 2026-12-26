@@ -1,8 +1,9 @@
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::Method;
+use crate::{CliError, Method, error};
 
-const REFUSAL: &str = "hypertask: helpers never write to the board; report to your runner";
+const REFUSAL: &str = "helpers never write to the board; report to your runner";
 const PROMPT_FLAGS: [&str; 3] = ["-p", "--prompt", "--print"];
 /// POST routes that change no board: text generation, and credential refresh and pickup.
 const HARMLESS_POSTS: [&str; 5] =
@@ -23,8 +24,12 @@ pub fn is_helper() -> bool {
 /// error value could be swallowed.
 pub fn check(method: Method, path: &str) {
     if !is_harmless(method, path) && is_helper() {
-        eprintln!("{REFUSAL}");
-        std::process::exit(3);
+        let refusal = CliError::Refused(REFUSAL.to_owned());
+        if let Some(text) = refusal.render(error::json_requested()) {
+            writeln!(std::io::stdout(), "{text}").ok();
+        }
+        eprintln!("hypertask: {REFUSAL}");
+        std::process::exit(refusal.exit_code().into());
     }
 }
 

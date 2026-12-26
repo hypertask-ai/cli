@@ -130,10 +130,15 @@ def test_headless_login(binary):
                         assert "Signed in as agent@example.test" in remaining, remaining
                     assert poll_times[1] - poll_times[0] >= 0.9, poll_times
                 else:
-                    assert process.returncode == 4, (process.returncode, stderr)
+                    assert process.returncode == 10, (process.returncode, stderr)
                     assert ("declined" if outcome == "denied" else "expired") in stderr, stderr
                     assert config_path.read_text() == old_config, "failed login changed saved credentials"
-                    assert not remaining and len(polls) == 1, (remaining, polls)
+                    assert len(polls) == 1, polls
+                    if mode == "json":
+                        failure = json.loads(remaining)
+                        assert (failure["success"], failure["kind"], failure["exitCode"]) == (False, "auth", 10), failure
+                    else:
+                        assert not remaining, remaining
                 passed += 1
         finally:
             server.shutdown()

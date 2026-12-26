@@ -102,7 +102,7 @@ def main():
                 return result, reports, elapsed
 
             baseline, reports, _ = run(opt_out="1")
-            assert baseline.returncode == 4 and not reports
+            assert baseline.returncode == 7 and not reports
             for value in (None, "", "0"):
                 result, reports, _ = run(opt_out=value)
                 assert (result.returncode, result.stdout, result.stderr) == (baseline.returncode, baseline.stdout, baseline.stderr)
@@ -117,7 +117,7 @@ def main():
                 assert all(value not in raw.decode() for value in (PRIVATE, "12345", "test-token"))
             for value in ("1", "true", "false", "anything"):
                 result, reports, _ = run(opt_out=value)
-                assert not reports and result.returncode == 4
+                assert not reports and result.returncode == 7
             for status in (400, 401, 403, 404, 409, 422, 429):
                 Handler.status = status
                 result, reports, _ = run()
@@ -149,12 +149,12 @@ def main():
             result, reports, _ = run("feedback", PRIVATE)
             assert result.returncode != 0 and not reports
             result, reports, _ = run(token=None)
-            assert result.returncode == 2 and not reports and not Handler.requests
+            assert result.returncode == 10 and not reports and not Handler.requests
             for args in (("task", "create", "--project", "bad", "--title", PRIVATE), ("unknown-private-command",), ("fields", "create", "--project", "1", "--name", "test", "--options", "not JSON")):
                 result, reports, _ = run(*args)
                 assert result.returncode != 0 and not reports and not Handler.requests
             result, reports, _ = run("raw", "GET", "/fixture", helper=True)
-            assert result.returncode == 4 and not reports
+            assert result.returncode == 7 and not reports
             Handler.requests = []
             read_end, write_end = os.pipe()
             os.close(read_end)
@@ -168,12 +168,12 @@ def main():
             cfg.parent.mkdir()
             cfg.write_text(json.dumps({"token": "saved-test-token", "apiUrl": base, "error_reports": False}))
             result, reports, _ = run(token=None)
-            assert result.returncode == 4 and not reports
+            assert result.returncode == 7 and not reports
             result, reports, _ = run("login", token="replacement-test-token")
             assert result.returncode == 0 and not reports
             assert json.loads(cfg.read_text())["error_reports"] is False
             result, reports, _ = run(token=None, opt_out="0")
-            assert result.returncode == 4 and not reports
+            assert result.returncode == 7 and not reports
             help_result, _, _ = run("--help")
             assert "command name and error type only, no task content" in help_result.stdout
             assert "HYPERTASK_NO_ERROR_REPORTS=1" in help_result.stdout and "error_reports=false" in help_result.stdout

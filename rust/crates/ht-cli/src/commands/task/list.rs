@@ -257,7 +257,7 @@ mod tests {
         for unusable in ["", " \r\n\t", r#"{"success":true,"tasks":["#] {
             let (result, _) = run(&["list", "--project", "15"], &[(200, unusable)]);
             let error = result.unwrap_err();
-            assert_eq!((error.process_code(), error.stdout()), (4, None), "{unusable:?}");
+            assert_eq!((error.exit_code(), error.stdout()), (7, None), "{unusable:?}");
             assert!(error.report().contains("response the CLI could not use"), "{error:?}");
         }
         for renamed in ["{}", r#"{"items":[]}"#, r#"{"tasks":[{"taskId":1}]}"#] {

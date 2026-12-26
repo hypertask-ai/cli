@@ -144,7 +144,7 @@ mod tests {
         let (_, odd) = run(&["hypertask", "context"], &[(200, "[]"), (200, "[]")]);
         assert_eq!(odd.unwrap_err().exit_code(), 7);
         let (_, boardless) = run(&["hypertask", "context"], &[(200, user), (200, "{}")]);
-        assert_eq!(boardless.unwrap_err().process_code(), 4);
+        assert_eq!(boardless.unwrap_err().exit_code(), 7);
         let found = r#"{"success":true,"tasks":[{"id":38870,"projectId":15,"ticketNumber":"HTPR-8409"}]}"#;
         let (api, result) = run(&["hypertask", "context", "HTPR-8409", "--summary"], &[(200, found)]);
         result.unwrap();
@@ -168,7 +168,7 @@ mod tests {
         let text = super::features(&FakeApi::new(&[(200, listed.as_str())]), false).unwrap();
         assert_eq!(text, "Inbox: Reads (u)\nai: Writes");
         let gone = super::features(&FakeApi::new(&[(404, "{}")]), false).unwrap_err();
-        assert_eq!((gone.process_code(), gone.stdout()), (4, None));
+        assert_eq!((gone.exit_code(), gone.stdout()), (4, None));
     }
 
     #[test]

@@ -510,11 +510,11 @@ mod tests {
         let other = hello("agent-2");
         let api = FakeApi::new(&[(200, CREATED), (200, other.as_str())]);
         let error = setup(&api, &hello_from(&api), &plan, &path).unwrap_err();
-        assert!(error.render(false).contains("the server answered for agent agent-2"), "{error:?}");
+        assert!(error.message().contains("the server answered for agent agent-2"), "{error:?}");
         let tokenless = r#"{"success":true,"agent":{"id":"agent-1"}}"#;
         let api = FakeApi::new(&[(200, tokenless)]);
         let error = setup(&api, &hello_from(&api), &plan, &path).unwrap_err();
-        assert!(error.render(false).contains("returned no bearer token"), "{error:?}");
+        assert!(error.message().contains("returned no bearer token"), "{error:?}");
         assert_eq!(api.lines(), ["POST /mcp/admin/agents"]);
     }
 }

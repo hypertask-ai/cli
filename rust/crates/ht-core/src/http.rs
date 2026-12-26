@@ -412,10 +412,10 @@ mod tests {
         assert_eq!(decode(200, r#"{"success":false,"error":"no"}"#).unwrap_err().exit_code(), 7);
         assert_eq!(decode(200, "[1]").unwrap_err().exit_code(), 7);
         let refused = decode(200, r#"{"success":false,"error":"no"}"#).unwrap_err();
-        assert_eq!((refused.stdout(), refused.process_code()), (Some(r#"{"success":false,"error":"no"}"#), 4));
+        assert_eq!((refused.stdout(), refused.exit_code()), (Some(r#"{"success":false,"error":"no"}"#), 7));
         let cut = decode(200, r#"{"tasks":["#).unwrap_err();
         assert_eq!((cut.stdout(), cut.message()), (None, crate::error::UNUSABLE));
-        assert!(decode(500, "plain failure").unwrap_err().render(false).contains("plain failure"));
+        assert!(decode(500, "plain failure").unwrap_err().message().contains("plain failure"));
     }
 
     fn read_request(stream: &mut TcpStream) -> String {
@@ -489,7 +489,7 @@ mod tests {
         let error = client.get("/mcp/tasks").unwrap_err();
         assert_eq!(server.join().unwrap().matches("accept-encoding: identity").count(), 2);
         assert!(error.report().contains("HttpRequestTruncated"), "{error:?}");
-        assert_eq!((error.process_code(), error.stdout()), (1, None));
+        assert_eq!((error.exit_code(), error.stdout()), (8, None));
     }
 
     #[test]

@@ -48,16 +48,35 @@ A command exits `0` only when it did what its arguments requested. Every failure
 
 Exit codes are stable:
 
-- `1`: unknown command or local runtime failure
-- `2`: missing or invalid command input
-- `3`: helpers are refused board writes; report changes to your runner instead
-- `4`: server rejection, permission failure, or missing server-side item
+| Code | `kind` | Meaning |
+| --- | --- | --- |
+| `0` | | success |
+| `1` | `unexpected` | unexpected runtime failure, such as a crash |
+| `2` | `usage` | missing or invalid input, an unknown command or flag, or input the server rejected (`400`, `422`) |
+| `3` | `refused` | helpers are refused board writes; report changes to your runner instead |
+| `4` | `not_found` | the task, board or other item does not exist (`404`) |
+| `5` | `permission` | this login may not do that, or may not see that board (`403`) |
+| `6` | `rate_limited` | still rate limited after the automatic retries (`429`) |
+| `7` | `server` | the server failed (`5xx`), refused the request for another reason, or sent a reply the CLI could not use |
+| `8` | `network` | the server could not be reached, or the connection dropped |
+| `9` | `config` | a local file, setting or system resource could not be used |
+| `10` | `auth` | the token is missing, invalid, expired or revoked (`401`), or a sign-in was declined |
 
-Scripts may use the exit code category, while people and agents should follow the `Next:` line.
+Output cut short by a closed pipe, as `| head` does, exits `141`. Up to 0.2.74 an unknown command exited `1`, a missing token `2`, network and local failures `1`, and every server failure `4`.
+
+With `--json`, a failure also prints one JSON object on stdout, even when the command line itself is wrong:
+
+```json
+{"success":false,"error":"unknown option: --bogus\naccepted flags: ...","kind":"usage","exitCode":2}
+```
+
+When the server sent a JSON object, its other fields, such as `reason`, stay in that object. The readable text and the `Next:` line still go to stderr. Without `--json`, stdout carries the server's own reply, if there was one. `chat listen` and `login` print progress first, so read the last line there.
+
+A crash prints only the command name and the CLI version, never arguments, tokens or ticket text, and exits `1`.
 
 ### Retrying a create
 
-Every create sends an `Idempotency-Key` header, and the server answers a repeated key with the first result for 24 hours. The CLI repeats a create on its own after a dropped connection, a `429`, or a `502` to `504`, always with the same key. If `task create`, `comment add` or `activity add` still fails that way, the `Next:` line names the key: run the same command again with `--idempotency-key <key>`. The input must be unchanged, because the server matches the key and the content together. `comment add --improve` writes new text on each run, so check `hypertask comment list <ticket>` before you repeat it.
+Commands that create a ticket or a comment (`task create`, `comment add`, `activity add`, `agent say`, `ai write`) send an `Idempotency-Key` header, and so do `project create-board`, `pages create` and `report create`. Other creates do not: skills, views, labels, sections, custom fields, drafts, decisions and webhooks. The server answers a repeated key with the first result for 24 hours. The CLI repeats a create that has a key on its own after a dropped connection, a `429`, or a `502` to `504`, always with the same key. If `task create`, `comment add` or `activity add` still fails that way, the `Next:` line names the key: run the same command again with `--idempotency-key <key>`. The input must be unchanged, because the server matches the key and the content together. `comment add --improve` writes new text on each run, so check `hypertask comment list <ticket>` before you repeat it.
 
 ## Release notes: native 0.2.68
 

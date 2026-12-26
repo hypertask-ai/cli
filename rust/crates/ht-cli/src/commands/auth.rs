@@ -233,10 +233,10 @@ pub fn set_management_key(stored: &Config, path: &Path, args: &ManagementKeyArgs
 type Check = (String, bool, Option<CliError>);
 
 fn check_hello(api: &dyn Api) -> Check {
-    let unverified = |cause: &str| ("unverified".to_owned(), false, Some(CliError::Rejected(cause.to_owned())));
+    let unverified = |cause: CliError| ("unverified".to_owned(), false, Some(cause));
     let (code, body) = match api.request(Method::Get, "/mcp/hello", None) {
         Ok(reply) => reply,
-        Err(error) => return unverified(error.message()),
+        Err(error) => return unverified(error),
     };
     let reply: Value = serde_json::from_str(&body).unwrap_or_default();
     match code {
@@ -244,11 +244,12 @@ fn check_hello(api: &dyn Api) -> Check {
         401 => {
             let reason = reply["reason"].as_str().unwrap_or_default();
             let state = if reason.is_empty() { "invalid_token" } else { reason };
-            let refused = CliError::from_status(code, reason).message().to_owned();
-            let guidance = format!("hypertask: {refused}\nNext: {RECOVERY_HINT}");
-            (state.to_owned(), true, Some(CliError::Rejected(refused).with_stderr(guidance)))
+            let refused = CliError::from_status(code, reason);
+            let guidance = format!("hypertask: {}\nNext: {RECOVERY_HINT}", refused.message());
+            (state.to_owned(), true, Some(refused.with_stderr(guidance)))
         }
-        _ => unverified(UNUSABLE),
+        200..=299 => unverified(CliError::Server(UNUSABLE.to_owned())),
+        _ => unverified(CliError::from_status(code, "")),
     }
 }
 
@@ -477,7 +478,7 @@ Or just ask your agent: \"What's on my Hypertask board?\"
         std::fs::write(&path, r#"{"token":"saved-old-token"}"#).unwrap();
         let net = FakeNet::new(&[(200, APPROVAL), (403, r#"{"error":"access_denied"}"#)]);
         let error = login(&["hypertask", "login", "--json"], &net, &json!({}), &path).unwrap_err();
-        assert_eq!((error.exit_code(), error.message()), (4, "agent sign-in was declined or is unavailable"));
+        assert_eq!((error.exit_code(), error.message()), (10, "agent sign-in was declined or is unavailable"));
         let offline = FakeNet::new(&[]);
         let bad_code = login(&["hypertask", "login", "--code", "BAD"], &offline, &json!({}), &path).unwrap_err();
         assert_eq!(bad_code.exit_code(), 2);
@@ -496,7 +497,7 @@ Or just ask your agent: \"What's on my Hypertask board?\"
         assert_eq!(done, r#"{"success":true,"message":"Logged out"}"#);
         assert_eq!(api.lines(), ["DELETE /mcp/token"]);
         assert_eq!(saved(&path), json!({"apiUrl": "https://api.hypertask.ai/api", "error_reports": false}));
-        assert_eq!(logout(&api, &config(&json!({}), None), &path, false).unwrap_err().exit_code(), 2);
+        assert_eq!(logout(&api, &config(&json!({}), None), &path, false).unwrap_err().exit_code(), 10);
     }
 
     #[test]
@@ -523,14 +524,14 @@ Or just ask your agent: \"What's on my Hypertask board?\"
         let stored = config(&json!({"token": "t"}), None);
         assert_eq!(set_management_key(&stored, &path, &parse("bad")).unwrap_err().exit_code(), 2);
         let tokenless = config(&json!({}), None);
-        assert_eq!(set_management_key(&tokenless, &path, &parse("htmk_1")).unwrap_err().exit_code(), 2);
+        assert_eq!(set_management_key(&tokenless, &path, &parse("htmk_1")).unwrap_err().exit_code(), 10);
         set_management_key(&stored, &path, &parse("htmk_1")).unwrap();
         let stored = saved(&path);
         assert_eq!((&stored["token"], &stored["managementKey"]), (&json!("t"), &json!("htmk_1")));
     }
 
     #[test]
-    fn status_reports_identity_and_exits_like_the_zig_cli() {
+    fn status_reports_identity_and_exits_by_cause() {
         let path = PathBuf::from("/home/x/.hypertask/config.json");
         let agent = "h.eyJhZ2VudElkIjoiYWdlbnQtMSIsImV4cCI6MTcwMDAwMDAwMH0.s";
         let api = FakeApi::new(&[(200, r#"{"success":true}"#)]);
@@ -544,22 +545,24 @@ Or just ask your agent: \"What's on my Hypertask board?\"
         let refused = FakeApi::new(&[(401, r#"{"success":false,"error":"Unauthorized"}"#)]);
         let (report, failure) = status(&refused, &config(&json!({}), Some("h.eyJhZ2VudElkIjo3fQ.s")), &path);
         assert_eq!(report["status"], "invalid_token");
-        assert_eq!(failure.as_ref().map(CliError::exit_code), Some(4));
+        assert_eq!(failure.as_ref().map(CliError::exit_code), Some(10));
         assert_eq!((&report["identity"], &report["agentId"]), (&json!("agent"), &json!(7)));
         let offline = FakeApi::new(&[(0, "connection refused")]);
         let human = config(&json!({}), Some("h.eyJ1c2VySWQiOjQyLCJleHAiOi01fQ.s"));
         let (report, failure) = status(&offline, &human, &path);
         assert_eq!((report["status"].as_str(), report["identity"].as_str()), (Some("unverified"), Some("user")));
         let failure = failure.unwrap();
-        assert_eq!((failure.message(), failure.process_code()), ("connection refused", 4));
+        assert_eq!((failure.message(), failure.exit_code()), ("connection refused", 8));
         let forbidden = FakeApi::new(&[(403, r#"{"error":"Forbidden"}"#)]);
         let (report, failure) = status(&forbidden, &human, &path);
         assert_eq!((report["status"].as_str(), report["verified"].as_bool()), (Some("unverified"), Some(false)));
-        let text = format!("{report}{}", failure.unwrap().report());
+        let failure = failure.unwrap();
+        assert_eq!(failure.exit_code(), 5);
+        let text = format!("{report}{}", failure.report());
         assert!(!text.contains("rotate-token"), "{text}");
         let (report, failure) = status(&FakeApi::new(&[]), &config(&json!({}), None), &path);
         assert_eq!((report["status"].as_str(), report["hasToken"].as_bool()), (Some("missing_token"), Some(false)));
-        assert_eq!(failure.unwrap().exit_code(), 2);
+        assert_eq!(failure.unwrap().exit_code(), 10);
         assert!(report["expiresAt"].is_null() && report["agentId"].is_null());
     }
 

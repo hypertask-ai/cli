@@ -100,14 +100,15 @@ def check_create(run, path, create):
         assert result.returncode == 0 and Handler.keys == ["my-key-123"] * 2, (flag, result, Handler.keys)
         assert run(*create, *flag).returncode == 0 and Handler.items == [path], (flag, Handler.items)
 
-    for always, code, attempts in (("outage", 4, 3), ("drop", 1, 2)):
+    for always, code, attempts in (("outage", 7, 3), ("drop", 8, 2)):
         reset(always=always)
         result = run(*create)
         hint = HINT.search(result.stderr)
         assert result.returncode == code and len(Handler.keys) == attempts, (always, result, Handler.keys)
         assert hint and set(Handler.keys) == {hint[1]} and GENERATED.fullmatch(hint[1]), (always, result, Handler.keys)
-        if always == "outage":
-            assert json.loads(result.stdout) == OUTAGE, result
+        failure = json.loads(result.stdout)
+        assert failure["success"] is False and failure["exitCode"] == code, result
+        assert always != "outage" or OUTAGE["error"] in failure["error"], result
         Handler.always = None
         rerun = run(*create, "--idempotency-key", hint[1])
         assert rerun.returncode == 0 and Handler.items == [path], (always, rerun, Handler.items)
@@ -130,12 +131,12 @@ def check_controls(run):
     assert Handler.keys == [None, None] and len(Handler.items) == 2, "the server must save unkeyed creates twice"
 
     reset(always="outage")
-    assert run("raw", "POST", "/mcp/tasks/create", "{}").returncode == 4
+    assert run("raw", "POST", "/mcp/tasks/create", "{}").returncode == 7
     assert Handler.keys == [None], "a create without a key must never be repeated"
 
     reset(always="outage")
     result = run(*CREATES["/mcp/comments"], "--improve")
-    assert result.returncode == 4 and len(set(Handler.keys)) == 1, (result, Handler.keys)
+    assert result.returncode == 7 and len(set(Handler.keys)) == 1, (result, Handler.keys)
     assert "hypertask comment list" in result.stderr and "with --idempotency-key" not in result.stderr, result
 
 

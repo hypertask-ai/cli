@@ -126,7 +126,7 @@ V="$REPO/.claude/skills/verify/bin/cli-verify"
 HYPERTASK_QA_TOKEN=... "$V" drive boards-views --bin "$HYPERTASK_BIN" --api-url https://api.hypertask.ai/api --out "$EVIDENCE_DIR"
 ```
 
-- `--bin` (or `--binary`) is the only thing that changes between builds. Every area asserts the same exit codes, JSON keys and stub routes, so a pass on two builds is a parity proof. `fault-and-stress` needs 0.2.73 or later.
+- `--bin` (or `--binary`) is the only thing that changes between builds. Every area asserts the same exit codes, JSON keys and stub routes, so a pass on two builds is a parity proof. `parity-discovery`, `auth-context` and `fault-and-stress` need a release after 0.2.74, which gave each failure its own exit code.
 - Areas: `parity-discovery`, `auth-context`, `tasks-comments`, `boards-views`, `fault-and-stress`, one per feature file. `doctor` lists them under `data.drives` with what each proves and whether it can run live.
 - `fault-and-stress` swaps the read-only stub for a loopback server that rate-limits, fails and drops requests, and accepts creates. It refuses `--api-url`, so it can never write to a real board.
 - The `test` job in `.github/workflows/ci.yml` runs every drive `doctor` lists against the release binary. Auto-merge waits for that job, so a failing drive blocks the merge and a new area is covered without editing CI.

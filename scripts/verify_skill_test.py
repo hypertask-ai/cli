@@ -16,13 +16,18 @@ if a in (["--version"], ["--help"]): print("hypertask 9.9.9 (mock)")
 elif a in (["capabilities"], ["commands"]):
     names = ["capabilities", "login", "status", "project", "task", "comment", "view"]
     print(json.dumps({"commands": [{"name": n} for n in names], "urlFormats": {}}))
-elif a == ["bogus-command"]: sys.exit("unknown command: bogus-command")
+elif a in (["bogus-command"], ["task", "list", "--bogus"]):
+    print("unknown command: bogus-command", file=sys.stderr)
+    if "--json" in sys.argv: print(json.dumps({"success": False, "error": "unknown", "kind": "usage", "exitCode": 2}))
+    sys.exit(2)
 elif a == ["status"] and os.environ.get("HYPERTASKS_JWT_TOKEN"):
     token = os.environ["HYPERTASKS_JWT_TOKEN"]
     hello = os.environ["HYPERTASKS_API_URL"] + "/mcp/hello"
     urllib.request.urlopen(urllib.request.Request(hello, headers={"Authorization": "Bearer " + token})).read()
     print(json.dumps({"authenticated": True, "echoedToken": token}))
-else: print("hypertask: authentication token is missing https://app.hypertask.ai/agents", file=sys.stderr); sys.exit(2)
+else:
+    print("hypertask: authentication token is missing https://app.hypertask.ai/agents", file=sys.stderr)
+    print(json.dumps({"success": False, "error": "no token", "kind": "auth", "exitCode": 10})); sys.exit(10)
 ''' % SENTINEL
 
 

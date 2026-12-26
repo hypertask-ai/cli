@@ -171,7 +171,7 @@ def main():
                         assert json.loads(result.stdout) == {"ok": True}, result.stdout
                         assert "waiting 1s before retrying" in result.stderr, result.stderr
                     else:
-                        assert result.returncode == 4, (result.returncode, result.stderr)
+                        assert result.returncode == 6, (result.returncode, result.stderr)
                         assert "rate limiting this request" in result.stderr, result.stderr
                         assert "could not complete the command" not in result.stderr, result.stderr
                 except AssertionError as error:
