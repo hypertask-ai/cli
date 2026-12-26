@@ -162,7 +162,8 @@ mod tests {
             let env = move |asked: &str| (asked == name).then(|| value.to_owned());
             Screen::new(is_terminal, &env, None).has_color
         };
-        assert!(has_color(true, "TERM", "xterm") && has_color(true, "NO_COLOR", ""));
+        assert_eq!(has_color(true, "TERM", "xterm"), !cfg!(windows));
+        assert_eq!(has_color(true, "NO_COLOR", ""), !cfg!(windows));
         assert!(!has_color(true, "NO_COLOR", "1") && !has_color(true, "CLICOLOR", "0"));
         assert!(!has_color(true, "TERM", "dumb") && !has_color(false, "TERM", "xterm"));
     }

@@ -141,6 +141,10 @@ jobs:
         working-directory: rust
         run: rustup toolchain install && rustup show active-toolchain
 
+      - name: Run Rust workspace tests
+        working-directory: rust
+        run: cargo test --all-targets --locked
+
       - name: Build Windows x64 CLI
         run: |
           ./scripts/build-release.sh hypertask-windows-x86_64.exe
