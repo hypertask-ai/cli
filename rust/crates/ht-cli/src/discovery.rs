@@ -17,27 +17,55 @@ const NO_PAGE: &str = concat!(
     "run `hypertask help` for the command list, ",
     "or `hypertask capabilities --json` for every command and option.",
 );
-const ROOT_HELP: &str = concat!(
+const ROOT_USAGE: &str = concat!(
     ", native Hypertask CLI\n",
     "\n",
     "Usage: hypertask [--json] [--token <jwt>] [--api-url <url>] <command> ...\n",
+);
+const GROUPS: [(&str, &[&str]); 6] = [
+    ("Core", &["task", "search", "context", "time"]),
+    ("Boards & Structure", &["project", "section", "labels", "fields", "view", "report", "teams"]),
+    ("Docs & Comments", &["comment", "draft", "pages"]),
+    ("Inbox & Activity", &["inbox", "blockers", "decision", "messages", "presence"]),
+    ("AI & Agents", &["ai", "chat", "agent", "agents", "skills", "webhook", "feedback"]),
+    (
+        "Auth & Setup",
+        &[
+            "login",
+            "logout",
+            "status",
+            "token",
+            "user",
+            "admin",
+            "update",
+            "completion",
+            "capabilities",
+            "version",
+            "help",
+        ],
+    ),
+];
+const ROOT_GUIDE: &str = concat!(
+    "  -h, --help        Show help\n",
     "\n",
-    "Run `hypertask capabilities --json` for the complete command and option catalog.\n",
-    "Agent sessions: run `hypertask chat listen` in the background; answer with `hypertask chat reply ",
-    "<chat-id> --text <text>`.\n",
-    "Run `hypertask help features` for live product features and their destinations.\n",
-    "A Question: comment that @mentions a person using a real mention shows up in their Inbox, split ",
-    "Decisions when enabled: https://app.hypertask.ai/inbox?split=Decisions.\n",
-    "Agent log: `hypertask activity add <ticket> --text <note>` writes it (no --kind, nobody is notified) and ",
-    "`hypertask task agent-log <ticket>` reads it.\n",
+    "Learn more:\n",
+    "  hypertask <command> --help      Options and an example for one command\n",
+    "  hypertask help features         Live product features and their destinations\n",
+    "  hypertask capabilities --json   Complete command and option catalog\n",
     "\n",
-    "AI agents: run `hypertask feedback --kind bug --tool \"task get\" \"what went wrong\"` on your own when ",
-    "a hypertask command fails unexpectedly. The kind and the note are kept on the filed ticket for our own ",
-    "team's agents and dropped for customer agents. Never include task, board or comment content.\n",
-    "Unexpected failures send command name and error type only, no task content; disable with ",
-    "HYPERTASK_NO_ERROR_REPORTS=1 or error_reports=false in ~/.hypertask/config.json.\n",
-    "\n",
-    "Commands:",
+    "AI agents:\n",
+    "  Chat: run `hypertask chat listen` in the background;\n",
+    "    answer with `hypertask chat reply <chat-id> --text <text>`.\n",
+    "  Question: a comment that @mentions a person using a real mention shows up in their Inbox,\n",
+    "    split Decisions when enabled: https://app.hypertask.ai/inbox?split=Decisions\n",
+    "  Agent log: `hypertask activity add <ticket> --text <note>` writes it (no --kind, nobody is notified);\n",
+    "    `hypertask task agent-log <ticket>` reads it.\n",
+    "  Feedback: run `hypertask feedback --kind bug --tool \"task get\" \"what went wrong\"`\n",
+    "    on your own when a hypertask command fails unexpectedly.\n",
+    "    Never include task, board or comment content. The kind and the note\n",
+    "    are kept on the filed ticket for our own team's agents and dropped for customer agents.\n",
+    "  Error reports: unexpected failures send command name and error type only, no task content;\n",
+    "    disable with HYPERTASK_NO_ERROR_REPORTS=1 or error_reports=false in ~/.hypertask/config.json.",
 );
 
 fn refuse(detail: &str, summary: &str, step: &str) -> CliError {
@@ -345,11 +373,23 @@ fn check_options(catalog: &Value, given: &Words) -> Result<(), CliError> {
 }
 
 fn root_help(catalog: &Value) -> String {
-    let mut page = format!("hypertask {VERSION}{ROOT_HELP}");
-    for command in list(catalog, "commands") {
-        let _ = write!(page, " {}", field(command, "name"));
+    let mut page = format!("hypertask {VERSION}{ROOT_USAGE}");
+    for (title, names) in GROUPS {
+        let _ = writeln!(page, "\n{title}:");
+        for command in names.iter().filter_map(|name| find(catalog, name)) {
+            let _ = writeln!(page, "  {:<14}{}", field(command, "name"), summary(command));
+        }
     }
+    page.push_str("\nOptions:\n");
+    for option in list(catalog, "options") {
+        let _ = writeln!(page, "  {:<18}{}", field(option, "flags"), field(option, "description"));
+    }
+    page.push_str(ROOT_GUIDE);
     page
+}
+
+fn summary(command: &Value) -> &str {
+    field(command, "description").split(". ").next().unwrap_or_default().trim_end_matches('.')
 }
 
 fn help_page(catalog: &Value, topic: &[&str]) -> String {
@@ -455,7 +495,9 @@ mod tests {
     use ht_core::CliError;
     use serde_json::Value;
 
-    use super::{command_path, field, flag_names, invalid_input, is_valued, list, markdown, preflight, split_words};
+    use super::{
+        GROUPS, command_path, field, flag_names, invalid_input, is_valued, list, markdown, preflight, split_words,
+    };
     use crate::{CAPABILITIES, Cli};
 
     fn check(line: &str) -> Result<Option<String>, CliError> {
@@ -577,7 +619,7 @@ mod tests {
             ("task get HTPR-1 --nope 1", "unknown option: --nope\naccepted flags: --fields, --project, --task"),
             ("status --nope", "unknown option: --nope\naccepted flags: --api-url, --help, --human, --json"),
             ("task list --project", "missing value for --project"),
-            ("completion", "valid commands: bash zsh fish"),
+            ("completion", "valid commands: bash zsh fish powershell"),
             ("project list --limit 5 extra", "unexpected argument: extra\naccepted arguments: (none)"),
         ];
         for (line, want) in cases {
@@ -595,7 +637,10 @@ mod tests {
     #[test]
     fn help_is_answered_from_the_catalogue_without_a_login() {
         let root = check("").unwrap().unwrap();
-        assert!(root.contains("Usage: hypertask") && root.contains("\nCommands: feedback login"), "{root}");
+        assert!(
+            root.contains("Usage: hypertask") && root.contains("\nCore:\n  task          Manage tasks\n"),
+            "{root}"
+        );
         assert_eq!(check("--help").unwrap().unwrap(), root);
         assert_eq!(check("help").unwrap().unwrap(), root);
         let page = check("task --help").unwrap().unwrap();
@@ -609,6 +654,16 @@ mod tests {
     }
 
     #[test]
+    fn root_help_groups_every_command_once() {
+        let catalog: Value = serde_json::from_str(CAPABILITIES).unwrap();
+        let mut known: Vec<&str> = list(&catalog, "commands").iter().map(|command| field(command, "name")).collect();
+        let mut grouped: Vec<&str> = GROUPS.iter().flat_map(|(_, names)| names.iter().copied()).collect();
+        known.sort_unstable();
+        grouped.sort_unstable();
+        assert_eq!(grouped, known);
+    }
+
+    #[test]
     fn valid_commands_pass_through() {
         let lines = [
             "commands --json",
@@ -616,6 +671,7 @@ mod tests {
             "completion bash",
             "completion zsh",
             "completion fish",
+            "completion powershell",
             "agents webhook test",
             "labels list 15",
             "capabilities --human",

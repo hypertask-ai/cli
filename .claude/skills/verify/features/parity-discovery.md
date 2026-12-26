@@ -9,7 +9,7 @@ Before any token exists, a user or a newly installed agent asks the binary what 
 - `help-no-token` prints usage without asking for a token.
 - `unknown-command` names the command it could not find, lists the real ones, and exits 2. An unknown flag also exits 2.
 - `missing-option` names each required option that was left out as `required option: --<name>`, and exits 2.
-- `completion` prints a bash, zsh or fish script with no login, and `capabilities --check` proves the catalogue matches the commands.
+- `completion` prints a bash, zsh, fish or PowerShell script with no login, and `capabilities --check` proves the catalogue matches the commands.
 
 ## How to get to it (user POV)
 
@@ -31,14 +31,14 @@ Preconditions:
 - The doctor in `../SKILL.md` printed a `hypertask X.Y.Z` version and a command count above 20.
 - `$VERIFY_HOME` has no `.hypertask/config.json`.
 
-- **Version.** Run `drive version --version`. `$EVIDENCE_DIR/parity-discovery/version.exit` reads `exit=0` and `version.stdout` matches one line of `hypertask <major>.<minor>.<patch>` followed by the implementation, such as `(rust)`. When the artifact is the branch build, that version equals `repo_version` in `doctor.txt`.
+- **Version.** Run `drive version --version`. `$EVIDENCE_DIR/parity-discovery/version.exit` reads `exit=0` and `version.stdout` matches one line of `hypertask <major>.<minor>.<patch>` followed by the implementation, such as `(rust)`. When the artifact is the branch build, that version equals `repo_version` in `doctor.txt`. `version --json` prints `{"version":"X.Y.Z","runtime":"rust"}`; needs a build with HTPR-10884.
 - **Catalogue.** Run `drive capabilities-json capabilities --json`. Exit 0, and the stdout parses as JSON with `name` equal to `hypertask`, `commands` containing at least `capabilities`, `login`, `status`, `task` and `project`, and a `urlFormats` member.
-- **Help without a token.** Run `drive help-no-token --help`. Exit 0, stdout contains `capabilities --json`, and `help-no-token.stderr` does not contain `authentication token is missing`. A build with HTPR-10645 also says how to turn failure reports off: `HYPERTASK_NO_ERROR_REPORTS=1`.
+- **Help without a token.** Run `drive help-no-token --help`. Exit 0, stdout lists every command by group with a description and contains `capabilities --json`, and `help-no-token.stderr` does not contain `authentication token is missing`. A build with HTPR-10645 also says how to turn failure reports off: `HYPERTASK_NO_ERROR_REPORTS=1`.
 - **Unknown command.** Run `drive unknown-command bogus-command`. Exit 2. The first line of `unknown-command.stderr` is `unknown command: bogus-command`, a `valid commands:` line follows, and stdout is empty.
 - **Wrong command.** Run `drive typo tsk list`. Exit 2, `typo.stderr` contains `Did you mean 'hypertask task'?` and no `valid commands:` line. `boards list` names `hypertask project list`, and `doctor` names `hypertask status`. Needs a build with HTPR-10845.
 - **JSON failures.** Run `drive unknown-flag-json --json task list --bogus`. Exit 2, and stdout is one JSON object with `success` false, `kind` `usage` and `exitCode` 2. `--json bogus-command` answers the same way.
 - **Missing option.** Run `drive missing-option pages create`. Exit 2, `missing-option.stderr` contains `required option: --task`, and stdout is empty. Needs a build with HTPR-10645.
-- **Completion.** Run `drive completion-bash completion bash`, then the same for `zsh` and `fish`. Each exits 0 and its stdout contains `--idempotency-key`. Run `drive capabilities-check capabilities --check`: exit 0 and stdout `{"ok":true,"drift":[]}`. Needs a build with HTPR-10661. `scripts/no_login_discovery_test.py <binary>` also loads the bash script and completes real command lines.
+- **Completion.** Run `drive completion-bash completion bash`, then the same for `zsh`, `fish` and `powershell`. Each exits 0 and its stdout contains `--idempotency-key`. Run `drive capabilities-check capabilities --check`: exit 0 and stdout `{"ok":true,"drift":[]}`. Needs a build with HTPR-10661. `scripts/no_login_discovery_test.py <binary>` also loads the bash script and completes real command lines.
 - **Proof.** Keep all `.stdout`, `.stderr` and `.exit` files. The pair `doctor.txt` plus `artifact.sha256` is what makes the run reproducible on another host.
 
 ## Gotchas

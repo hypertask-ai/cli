@@ -5,12 +5,15 @@ on:
     branches: [main]
   push:
     branches: [main]
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.sha) }}
   cancel-in-progress: true
 
 jobs:
@@ -116,12 +119,16 @@ jobs:
         run: python3 scripts/parity_test.py --architecture-only
 
       - name: Check live read-only contract
-        if: github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         env:
           # Non-expiring agent JWT (role=read, board 15). Personal logins expire.
           HT_TOKEN: ${{ secrets.HYPERTASK_PARITY_TOKEN }}
           HYPERTASKS_JWT_TOKEN: ${{ secrets.HYPERTASK_PARITY_TOKEN }}
         run: |
+          if [ -z "$HT_TOKEN" ]; then
+            echo "::error::the HYPERTASK_PARITY_TOKEN secret is missing"
+            exit 1
+          fi
           python3 scripts/gen_openapi_models.py --check-live https://app.hypertask.ai/openapi.json
           python3 scripts/parity_test.py --rust-cli "$RUST_CLI"
 

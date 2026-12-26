@@ -6,6 +6,7 @@ use clap::{Arg, Command, Subcommand};
 const BASH: &str = include_str!("completions/hypertask.bash");
 const ZSH: &str = include_str!("completions/hypertask.zsh");
 const FISH: &str = include_str!("completions/hypertask.fish");
+const POWERSHELL: &str = include_str!("completions/hypertask.ps1");
 
 #[derive(Subcommand, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shell {
@@ -15,6 +16,8 @@ pub enum Shell {
     Zsh,
     #[command(about = "Print the fish script")]
     Fish,
+    #[command(about = "Print the PowerShell script")]
+    Powershell,
 }
 
 struct Entry {
@@ -39,6 +42,7 @@ pub fn script(shell: Shell, mut root: Command) -> String {
         Shell::Bash => bash(&nodes),
         Shell::Zsh => zsh(&nodes),
         Shell::Fish => fish(&nodes),
+        Shell::Powershell => powershell(&nodes),
     }
 }
 
@@ -77,6 +81,10 @@ fn posix_quote(text: &str) -> String {
 
 fn fish_quote(text: &str) -> String {
     format!("'{}'", text.replace('\\', r"\\").replace('\'', r"\'"))
+}
+
+fn powershell_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
 }
 
 fn joined(items: impl Iterator<Item = String>, separator: &str) -> String {
@@ -137,6 +145,28 @@ fn fish(nodes: &[Node]) -> String {
     out
 }
 
+fn powershell(nodes: &[Node]) -> String {
+    let described = |entries: &[Entry]| {
+        joined(entries.iter().map(|entry| powershell_quote(&format!("{}\t{}", entry.name, entry.about))), ", ")
+    };
+    let mut out = String::from("function __hypertask_table([string]$at) {\n    switch -CaseSensitive ($at) {\n");
+    for node in nodes {
+        let (subs, opts) = (described(&node.subs), described(&node.opts));
+        let valued = joined(node.valued.iter().map(|flag| powershell_quote(flag)), ", ");
+        let table = format!("@{{ Subs = @({subs}); Opts = @({opts}); Valued = @({valued}) }}");
+        let _ = writeln!(out, "        '{}' {{ return {table} }}", node.trail);
+    }
+    out.push_str("    }\n}\n\nfunction __hypertask_next([string]$trail) {\n    switch -CaseSensitive ($trail) {\n");
+    for node in nodes {
+        for spelling in &node.spellings {
+            let _ = writeln!(out, "        {} {{ return '{}' }}", powershell_quote(spelling), node.trail);
+        }
+    }
+    out.push_str("    }\n}\n\n");
+    out.push_str(POWERSHELL);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use clap::{Arg, Command, CommandFactory};
@@ -144,7 +174,7 @@ mod tests {
     use super::{Shell, script};
     use crate::Cli;
 
-    const SHELLS: [Shell; 3] = [Shell::Bash, Shell::Zsh, Shell::Fish];
+    const SHELLS: [Shell; 4] = [Shell::Bash, Shell::Zsh, Shell::Fish, Shell::Powershell];
 
     #[test]
     fn every_script_lists_the_real_commands_and_flags() {
@@ -152,6 +182,7 @@ mod tests {
             "complete -o bashdefault -o default -F _hypertask hypertask",
             "#compdef hypertask",
             "complete -c hypertask -f -a '(__hypertask_complete)'",
+            "Register-ArgumentCompleter -Native -CommandName hypertask",
         ];
         for (shell, hook) in SHELLS.into_iter().zip(hooks) {
             let text = script(shell, Cli::command());
@@ -187,5 +218,6 @@ mod tests {
         let root = || Command::new("hypertask").subcommand(Command::new("x").about("it's a \\ test"));
         assert!(script(Shell::Zsh, root()).contains(r"'x:it'\''s a \ test'"));
         assert!(script(Shell::Fish, root()).contains("'x\tit\\'s a \\\\ test'"));
+        assert!(script(Shell::Powershell, root()).contains("'x\tit''s a \\ test'"));
     }
 }
