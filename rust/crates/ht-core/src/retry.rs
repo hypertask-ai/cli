@@ -1,14 +1,18 @@
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::Method;
 
 const RATE_LIMIT_WAITS: u8 = 3;
 const DEFAULT_WAIT: u64 = 5;
-const LONGEST_WAIT: u64 = 15;
+const LONGEST_WAIT: u64 = 65;
+const JITTER_MILLIS: u64 = 1000;
 static OUTAGE_WAITS: [Duration; 2] = [Duration::from_millis(250), Duration::from_millis(500)];
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/// The repeats one request may still make. Only a request that cannot create a second resource is ever repeated.
+/// The repeats one request may still make. The server refuses a `429` before doing any work, so any request repeats it.
+/// After another failure, only a request that cannot create a second resource is repeated.
 #[derive(Debug)]
 pub struct Retries {
     rate_limits: u8,
@@ -19,9 +23,8 @@ pub struct Retries {
 impl Retries {
     pub fn new(method: Method, has_body: bool) -> Self {
         let read = method == Method::Get && !has_body;
-        let replayable = read || (method == Method::Delete && !has_body);
         Self {
-            rate_limits: if replayable { RATE_LIMIT_WAITS } else { 0 },
+            rate_limits: RATE_LIMIT_WAITS,
             outages: if read { OUTAGE_WAITS.iter() } else { [].iter() },
             drops: u8::from(read),
         }
@@ -38,7 +41,7 @@ impl Retries {
             429 => {
                 self.rate_limits = self.rate_limits.checked_sub(1)?;
                 self.drops = 0;
-                Some(Duration::from_secs(wait_seconds(retry_after, unix_now())))
+                Some(rate_limit_wait(retry_after, unix_now(), RandomState::new().build_hasher().finish()))
             }
             502..=504 => self.outages.next().copied(),
             _ => None,
@@ -59,6 +62,10 @@ impl Retries {
 
 fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs())
+}
+
+fn rate_limit_wait(retry_after: Option<&str>, now: u64, entropy: u64) -> Duration {
+    Duration::from_secs(wait_seconds(retry_after, now)) + Duration::from_millis(entropy % JITTER_MILLIS)
 }
 
 fn wait_seconds(retry_after: Option<&str>, now: u64) -> u64 {
@@ -84,13 +91,16 @@ fn http_date(text: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Retries, http_date, wait_seconds};
+    use std::collections::HashSet;
+    use std::time::Duration;
+
+    use super::{Retries, http_date, rate_limit_wait, wait_seconds};
     use crate::Method;
 
     #[test]
-    fn waits_follow_retry_after_within_fifteen_seconds() {
+    fn waits_follow_retry_after_within_sixty_five_seconds() {
         let now = 1_792_567_670;
-        let cases = [("7", 7), ("0", 1), ("3600", 15), (" 16 ", 15), ("soon", 5), ("", 5)];
+        let cases = [("7", 7), ("0", 1), ("60", 60), ("120", 65), (" 16 ", 16), ("soon", 5), ("", 5)];
         for (header, want) in cases {
             assert_eq!(wait_seconds(Some(header), now), want, "{header}");
         }
@@ -106,7 +116,18 @@ mod tests {
     }
 
     #[test]
-    fn only_requests_that_cannot_duplicate_work_are_repeated() {
+    fn jitter_only_lengthens_a_wait_and_spreads_callers() {
+        let millis = |header, entropy| rate_limit_wait(Some(header), 0, entropy).as_millis();
+        assert_eq!([0, 250, 999, 1000].map(|entropy| millis("60", entropy)), [60_000, 60_250, 60_999, 60_000]);
+        assert_eq!(millis("120", 999), 65_999);
+        let wait = |_: u8| Retries::new(Method::Patch, true).after_status(429, Some("60"));
+        let waits: HashSet<Duration> = (0..20).filter_map(wait).collect();
+        assert!(waits.len() > 1, "{waits:?}");
+        assert!(waits.iter().all(|wait| wait.as_secs() == 60), "{waits:?}");
+    }
+
+    #[test]
+    fn a_rate_limit_repeats_any_request_and_other_failures_only_reads() {
         let repeats = |method, has_body, status| {
             let mut retries = Retries::new(method, has_body);
             std::iter::from_fn(|| retries.after_status(status, Some("1"))).count()
@@ -117,7 +138,7 @@ mod tests {
             assert_eq!(repeats(Method::Get, false, status), 0, "{status}");
         }
         for method in [Method::Post, Method::Put, Method::Patch, Method::Delete] {
-            assert_eq!((repeats(method, true, 429), repeats(method, true, 503)), (0, 0), "{method:?}");
+            assert_eq!([429, 500, 503].map(|status| repeats(method, true, status)), [3, 0, 0], "{method:?}");
             assert!(!Retries::new(method, false).after_drop(), "{method:?}");
         }
         let mut read = Retries::new(Method::Get, false);

@@ -38,6 +38,6 @@ Preconditions: none beyond the doctor. The drive uses its own stub token.
 
 - The drive refuses `--api-url`, because it creates items.
 - 0.2.72 fails this drive in every group. That is correct: the fixes shipped after it. 0.2.73 and 0.2.74 fail only the wrong-board and exit-code steps, because they use the old codes.
-- The CLI repeats a read or a keyed create after at most three 429s, two 502 to 504 replies and one dropped connection. A 429 uses up the dropped-connection retry, so do not script a drop after one.
-- Each 429 waits at least one second, even with `Retry-After: 0`.
+- The CLI repeats any command after at most three 429s. It repeats only a read or a keyed create after a 502 to 504 reply (twice) or a dropped connection (once). A 429 uses up the dropped-connection retry, so do not script a drop after one.
+- Each 429 waits `Retry-After` seconds, at least 1 and at most 65, plus up to one random second. The notice shows the whole seconds only.
 - Longer fault matrices live in `scripts/rate_limit_stress_test.py`, `scripts/idempotency_key_test.py` and `scripts/http_retry_test.py`.
