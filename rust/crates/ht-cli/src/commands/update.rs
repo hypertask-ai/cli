@@ -19,6 +19,7 @@ const INSTALL: &str = "curl -fsSL https://raw.githubusercontent.com/hypertask-ai
 const UNUSABLE: &str = "the server returned a response the CLI could not use";
 const LARGEST_DOWNLOAD: u64 = 64 * 1024 * 1024;
 
+type Version<'a> = ([u64; 3], Option<&'a str>);
 type Fetch<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>, CliError>;
 
 #[derive(Args, Debug)]
@@ -141,9 +142,9 @@ fn update_result(body: &str, current: &str) -> Result<Value, CliError> {
     let invalid = || CliError::Server(UNUSABLE.into());
     let release: Value = serde_json::from_str(body).map_err(|_| invalid())?;
     let latest = release["tag_name"].as_str().and_then(|tag| tag.strip_prefix('v')).ok_or_else(invalid)?;
-    let (next, next_pre) = version(latest).ok_or_else(invalid)?;
-    let (now, now_pre) = version(current).ok_or_else(invalid)?;
-    let available = now.cmp(&next).then_with(|| prerelease(now_pre, next_pre)) == Ordering::Less;
+    let next = version(latest).ok_or_else(invalid)?;
+    let now = version(current).ok_or_else(invalid)?;
+    let available = is_later(next, now);
     let mut result = json!({"current": current, "latest": latest, "available": available});
     result["message"] = (if available { "Update available" } else { "Already up to date" }).into();
     result["url"] = RELEASE_PAGE.into();
@@ -151,11 +152,20 @@ fn update_result(body: &str, current: &str) -> Result<Value, CliError> {
     Ok(result)
 }
 
+#[must_use]
+pub fn is_newer(latest: &str, current: &str) -> bool {
+    version(latest).zip(version(current)).is_some_and(|(latest, current)| is_later(latest, current))
+}
+
+fn is_later(next: Version<'_>, now: Version<'_>) -> bool {
+    now.0.cmp(&next.0).then_with(|| prerelease(now.1, next.1)) == Ordering::Less
+}
+
 fn digits(text: &str) -> Option<u64> {
     text.parse().ok().filter(|_| text.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-fn version(text: &str) -> Option<([u64; 3], Option<&str>)> {
+fn version(text: &str) -> Option<Version<'_>> {
     let text = text.split_once('+').map_or(text, |(version, _)| version);
     let (core, pre) = text.split_once('-').map_or((text, None), |(core, pre)| (core, Some(pre)));
     let numbers: Vec<u64> = core.split('.').map(digits).collect::<Option<_>>()?;

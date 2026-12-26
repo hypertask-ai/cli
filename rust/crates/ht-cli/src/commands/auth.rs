@@ -8,12 +8,23 @@ use ht_core::{Api, CliError, Config, Method, SecretToken};
 use serde_json::{Value, json};
 
 use super::device_login::{self, Transport, jwt_payload};
+use super::update::is_newer;
 use super::{LazyClient, usage};
 
 const SAVED: &str = r#"{"success":true,"saved":true,"configPath":"~/.hypertask/config.json"}"#;
 const GUIDE_TIMEOUT: Duration = Duration::from_millis(1500);
 const RENEW_WINDOW: i64 = 7 * 24 * 60 * 60;
 const UNUSABLE: &str = "the server returned a response the CLI could not use";
+
+const LOGIN_STEP: &str = "run 'hypertask login' (or 'hypertask status' to check your saved token).";
+const AGENT_STEP: &str = concat!(
+    "copy this agent's current token from https://app.hypertask.ai/agents, ",
+    "then run: hypertask login --token <token>."
+);
+const GIVEN_TOKEN_STEP: &str = concat!(
+    "replace the token given with --token, HT_TOKEN, HT_AGENT_TOKEN or HYPERTASKS_JWT_TOKEN, ",
+    "then check it with: hypertask status."
+);
 
 #[derive(Args, Debug)]
 pub struct LoginArgs {
@@ -230,6 +241,21 @@ pub fn set_management_key(stored: &Config, path: &Path, args: &ManagementKeyArgs
     Ok(SAVED.to_owned())
 }
 
+#[must_use]
+pub fn explain_rejection(error: CliError, config: &Config, latest: Option<&str>) -> CliError {
+    let token = config.token.as_ref().map_or("", SecretToken::expose);
+    let is_agent = jwt_payload(token).is_some_and(|payload| agent_id(&payload).is_some());
+    let step = match (config.is_saved_token, is_agent) {
+        (false, _) => GIVEN_TOKEN_STEP,
+        (true, true) => AGENT_STEP,
+        (true, false) => LOGIN_STEP,
+    };
+    match latest.filter(|latest| is_newer(latest, env!("CARGO_PKG_VERSION"))) {
+        Some(latest) => error.with_login_step(&format!("{step}\nUpdate available: {latest}. Run: hypertask update")),
+        None => error.with_login_step(step),
+    }
+}
+
 type Check = (String, bool, Option<CliError>);
 
 fn check_hello(api: &dyn Api) -> Check {
@@ -271,12 +297,15 @@ pub fn status(api: &dyn Api, config: &Config, path: &Path) -> (Value, Option<Cli
     (report, failure)
 }
 
+fn agent_id(payload: &Value) -> Option<&Value> {
+    Some(&payload["agentId"]).filter(|id| id.is_string() || id.as_i64().is_some())
+}
+
 fn append_identity(report: &mut Value, token: &str) {
     let payload = jwt_payload(token).filter(Value::is_object).unwrap_or_default();
-    let agent = &payload["agentId"];
-    let is_agent = agent.is_string() || agent.as_i64().is_some();
-    report["identity"] = (if is_agent { "agent" } else { "user" }).into();
-    report["agentId"] = if is_agent { agent.clone() } else { Value::Null };
+    let agent = agent_id(&payload);
+    report["identity"] = (if agent.is_some() { "agent" } else { "user" }).into();
+    report["agentId"] = agent.cloned().unwrap_or_default();
     report["expiresAt"] = payload["exp"].as_i64().and_then(expiry).map_or(Value::Null, Value::from);
 }
 
@@ -308,7 +337,9 @@ mod tests {
     use ht_core::{CliError, Config};
     use serde_json::{Value, json};
 
-    use super::{TokenCommand, expires_by, expiry, guide, logout, refresh, set_management_key, status};
+    use super::{
+        TokenCommand, expires_by, expiry, explain_rejection, guide, logout, refresh, set_management_key, status,
+    };
     use crate::commands::device_login::fake::FakeNet;
     use crate::commands::fake::FakeApi;
     use crate::{Cli, Command};
@@ -564,6 +595,31 @@ Or just ask your agent: \"What's on my Hypertask board?\"
         assert_eq!((report["status"].as_str(), report["hasToken"].as_bool()), (Some("missing_token"), Some(false)));
         assert_eq!(failure.unwrap().exit_code(), 10);
         assert!(report["expiresAt"].is_null() && report["agentId"].is_null());
+    }
+
+    #[test]
+    fn a_rejected_login_names_one_step_for_its_token_and_only_a_newer_release() {
+        let agent = "h.eyJhZ2VudElkIjo3fQ.s";
+        let body = r#"{"error":"Unauthorized. Older CLI? Update available: rotate-token"}"#;
+        let explain = |config: &Config, latest: Option<&str>| {
+            explain_rejection(CliError::from_status(401, body).with_stdout(body), config, latest).readable_report()
+        };
+        let person = config(&json!({"token": "t"}), None);
+        let want = concat!(
+            "hypertask: this login was rejected because the token is invalid or expired: Unauthorized\n",
+            "Next: run 'hypertask login' (or 'hypertask status' to check your saved token)."
+        );
+        for latest in [None, Some(env!("CARGO_PKG_VERSION")), Some("0.2.1"), Some("not-a-version")] {
+            assert_eq!(explain(&person, latest), want, "{latest:?}");
+        }
+        let outdated = format!("{want}\nUpdate available: 99.0.0. Run: hypertask update");
+        assert_eq!(explain(&person, Some("99.0.0")), outdated);
+        let saved_agent = explain(&config(&json!({"token": agent}), None), None);
+        assert!(saved_agent.contains("Next: copy this agent's current token from https://"), "{saved_agent}");
+        let given = explain(&config(&json!({}), Some(agent)), None);
+        assert!(given.contains("Next: replace the token given with --token, HT_TOKEN"), "{given}");
+        let denied = explain_rejection(CliError::from_status(403, "no"), &person, Some("99.0.0"));
+        assert_eq!(denied, CliError::from_status(403, "no"));
     }
 
     #[test]

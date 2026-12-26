@@ -17,6 +17,12 @@ const NO_PAGE: &str = concat!(
     "run `hypertask help` for the command list, ",
     "or `hypertask capabilities --json` for every command and option.",
 );
+const RAW_PAGE: &str = concat!(
+    "Send one API request\n\n",
+    "Usage: hypertask raw <METHOD> <path> [body]\n\n",
+    "Example:\n  hypertask raw GET /mcp/hello\n\n",
+    "  -h, --help\n      Show help"
+);
 const ROOT_USAGE: &str = concat!(
     ", native Hypertask CLI\n",
     "\n",
@@ -98,7 +104,7 @@ pub fn preflight(words: &[String]) -> Result<Option<String>, CliError> {
     if given.path.is_empty() {
         return Ok(Some(root_help(&catalog)));
     }
-    Ok(topic.map(|topic| help_page(&catalog, &topic)))
+    topic.map(|topic| help_page(&catalog, &topic)).transpose()
 }
 
 #[must_use]
@@ -276,15 +282,33 @@ fn unknown_command(commands: &[Value], parents: &[&str], word: &str) -> CliError
     let unknown = format!("unknown command: {word}");
     let detail = format!("{unknown}\n{}", choices(commands));
     let scope = [&["hypertask"][..], parents].concat().join(" ");
-    let noun = word.rsplit('.').next().unwrap_or(word);
-    let guess = || suggest(commands, noun).or_else(|| suggest(commands, word));
-    let pointer = misplaced_hint(parents.last().copied().unwrap_or_default(), word).map(str::to_owned);
-    let Some(hint) = pointer.or_else(|| guess().map(|name| format!("Did you mean '{scope} {name}'?"))) else {
+    let Some(hint) = pointer(commands, parents, &scope, word) else {
         return refuse(&detail, NO_COMMAND, CHOOSE);
     };
-    let step = format!("run the command suggested above, or list them all with: {scope} --help");
-    let shown = format!("{unknown}\n{hint}\nhypertask: {NO_COMMAND}\nNext: {step}");
+    let shown = format!("{unknown}\n{hint}\nhypertask: {NO_COMMAND}\nNext: {}", follow_hint(&scope));
     CliError::Usage(format!("{detail}\n{hint}")).with_stderr(shown)
+}
+
+fn follow_hint(scope: &str) -> String {
+    format!("run the command suggested above, or list them all with: {scope} --help")
+}
+
+fn pointer(commands: &[Value], parents: &[&str], scope: &str, word: &str) -> Option<String> {
+    if let Some(hint) = misplaced_hint(parents.last().copied().unwrap_or_default(), word) {
+        return Some(hint.to_owned());
+    }
+    let noun = word.rsplit('.').next().unwrap_or(word);
+    let guess = suggest(commands, noun).or_else(|| suggest(commands, word))?;
+    Some(format!("Did you mean '{scope} {guess}'?"))
+}
+
+fn missing_page(commands: &[Value], topic: &[&str], parents: &[&str], word: &str) -> CliError {
+    let missing = format!("no help page for: hypertask {}", topic.join(" "));
+    let scope = [&["hypertask"][..], parents].concat().join(" ");
+    match pointer(commands, parents, &scope, word) {
+        Some(hint) => refuse(&format!("{missing}\n{hint}"), NO_COMMAND, &follow_hint(&scope)),
+        None => refuse(&missing, NO_COMMAND, NO_PAGE),
+    }
 }
 
 fn misplaced_hint(parent: &str, word: &str) -> Option<&'static str> {
@@ -392,26 +416,30 @@ fn summary(command: &Value) -> &str {
     field(command, "description").split(". ").next().unwrap_or_default().trim_end_matches('.')
 }
 
-fn help_page(catalog: &Value, topic: &[&str]) -> String {
+fn help_page(catalog: &Value, topic: &[&str]) -> Result<String, CliError> {
     if topic.is_empty() {
-        return root_help(catalog);
+        return Ok(root_help(catalog));
     }
     if topic == ["features"] {
-        return "live product features: hypertask help features".to_owned();
+        return Ok("live product features: hypertask help features".to_owned());
+    }
+    if topic.first() == Some(&"raw") {
+        return Ok(RAW_PAGE.to_owned());
     }
     let mut command = catalog;
     let mut trail = String::from("hypertask");
-    for word in topic {
+    for (index, word) in topic.iter().enumerate() {
         let Some(child) = find(command, word) else {
-            if list(command, "commands").is_empty() {
+            let commands = list(command, "commands");
+            if commands.is_empty() {
                 break;
             }
-            return format!("no help page for: hypertask {}\n{NO_PAGE}", topic.join(" "));
+            return Err(missing_page(commands, topic, &topic[..index], word));
         };
         command = child;
         let _ = write!(trail, " {}", field(child, "name"));
     }
-    command_page(command, &trail)
+    Ok(command_page(command, &trail))
 }
 
 fn argument_label(argument: &Value) -> String {
@@ -649,8 +677,26 @@ mod tests {
             assert_eq!(check(line).unwrap().unwrap(), page, "{line}");
         }
         assert!(check("help task get").unwrap().unwrap().contains("Usage: hypertask task get"));
-        assert!(check("help nothing").unwrap().unwrap().starts_with("no help page for: hypertask nothing\n"));
+        for line in ["raw --help", "help raw", "raw GET /mcp/hello --help"] {
+            assert!(check(line).unwrap().unwrap().contains("Usage: hypertask raw <METHOD> <path> [body]"), "{line}");
+        }
         assert!(check("--version").unwrap().unwrap().starts_with("hypertask 0."));
+    }
+
+    #[test]
+    fn a_missing_help_page_exits_two_and_points_somewhere_useful() {
+        let cases = [
+            ("task delete --help", "task delete", "hypertask task update <id> --status Deleted"),
+            ("help task archive", "task archive", "hypertask task update <id> --status Archive"),
+            ("task lst --help", "task lst", "Did you mean 'hypertask task list'?"),
+            ("help nothing", "nothing", "Next: run `hypertask help` for the command list"),
+        ];
+        for (line, topic, want) in cases {
+            let (code, text) = refused(line);
+            assert_eq!(code, 2, "{line}");
+            assert!(text.starts_with(&format!("no help page for: hypertask {topic}\n")), "{line}: {text}");
+            assert!(text.contains(want) && text.matches("\nNext: ").count() == 1, "{line}: {text}");
+        }
     }
 
     #[test]

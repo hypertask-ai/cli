@@ -74,6 +74,22 @@ impl CliError {
         Self::Detailed(Box::new(Detail { cause: self, stdout, stderr }))
     }
 
+    #[must_use]
+    pub fn is_rejected_login(&self) -> bool {
+        self.kind() == "auth" && self.message().starts_with(REJECTED)
+    }
+
+    #[must_use]
+    pub fn with_login_step(self, step: &str) -> Self {
+        if !self.is_rejected_login() {
+            return self;
+        }
+        let report = self.readable_report();
+        let summary = report.split_once("\nNext: ").map_or(report.as_str(), |(summary, _)| summary);
+        let text = format!("{summary}\nNext: {step}");
+        self.with_stderr(text)
+    }
+
     /// The server's own reply, which goes to stdout even when the command fails.
     #[must_use]
     pub fn stdout(&self) -> Option<&str> {
@@ -104,7 +120,7 @@ impl CliError {
             Self::Detailed(detail) if detail.stderr.is_none() => {
                 let (_, kind, message) = self.parts();
                 let Some(body) = self.stdout() else { return self.report() };
-                format!("hypertask: {}\nNext: {}", in_words(message, body), next_step(kind, body))
+                format!("hypertask: {}\nNext: {}", in_words(kind, message, body), next_step(kind, body))
             }
             _ => self.report(),
         }
@@ -208,17 +224,22 @@ fn next_step(kind: &str, body: &str) -> String {
     step.to_owned()
 }
 
-fn in_words(message: &str, body: &str) -> String {
+fn in_words(kind: &str, message: &str, body: &str) -> String {
     let summary = message.split(" (HTTP ").next().unwrap_or(message);
     let reply: Value = serde_json::from_str(body).unwrap_or_default();
     let words = ["detail", "message", "error"]
         .iter()
         .find_map(|key| reply[*key].as_str().map(str::trim).filter(|text| !text.is_empty()));
     match words {
+        Some(words) if kind == "auth" => format!("{summary}: {}", first_sentence(words)),
         Some(words) => format!("{summary}: {words}"),
-        None if body.trim_start().starts_with(['{', '[', '<']) => summary.to_owned(),
+        None if kind == "auth" || body.trim_start().starts_with(['{', '[', '<']) => summary.to_owned(),
         None => message.to_owned(),
     }
+}
+
+fn first_sentence(words: &str) -> &str {
+    words.split(['\n', '\r']).next().and_then(|line| line.split(". ").next()).unwrap_or(words).trim_end_matches('.')
 }
 
 fn token_ended(body: &str) -> bool {
@@ -343,6 +364,33 @@ mod tests {
         assert_eq!(plain.readable_report(), plain.report());
         let exact = Auth("a".into()).with_stderr("b\nNext: c".into()).with_stdout("{}");
         assert_eq!(exact.readable_report(), "b\nNext: c");
+    }
+
+    #[test]
+    fn a_rejected_login_reads_as_one_line_and_one_step() {
+        let paragraph = concat!(
+            "Authentication required. Open https://app.hypertask.ai/agents. ",
+            "An owner can renew the same agent: hypertask agents rotate-token --id <agent-id>. Older CLI? Update."
+        );
+        let long = serde_json::json!({"error": "Unauthorized.", "detail": paragraph}).to_string();
+        let rejected = "hypertask: this login was rejected because the token is invalid or expired";
+        let cases = [
+            (long.as_str(), ": Authentication required"),
+            (r#"{"error":"Unauthorized. Invalid or missing authentication token."}"#, ": Unauthorized"),
+            (r#"{"success":false}"#, ""),
+            ("a plain text reply", ""),
+        ];
+        for (body, words) in cases {
+            let error = CliError::from_status(401, body).with_stdout(body).with_login_step("log in.");
+            assert_eq!(error.readable_report(), format!("{rejected}{words}\nNext: log in."), "{body}");
+            assert_eq!(error.exit_code(), 10);
+        }
+        let explained = CliError::from_status(401, "invalid_token").with_stderr("a\nNext: b".into());
+        assert_eq!(explained.with_login_step("log in.").report(), "a\nNext: log in.");
+        for other in [CliError::from_status(403, "no"), Auth("authentication token is missing".into())] {
+            let before = other.report();
+            assert_eq!(other.with_login_step("log in.").report(), before);
+        }
     }
 
     #[test]

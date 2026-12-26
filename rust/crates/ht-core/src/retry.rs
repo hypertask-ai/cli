@@ -8,7 +8,7 @@ const RATE_LIMIT_WAITS: u8 = 3;
 const DEFAULT_WAIT: u64 = 5;
 const LONGEST_WAIT: u64 = 65;
 const JITTER_MILLIS: u64 = 1000;
-static OUTAGE_WAITS: [Duration; 2] = [Duration::from_millis(250), Duration::from_millis(500)];
+static OUTAGE_WAITS: [u64; 2] = [250, 500];
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /// The repeats one request may still make. The server refuses a `429` before doing any work, so any request repeats it.
@@ -16,7 +16,7 @@ const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Au
 #[derive(Debug)]
 pub struct Retries {
     rate_limits: u8,
-    outages: std::slice::Iter<'static, Duration>,
+    outages: std::slice::Iter<'static, u64>,
     drops: u8,
 }
 
@@ -41,9 +41,9 @@ impl Retries {
             429 => {
                 self.rate_limits = self.rate_limits.checked_sub(1)?;
                 self.drops = 0;
-                Some(rate_limit_wait(retry_after, unix_now(), RandomState::new().build_hasher().finish()))
+                Some(rate_limit_wait(retry_after, unix_now(), entropy()))
             }
-            502..=504 => self.outages.next().copied(),
+            502..=504 => self.outages.next().map(|millis| outage_wait(*millis, entropy())),
             _ => None,
         }
     }
@@ -64,8 +64,20 @@ fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs())
 }
 
+fn entropy() -> u64 {
+    RandomState::new().build_hasher().finish()
+}
+
 fn rate_limit_wait(retry_after: Option<&str>, now: u64, entropy: u64) -> Duration {
-    Duration::from_secs(wait_seconds(retry_after, now)) + Duration::from_millis(entropy % JITTER_MILLIS)
+    jittered(Duration::from_secs(wait_seconds(retry_after, now)), JITTER_MILLIS, entropy)
+}
+
+fn outage_wait(millis: u64, entropy: u64) -> Duration {
+    jittered(Duration::from_millis(millis), millis, entropy)
+}
+
+fn jittered(wait: Duration, spread_millis: u64, entropy: u64) -> Duration {
+    wait + Duration::from_millis(entropy % spread_millis)
 }
 
 fn wait_seconds(retry_after: Option<&str>, now: u64) -> u64 {
@@ -94,7 +106,7 @@ mod tests {
     use std::collections::HashSet;
     use std::time::Duration;
 
-    use super::{Retries, http_date, rate_limit_wait, wait_seconds};
+    use super::{Retries, http_date, outage_wait, rate_limit_wait, wait_seconds};
     use crate::Method;
 
     #[test]
@@ -124,6 +136,25 @@ mod tests {
         let waits: HashSet<Duration> = (0..20).filter_map(wait).collect();
         assert!(waits.len() > 1, "{waits:?}");
         assert!(waits.iter().all(|wait| wait.as_secs() == 60), "{waits:?}");
+    }
+
+    #[test]
+    fn outage_waits_vary_between_one_and_two_times_their_base() {
+        let millis = |base, entropy| outage_wait(base, entropy).as_millis();
+        assert_eq!([0, 100, 249, 250].map(|entropy| millis(250, entropy)), [250, 350, 499, 250]);
+        assert_eq!([0, 499, 500].map(|entropy| millis(500, entropy)), [500, 999, 500]);
+        for status in [502, 503, 504] {
+            let waits_of = |_: u8| {
+                let mut retries = Retries::new(Method::Get, false);
+                [(); 2].map(|()| retries.after_status(status, None).unwrap().as_millis())
+            };
+            let waits: Vec<[u128; 2]> = (0..20).map(waits_of).collect();
+            for (attempt, base) in [250, 500].into_iter().enumerate() {
+                let spread: HashSet<u128> = waits.iter().map(|wait| wait[attempt]).collect();
+                assert!(spread.len() > 1, "{status}: {spread:?}");
+                assert!(spread.iter().all(|wait| (base..base * 2).contains(wait)), "{status}: {spread:?}");
+            }
+        }
     }
 
     #[test]
