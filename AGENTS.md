@@ -13,9 +13,13 @@ Any agent can work in this repo. There are no specialist agents.
 ./rust/target/release/hypertask capabilities --json    # full command catalogue
 ```
 
-Builds and tests run on GitHub-hosted CI, never on the shared VPS. `rust/rust-toolchain.toml` pins the Rust version, and rustup applies it only when Cargo runs inside `rust/`. Change `rust-version` in `rust/Cargo.toml` with it. The version lives in `rust/Cargo.toml` under `[workspace.package]`; keep the two entries in `rust/Cargo.lock` and `BINARY_VERSION` in `npm/install.cjs` equal to it.
+Builds and tests run on GitHub-hosted CI, never on the shared VPS. `rust/rust-toolchain.toml` pins the Rust version, and rustup applies it only when Cargo runs inside `rust/`. Change `rust-version` in `rust/Cargo.toml` with it. The version lives in `rust/Cargo.toml` under `[workspace.package]`; keep the three `ht-*` entries in `rust/Cargo.lock` and `BINARY_VERSION` in `npm/install.cjs` equal to it.
 
 `hypertask` talks to the same `/api/mcp/*` routes and reads the same token file as the Node implementation.
+
+## Typed API boundary
+
+`rust/crates/ht-api` holds the request and reply types for the task and comment routes. Send a request with `ht_api::body` and read a reply with `Reply::<T>::parse`: a missing or mistyped required field is then a server error (exit 4). Print `Reply::raw`, never a re-serialized type, so the output keeps the server's exact JSON.
 
 ## Shipping a change
 

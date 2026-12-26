@@ -44,6 +44,11 @@ impl IdempotencyKey {
         Ok(Self(text.to_owned()))
     }
 
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
     /// Sends one create and returns the status and body, whatever the status.
     pub fn send(&self, api: &dyn Api, path: &str, body: &Value) -> Result<(u16, String), CliError> {
         api.create(path, body, &self.0)

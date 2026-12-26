@@ -2,7 +2,7 @@ use clap::{Args, Subcommand};
 use ht_core::{Api, CliError, Query};
 use serde_json::{Map, Value, json};
 
-use super::resolve::{self, TaskRef};
+use super::resolve::{self, TaskRef, board_number};
 use super::rich_text::improve_command;
 use super::task::{invalid, positive_id};
 use super::{idempotency, missing, read_stdin, usage};
@@ -83,7 +83,7 @@ fn improve(api: &dyn Api, args: &ImproveArgs) -> Result<Value, CliError> {
     };
     let project = match &args.task {
         Some(ticket) => resolve::task(api, &TaskRef::parse(ticket)?, args.project.as_deref())?.project_id,
-        None => board_id(args.project.as_deref())?,
+        None => board_number(args.project.as_deref().ok_or_else(|| missing("--project <id>"))?)?,
     };
     api.post("/mcp/ai/improve", Some(&json!({"project_id": project, "text": text, "command": command})))
 }

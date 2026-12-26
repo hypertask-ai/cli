@@ -1,3 +1,4 @@
+use ht_core::ids::TaskId;
 use ht_core::{Api, CliError};
 use serde_json::{Map, Value, json};
 
@@ -19,10 +20,10 @@ fn normalized(ticket: &str) -> Result<String, CliError> {
 }
 
 fn lookup(session: &Session, ticket: &str, args: &TicketArgs) -> Result<resolve::Task, CliError> {
-    resolve::task(session.api, &TaskRef::Ticket(ticket.to_owned()), args.scope.project.as_deref())
+    resolve::task(session.api, &TaskRef::Ticket(resolve::ticket_key(ticket)?), args.scope.project.as_deref())
 }
 
-fn with_lease<T>(api: &dyn Api, task: i64, work: impl FnOnce() -> Result<T, CliError>) -> Result<T, CliError> {
+fn with_lease<T>(api: &dyn Api, task: &TaskId, work: impl FnOnce() -> Result<T, CliError>) -> Result<T, CliError> {
     api.post("/mcp/tasks/lease/claim", Some(&json!({"task_id": task, "ttl_seconds": 120})))?;
     let result = work();
     api.post("/mcp/tasks/lease/release", Some(&json!({"task_id": task}))).ok();
@@ -62,7 +63,7 @@ pub fn assign_self(session: &Session, args: &TicketArgs, intent: &str) -> Result
     guard(session, args.scope.slug.as_deref(), Some(ticket.as_str()))?;
     let task = lookup(session, &ticket, args)?;
     let body = json!({"ticket_number": ticket, "assign_self": true, "intent": intent});
-    let reply = with_lease(session.api, task.id, || session.api.post("/mcp/assignees/assign", Some(&body)))?;
+    let reply = with_lease(session.api, &task.id, || session.api.post("/mcp/assignees/assign", Some(&body)))?;
     Ok(render(&reply))
 }
 
@@ -83,7 +84,7 @@ pub fn hand(session: &Session, args: &HandArgs) -> Result<String, CliError> {
     let ticket = normalized(&target.ticket)?;
     guard(session, target.scope.slug.as_deref(), Some(ticket.as_str()))?;
     let task = lookup(session, &ticket, target)?;
-    let reply = with_lease(session.api, task.id, || {
+    let reply = with_lease(session.api, &task.id, || {
         let body = json!({"ticket_number": ticket, "agent_id": args.agent, "intent": "assign"});
         let reply = session.api.post("/mcp/assignees/assign", Some(&body))?;
         if !args.add {

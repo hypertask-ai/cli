@@ -1,14 +1,20 @@
 use std::path::PathBuf;
 
 use clap::Args;
+use ht_api::tasks::{
+    ContentType, CreateTaskRequest, CreateTaskResponse, LabelId, LabelListResponse, Patch, TaskDetails,
+    UpdateTaskRequest,
+};
+use ht_api::{Failure, Reply};
 use ht_core::http::decode;
+use ht_core::ids::{BoardId, TaskId};
 use ht_core::{Api, CliError, Method};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::assign::{self, Assignee};
-use super::{Ticket, board_of, insert_text, invalid, positive_id, with_task_link};
-use crate::commands::idempotency::{IdempotencyKey, KeyArg};
-use crate::commands::resolve::{self, TaskRef, access_denied, integer_field, section_id};
+use super::{Ticket, invalid, positive_id, with_task_link};
+use crate::commands::idempotency::KeyArg;
+use crate::commands::resolve::{self, TaskRef, access_denied, board_number, integer_field, section_id};
 use crate::commands::rich_text::html_or_markdown;
 use crate::commands::{missing, option_list, read_file, usage};
 
@@ -131,73 +137,67 @@ pub struct LabelEdits {
 }
 
 pub fn create(api: &dyn Api, args: &CreateArgs) -> Result<Value, CliError> {
-    let project = positive_id(&args.project, "project")?;
+    let project = board_number(&args.project)?;
     let key = args.key.resolve()?;
     if !args.compose && (args.prompt.is_some() || args.instructions.is_some()) {
         return Err(usage("--prompt and --instructions need --compose"));
     }
-    let mut body = Map::new();
-    body.insert("project_id".into(), project.into());
-    if let Some(title) = &args.title {
-        body.insert("title".into(), title.clone().into());
-    } else if !args.compose {
-        return Err(missing("--title <text>"));
-    } else if args.prompt.is_none() && args.fields.description.is_none() && args.fields.description_file.is_none() {
-        return Err(missing("--compose needs --title, --prompt or --description"));
-    }
-    if args.compose {
-        body.insert("compose".into(), true.into());
-        insert_text(&mut body, "prompt", args.prompt.as_deref());
-        insert_text(&mut body, "custom_instructions", args.instructions.as_deref());
-    }
     let fields = &args.fields;
-    description(&mut body, fields)?;
-    priority_and_estimate(&mut body, fields)?;
-    insert_text(&mut body, "due_date", fields.due.as_deref());
-    if let Some(section) = &fields.section {
-        body.insert("section_id".into(), section_id(api, &board_of(project)?, section)?.into());
+    if args.title.is_none() {
+        if !args.compose {
+            return Err(missing("--title <text>"));
+        }
+        if args.prompt.is_none() && fields.description.is_none() && fields.description_file.is_none() {
+            return Err(missing("--compose needs --title, --prompt or --description"));
+        }
     }
-    parent(api, &mut body, fields, Some(&args.project))?;
-    let labels = label_ids(api, &option_list(&args.labels), Some(project), true)?;
-    if !labels.is_empty() {
-        body.insert("labels".into(), identifiers(&labels));
-    }
-    let assignees: Vec<i64> =
+    let details = details(fields)?;
+    let section_id = fields.section.as_deref().map(|section| section_id(api, &project, section)).transpose()?;
+    let parent_task_id = parent(api, fields, Some(&args.project))?;
+    let labels = label_ids(api, &option_list(&args.labels), Some(&project), true)?;
+    let assignee: Vec<i64> =
         option_list(&args.assignee).iter().map(|id| positive_id(id, "assignee")).collect::<Result<_, _>>()?;
-    if !assignees.is_empty() {
-        body.insert("assignee".into(), assignees.into());
-    }
-    submit(api, args, project, &key, &body.into()).map_err(|error| error.with_retry_step(&key.retry_step()))
+    let request = CreateTaskRequest {
+        project_id: project,
+        title: args.title.clone(),
+        compose: args.compose,
+        prompt: args.prompt.clone(),
+        custom_instructions: args.instructions.clone(),
+        details,
+        due_date: fields.due.clone(),
+        section_id,
+        parent_task_id,
+        labels: identifiers(&labels),
+        assignee,
+        idempotency_key: key.as_str().to_owned(),
+    };
+    submit(api, args, &request).map_err(|error| error.with_retry_step(&key.retry_step()))
 }
 
-fn submit(
-    api: &dyn Api,
-    args: &CreateArgs,
-    project: i64,
-    key: &IdempotencyKey,
-    body: &Value,
-) -> Result<Value, CliError> {
-    let (status, text) = key.send(api, "/mcp/tasks/create", body)?;
+fn submit(api: &dyn Api, args: &CreateArgs, request: &CreateTaskRequest) -> Result<Value, CliError> {
+    let (status, text) = api.create("/mcp/tasks/create", &ht_api::body(request)?, &request.idempotency_key)?;
     if access_denied(status, &text) {
-        return Err(CliError::NotFound(format!("this token is not a member of project {project}")));
+        return Err(CliError::NotFound(format!("this token is not a member of project {}", request.project_id)));
     }
-    let mut reply = with_task_link(decode(status, &text)?)?;
+    let reply = decode(status, &text)?;
     let attach = option_list(&args.attach);
-    if !attach.is_empty() {
-        let number =
-            reply["task"]["ticketNumber"].as_str().ok_or_else(|| invalid("the new task has no ticketNumber"))?;
-        let uploaded = Ticket::new(api, number, Some(&args.project))?.attach(None, &attach)?;
-        reply["attachments_uploaded"] = uploaded;
+    if attach.is_empty() {
+        return with_task_link(reply);
     }
+    let created = Reply::<CreateTaskResponse>::parse(reply)?;
+    let number = created.data.task.and_then(|task| task.ticket_number);
+    let number = number.ok_or_else(|| invalid("the new task has no ticketNumber"))?;
+    let mut reply = with_task_link(created.raw)?;
+    reply["attachments_uploaded"] = Ticket::new(api, &number, Some(&args.project))?.attach(None, &attach)?;
     Ok(reply)
 }
 
 pub fn update(api: &dyn Api, args: &UpdateArgs) -> Result<Value, CliError> {
     let mut ticket = Ticket::new(api, &args.ticket, args.project.as_deref())?;
-    let mut body = ticket.body()?;
-    insert_text(&mut body, "title", args.title.as_deref());
-    let section = update_fields(&mut ticket, &mut body, args)?;
-    args.labels.apply(&mut ticket, &mut body)?;
+    let mut request = UpdateTaskRequest::new(ticket.write_target()?);
+    request.title.clone_from(&args.title);
+    update_fields(&mut ticket, &mut request, args)?;
+    args.labels.apply(&mut ticket, &mut request)?;
     let assignees = option_list(&args.assignee);
     let (mut users, mut agents) = (Vec::new(), Vec::new());
     for value in &assignees {
@@ -209,8 +209,8 @@ pub fn update(api: &dyn Api, args: &UpdateArgs) -> Result<Value, CliError> {
     let clear = args.clear_assignees || (!args.assignee.is_empty() && assignees.is_empty());
     if clear {
         assign::clear_assignees(&mut ticket)?;
-    } else if !users.is_empty() {
-        body.insert("assignee".into(), users.clone().into());
+    } else {
+        request.assignee.clone_from(&users);
     }
     let attach = option_list(&args.attach);
     let changes = args.changes_fields();
@@ -221,12 +221,12 @@ pub fn update(api: &dyn Api, args: &UpdateArgs) -> Result<Value, CliError> {
         return api.get(ticket.query("/mcp/tasks")?.as_str());
     }
     let reply = if changes || !assignees.is_empty() {
-        update_with_lease(&mut ticket, &body.into())?
+        update_with_lease(&mut ticket, &ht_api::body(&request)?)?
     } else {
         api.get(ticket.query("/mcp/tasks")?.as_str())?
     };
-    if let Some(expected) = section {
-        confirm_section(api, ticket.task()?.id, expected)?;
+    if let Some(expected) = request.section_id {
+        confirm_section(api, &ticket.task()?.id, expected)?;
     }
     for agent in &agents {
         assign::assign_agent(&mut ticket, agent)?;
@@ -266,7 +266,7 @@ impl LabelEdits {
             || [&self.replace, &self.add, &self.add_one, &self.remove, &self.remove_one].iter().any(|v| !v.is_empty())
     }
 
-    fn apply(&self, ticket: &mut Ticket, body: &mut Map<String, Value>) -> Result<(), CliError> {
+    fn apply(&self, ticket: &mut Ticket, request: &mut UpdateTaskRequest) -> Result<(), CliError> {
         let replace = option_list(&self.replace);
         let add = option_list(&[&self.add[..], &self.add_one[..]].concat());
         let remove = option_list(&[&self.remove[..], &self.remove_one[..]].concat());
@@ -281,89 +281,60 @@ impl LabelEdits {
             ));
         }
         if clear {
-            body.insert("labels".into(), json!([]));
+            request.labels = Some(Vec::new());
             return Ok(());
         }
         if replace.is_empty() && add.is_empty() && remove.is_empty() {
             return Ok(());
         }
-        let project = Some(ticket.task()?.project_id);
-        for (key, inputs) in [("labels", replace), ("add_labels", add), ("remove_labels", remove)] {
-            if !inputs.is_empty() {
-                body.insert(key.into(), identifiers(&label_ids(ticket.api, &inputs, project, true)?));
-            }
+        let project = ticket.task()?.project_id;
+        let find = |inputs: &[String]| label_ids(ticket.api, inputs, Some(&project), true).map(|ids| identifiers(&ids));
+        if !replace.is_empty() {
+            request.labels = Some(find(&replace)?);
         }
+        request.add_labels = find(&add)?;
+        request.remove_labels = find(&remove)?;
         Ok(())
     }
 }
 
-fn update_fields(
-    ticket: &mut Ticket,
-    body: &mut Map<String, Value>,
-    args: &UpdateArgs,
-) -> Result<Option<u64>, CliError> {
+fn update_fields(ticket: &mut Ticket, request: &mut UpdateTaskRequest, args: &UpdateArgs) -> Result<(), CliError> {
     let fields = &args.fields;
-    description(body, fields)?;
-    insert_text(body, "pull_request_url", args.pull_request.as_deref());
-    if args.clear_due {
-        body.insert("due_date".into(), Value::Null);
-    } else {
-        insert_text(body, "due_date", fields.due.as_deref());
-    }
-    insert_text(body, "status", args.status.as_deref());
-    priority_and_estimate(body, fields)?;
-    let mut moved = None;
+    request.details = details(fields)?;
+    request.pull_request_url.clone_from(&args.pull_request);
+    request.due_date = if args.clear_due { Patch::Clear } else { Patch::set_if(fields.due.clone()) };
+    request.status.clone_from(&args.status);
     if let Some(section) = &fields.section {
         let found = ticket.task()?;
-        let project = args.project.as_deref().map(|project| positive_id(project, "project")).transpose()?;
-        let id = section_id(ticket.api, &board_of(project.unwrap_or(found.project_id))?, section)?;
-        body.insert("sectionId".into(), id.into());
-        moved = Some(id);
+        let project = args.project.as_deref().map(board_number).transpose()?;
+        request.section_id = Some(section_id(ticket.api, &project.unwrap_or(found.project_id), section)?);
     }
-    if args.clear_parent {
-        body.insert("parent_task_id".into(), Value::Null);
+    request.parent_task_id = if args.clear_parent {
+        Patch::Clear
     } else {
-        parent(ticket.api, body, fields, args.project.as_deref())?;
-    }
-    Ok(moved)
+        Patch::set_if(parent(ticket.api, fields, args.project.as_deref())?)
+    };
+    Ok(())
 }
 
-fn description(body: &mut Map<String, Value>, fields: &TaskFields) -> Result<(), CliError> {
+fn details(fields: &TaskFields) -> Result<TaskDetails, CliError> {
     let text = match &fields.description_file {
         Some(path) => Some(read_file(path, MAX_DESCRIPTION)?),
         None => fields.description.clone(),
     };
-    if let Some(text) = text {
-        body.insert("description".into(), html_or_markdown(&text, fields.markdown).into());
-        if fields.markdown {
-            body.insert("content_type".into(), "markdown".into());
-        }
-    }
-    Ok(())
+    let content_type = (text.is_some() && fields.markdown).then_some(ContentType::Markdown);
+    let size = |text: &str| text.parse::<i64>().map_err(|_| usage(format!("invalid integer for estimate: {text}")));
+    Ok(TaskDetails {
+        description: text.map(|text| html_or_markdown(&text, fields.markdown)),
+        content_type,
+        priority: fields.priority.as_deref().map(priority).transpose()?,
+        estimate: fields.estimate.as_deref().map(size).transpose()?,
+    })
 }
 
-fn priority_and_estimate(body: &mut Map<String, Value>, fields: &TaskFields) -> Result<(), CliError> {
-    if let Some(level) = &fields.priority {
-        body.insert("priority".into(), priority(level)?.into());
-    }
-    if let Some(estimate) = &fields.estimate {
-        let size: i64 = estimate.parse().map_err(|_| usage(format!("invalid integer for estimate: {estimate}")))?;
-        body.insert("estimate".into(), size.into());
-    }
-    Ok(())
-}
-
-fn parent(
-    api: &dyn Api,
-    body: &mut Map<String, Value>,
-    fields: &TaskFields,
-    project: Option<&str>,
-) -> Result<(), CliError> {
-    if let Some(reference) = &fields.parent_task {
-        let found = resolve::task(api, &TaskRef::parse(reference)?, project)?;
-        body.insert("parent_task_id".into(), found.id.into());
-    }
-    Ok(())
+fn parent(api: &dyn Api, fields: &TaskFields, project: Option<&str>) -> Result<Option<TaskId>, CliError> {
+    let Some(reference) = &fields.parent_task else { return Ok(None) };
+    Ok(Some(resolve::task(api, &TaskRef::parse(reference)?, project)?.id))
 }
 
 pub fn priority(value: &str) -> Result<i64, CliError> {
@@ -381,18 +352,14 @@ fn is_label_id(value: &str) -> bool {
     numeric || (bytes.len() == 36 && [8, 13, 18, 23].iter().all(|&index| bytes[index] == b'-'))
 }
 
-fn identifiers(values: &[String]) -> Value {
-    let ids = values.iter().map(|value| match value.parse::<u64>() {
-        Ok(number) if value.bytes().all(|byte| byte.is_ascii_digit()) => Value::from(number),
-        _ => Value::from(value.as_str()),
-    });
-    ids.collect()
+fn identifiers(values: &[String]) -> Vec<LabelId> {
+    values.iter().map(|value| LabelId::parse(value)).collect()
 }
 
 pub fn label_ids(
     api: &dyn Api,
     inputs: &[String],
-    project: Option<i64>,
+    project: Option<&BoardId>,
     always_fetch: bool,
 ) -> Result<Vec<String>, CliError> {
     if inputs.is_empty() || (!always_fetch && inputs.iter().all(|input| is_label_id(input))) {
@@ -403,21 +370,14 @@ pub fn label_ids(
     if access_denied(status, &text) {
         return Err(CliError::NotFound(format!("this token is not a member of project {project}")));
     }
-    let reply = decode(status, &text)?;
-    let labels = reply["labels"].as_array().ok_or_else(|| invalid("the label list has no labels array"))?;
+    let labels = Reply::<LabelListResponse>::decode(status, &text)?.data.labels;
     let find = |input: &String| {
         if is_label_id(input) {
             return Ok(input.clone());
         }
-        let matched =
-            labels.iter().find(|label| label["name"].as_str().is_some_and(|name| name.eq_ignore_ascii_case(input)));
-        let id = matched.and_then(|label| match &label["id"] {
-            Value::String(id) => Some(id.clone()),
-            Value::Number(id) => id.as_i64().map(|id| id.to_string()),
-            _ => None,
-        });
-        id.ok_or_else(|| {
-            let names: Vec<&str> = labels.iter().filter_map(|label| label["name"].as_str()).collect();
+        let matched = labels.iter().find(|label| label.name.eq_ignore_ascii_case(input));
+        matched.map(|label| label.id.to_string()).ok_or_else(|| {
+            let names: Vec<&str> = labels.iter().map(|label| label.name.as_str()).collect();
             CliError::NotFound(format!("label not found: {input}; labels may only contain: {}", names.join(", ")))
         })
     };
@@ -427,9 +387,7 @@ pub fn label_ids(
 fn update_with_lease(ticket: &mut Ticket, body: &Value) -> Result<Value, CliError> {
     let api = ticket.api;
     let (status, text) = api.request(Method::Post, "/mcp/tasks/update", Some(body))?;
-    let leaseless = serde_json::from_str::<Value>(&text)
-        .is_ok_and(|reply| reply["error"].as_str().is_some_and(|error| error.contains(NO_LEASE)));
-    if !leaseless {
+    if !Failure::read(&text).error_contains(NO_LEASE) {
         return decode(status, &text);
     }
     let id = ticket.task()?.id;
@@ -439,9 +397,10 @@ fn update_with_lease(ticket: &mut Ticket, body: &Value) -> Result<Value, CliErro
     retried
 }
 
-pub fn confirm_section(api: &dyn Api, task_id: i64, section: u64) -> Result<(), CliError> {
+pub fn confirm_section(api: &dyn Api, task_id: &TaskId, section: u64) -> Result<(), CliError> {
     let (status, text) = api.request(Method::Get, &format!("/mcp/tasks?task_id={task_id}"), None)?;
     let section = i64::try_from(section).ok();
+    let task_id = i64::try_from(task_id.get().get()).ok();
     let reply: Value = serde_json::from_str(&text).unwrap_or_default();
     if (200..300).contains(&status) && section.is_some_and(|section| readback_shows(&reply, task_id, section)) {
         return Ok(());
@@ -451,14 +410,14 @@ pub fn confirm_section(api: &dyn Api, task_id: i64, section: u64) -> Result<(), 
     ))
 }
 
-fn readback_shows(reply: &Value, task_id: i64, section: i64) -> bool {
+fn readback_shows(reply: &Value, task_id: Option<i64>, section: i64) -> bool {
     if !reply.is_object() || reply["success"] == false {
         return false;
     }
     let shows = |task: &Value| {
         let nested = &task["section"];
         task.is_object()
-            && integer_field(task, "id").is_none_or(|id| id == task_id)
+            && integer_field(task, "id").is_none_or(|id| Some(id) == task_id)
             && integer_field(task, "sectionId")
                 .or_else(|| integer_field(task, "section_id"))
                 .or_else(|| integer_field(nested, "id"))

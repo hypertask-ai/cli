@@ -1,16 +1,23 @@
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
+use ht_api::Reply;
+use ht_api::comments::{
+    AddCommentRequest, AddCommentResponse, CommentListResponse, ListCommentsRequest, UpdateCommentRequest,
+};
+use ht_api::tasks::ContentType;
+use ht_core::http::decode;
+use ht_core::ids::CommentId;
 use ht_core::query::encode;
 use ht_core::{Api, CliError};
 use serde_json::{Map, Value, json};
 
 use super::attachments;
-use super::idempotency::{IdempotencyKey, KeyArg};
+use super::idempotency::KeyArg;
 use super::resolve::identifier;
 use super::rich_text::{html_or_markdown, improve_command};
 use super::task::{Ticket, invalid};
-use super::{ListArgs, missing, option_list, read_file, render, usage};
+use super::{ListArgs, missing, option_list, positive, read_file, render, usage};
 
 const MAX_TEXT: usize = 1024 * 1024;
 const KINDS: [&str; 3] = ["question", "qa", "done"];
@@ -157,9 +164,10 @@ pub fn run(api: &dyn Api, command: &CommentCommand, json: bool) -> Result<String
                 (None, Some(text)) => text.clone(),
                 (None, None) => return Err(missing("--text <text> or --file <path>")),
             };
-            api.patch(&comment_path(&args.id), &json!({"text": text})).map(|reply| render(&reply))
+            let body = ht_api::body(&UpdateCommentRequest { text })?;
+            api.patch(&comment_path(&args.id)?, &body).map(|reply| render(&reply))
         }
-        CommentCommand::Delete { id } => api.delete(&comment_path(id)).map(|reply| render(&reply)),
+        CommentCommand::Delete { id } => api.delete(&comment_path(id)?).map(|reply| render(&reply)),
     }
 }
 
@@ -174,35 +182,34 @@ pub fn run_activity(api: &dyn Api, command: &CommentCommand, json: bool) -> Resu
     }
 }
 
-fn comment_path(id: &str) -> String {
-    format!("/mcp/comments/{}", encode(id))
+fn comment_path(id: &str) -> Result<String, CliError> {
+    let id = CommentId::parse(&positive(id, "comment id")?.to_string())?;
+    Ok(format!("/mcp/comments/{id}"))
 }
 
 fn list(api: &dyn Api, args: &ListCommentsArgs) -> Result<Value, CliError> {
     let reference = identifier(args.ticket.as_deref(), args.task.as_deref())?;
-    let mut path = Ticket::new(api, reference, args.project.as_deref())?.lookup_query("/mcp/comments")?;
-    args.list.apply(&mut path)?;
-    if args.include_activity {
-        path.add("include_activity", "true");
+    let request = ListCommentsRequest {
+        target: Ticket::new(api, reference, args.project.as_deref())?.lookup_target()?,
+        include_activity: args.include_activity,
+    };
+    let path = request.path(|path| args.list.apply(path))?;
+    let reply = api.get(path.as_str())?;
+    if args.list.is_projected() {
+        return Reply::<CommentListResponse<Map<String, Value>>>::parse(reply).map(with_has_more);
     }
-    with_has_more(api.get(path.as_str())?)
+    Reply::<CommentListResponse>::parse(reply).map(with_has_more)
 }
 
-fn with_has_more(mut reply: Value) -> Result<Value, CliError> {
-    let Some(row) = reply.as_object_mut() else { return Err(invalid("the comment list is not an object")) };
-    if !row.contains_key("has_more") {
-        let returned = row.get("comments").and_then(Value::as_array).map_or(0, Vec::len);
-        let returned = i64::try_from(returned).unwrap_or(i64::MAX);
-        let total = row.get("total").and_then(Value::as_i64).unwrap_or(returned);
-        let start = row.get("offset").and_then(Value::as_i64).unwrap_or(0);
-        let more = start >= 0 && total > start && returned < total - start;
-        row.insert("has_more".into(), more.into());
+fn with_has_more<R>(mut reply: Reply<CommentListResponse<R>>) -> Value {
+    if reply.data.has_more.is_none() {
+        reply.raw["has_more"] = reply.data.more_follow().into();
     }
-    Ok(reply)
+    reply.raw
 }
 
 fn react(api: &dyn Api, args: &ReactArgs, active: bool) -> Result<Value, CliError> {
-    let path = format!("{}/reactions", comment_path(&args.id));
+    let path = format!("{}/reactions", comment_path(&args.id)?);
     api.post(&path, Some(&json!({"emoji": args.emoji, "active": active})))
 }
 
@@ -235,44 +242,42 @@ fn add(api: &dyn Api, args: &AddArgs, json: bool) -> Result<String, CliError> {
     } else {
         text = html_or_markdown(&text, args.markdown);
     }
-    let mut body = ticket.lookup_body()?;
-    body.insert("text".into(), text.into());
-    if let Some(kind) = &args.kind {
-        body.insert("kind".into(), kind.as_str().into());
-    }
-    if args.markdown {
-        body.insert("content_type".into(), "markdown".into());
-    }
-    if !attach.is_empty() {
-        body.insert("has_attachments".into(), true.into());
-    }
+    let request = AddCommentRequest {
+        target: ticket.lookup_target()?,
+        text,
+        kind: args.kind.clone(),
+        content_type: args.markdown.then_some(ContentType::Markdown),
+        has_attachments: !attach.is_empty(),
+        idempotency_key: key.as_str().to_owned(),
+    };
     let step = if args.improve { CHECK_IMPROVED.to_owned() } else { key.retry_step() };
-    publish(api, &ticket, &body.into(), &attach, &key, json).map_err(|error| error.with_retry_step(&step))
+    publish(api, &ticket, &request, &attach, json).map_err(|error| error.with_retry_step(&step))
 }
 
 fn publish(
     api: &dyn Api,
     ticket: &Ticket,
-    body: &Value,
+    request: &AddCommentRequest,
     attach: &[String],
-    key: &IdempotencyKey,
     json: bool,
 ) -> Result<String, CliError> {
-    let mut reply = key.post(api, "/mcp/comments", body)?;
-    if reply.get("routedTo").and_then(Value::as_str) == Some("log") {
+    let (status, text) = api.create("/mcp/comments", &ht_api::body(request)?, &request.idempotency_key)?;
+    let reply = decode(status, &text)?;
+    if reply.is_null() {
+        return Ok(render(&reply));
+    }
+    let mut reply = Reply::<AddCommentResponse>::parse(reply)?;
+    if reply.data.routed_to.as_deref() == Some("log") {
         if !attach.is_empty() {
             eprintln!("{NOT_UPLOADED}");
         }
-        return Ok(if json { render(&reply) } else { LOGGED.to_owned() });
+        return Ok(if json { render(&reply.raw) } else { LOGGED.to_owned() });
     }
-    if attach.is_empty() {
-        return Ok(render(&reply));
+    if !attach.is_empty() {
+        let comment = reply.data.comment.ok_or_else(|| invalid("the new comment has no id"))?;
+        reply.raw["attachments_uploaded"] = ticket.attach(Some(&comment.id), attach)?;
     }
-    let Some(comment) = reply.get("comment").and_then(|comment| comment.get("id")).and_then(Value::as_i64) else {
-        return Err(invalid("the new comment has no id"));
-    };
-    reply["attachments_uploaded"] = ticket.attach(Some(comment), attach)?;
-    Ok(render(&reply))
+    Ok(render(&reply.raw))
 }
 
 fn improve(api: &dyn Api, ticket: &mut Ticket, text: &str, command: Option<&str>) -> Result<String, CliError> {
@@ -364,10 +369,16 @@ mod tests {
     #[test]
     fn list_resolves_a_bare_number_to_its_task_id() {
         let task = r#"{"success":true,"tasks":[{"id":6162,"projectId":15,"ticketNumber":"HTPR-8082"}]}"#;
-        let calls = sent(&["comment", "list", "--task", "6162", "--limit", "1"], &[(200, task), (200, "{}")]);
+        let calls =
+            sent(&["comment", "list", "--task", "6162", "--limit", "1"], &[(200, task), (200, r#"{"comments":[]}"#)]);
         assert_eq!(calls[1], get("/mcp/comments?task_id=6162&limit=1"));
-        let (result, _) = run(&["comment", "list", "HTPR-1"], &[(200, "[]")]);
-        assert_eq!(result.unwrap_err().exit_code(), 7);
+        for bad in ["[]", "{}", r#"{"items":[]}"#, r#"{"comments":[{"commentId":1}]}"#, r#"{"comments":[{"id":true}]}"#]
+        {
+            assert_eq!(refused(&["comment", "list", "HTPR-1"], &[(200, bad)]), (7, 1), "{bad}");
+        }
+        let projected = r#"{"comments":[{"text":"x"}],"has_more":false}"#;
+        let (result, _) = run(&["comment", "list", "HTPR-1", "--fields", "text"], &[(200, projected)]);
+        assert_eq!(result.unwrap(), projected);
     }
 
     #[test]
@@ -460,6 +471,9 @@ mod tests {
         );
         assert_eq!(edited, vec![want]);
         assert_eq!(refused(&["comment", "update", "119"], &[]), (2, 0));
+        for bad in ["0", "abc", "HTPR-1"] {
+            assert_eq!(refused(&["comment", "delete", bad], &[]), (2, 0), "{bad}");
+        }
         assert_eq!(
             sent(&["comment", "delete", "119"], &[]),
             vec![("DELETE".to_owned(), "/mcp/comments/119".to_owned(), None)]
@@ -492,7 +506,7 @@ mod tests {
             refused(&["activity", "add", "HTPR-6501", "--text", "x"], &[(200, FOUND), (200, r#"{"run":{}}"#)]),
             (7, 2)
         );
-        let listed = sent(&["activity", "list", "HTPR-1"], &[]);
+        let listed = sent(&["activity", "list", "HTPR-1"], &[(200, r#"{"comments":[]}"#)]);
         assert_eq!(listed, vec![get("/mcp/comments?ticket_number=HTPR-1")]);
     }
 }

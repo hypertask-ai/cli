@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use ht_core::ids::CommentId;
 use ht_core::{Api, CliError};
 use serde_json::{Map, Value, json};
 
@@ -20,7 +21,7 @@ pub fn upload(
     api: &dyn Api,
     reference: &TaskRef,
     project: Option<&str>,
-    comment_id: Option<i64>,
+    comment_id: Option<&CommentId>,
     inputs: &[String],
 ) -> Result<Value, CliError> {
     let mut linked = Vec::with_capacity(inputs.len());
@@ -40,7 +41,7 @@ fn upload_one(
     api: &dyn Api,
     reference: &TaskRef,
     project: Option<&str>,
-    comment_id: Option<i64>,
+    comment_id: Option<&CommentId>,
     input: &str,
 ) -> Result<Value, CliError> {
     let part = if is_url(input) {
@@ -54,7 +55,7 @@ fn upload_one(
     let mut body = Map::new();
     reference.add_body(&mut body, project)?;
     if let Some(id) = comment_id {
-        body.insert("comment_id".into(), id.into());
+        body.insert("comment_id".into(), id.clone().into());
     }
     body.insert("files".into(), json!([part]));
     let mut reply = api.post("/mcp/tasks/attachments", Some(&body.into()))?;
@@ -135,6 +136,7 @@ fn base64(data: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use ht_core::ids::CommentId;
     use serde_json::json;
 
     use super::{base64, mime_type, sniff_mime, upload, url_filename};
@@ -171,7 +173,8 @@ mod tests {
         let api = FakeApi::new(&replies);
         let inputs = ["https://example.test/a.png".to_owned(), "https://example.test/c.webm".to_owned()];
         let ticket = TaskRef::parse("HTPR-6834").unwrap();
-        let uploaded = upload(&api, &ticket, None, Some(7), &inputs).unwrap();
+        let comment = CommentId::parse("7").unwrap();
+        let uploaded = upload(&api, &ticket, None, Some(&comment), &inputs).unwrap();
         assert_eq!(
             uploaded,
             json!({"success": true, "attachment_status": "complete", "attachments": [{"id": 1}, {"id": 2}]})
@@ -180,6 +183,6 @@ mod tests {
         let body = json!({"ticket_number": "HTPR-6834", "comment_id": 7, "files": [file]});
         assert_eq!(api.calls()[1].2, Some(body));
         let empty = FakeApi::new(&[(200, r#"{"success":true,"attachments":[]}"#)]);
-        assert_eq!(upload(&empty, &ticket, None, Some(7), &inputs[..1]).unwrap_err().exit_code(), 7);
+        assert_eq!(upload(&empty, &ticket, None, Some(&comment), &inputs[..1]).unwrap_err().exit_code(), 7);
     }
 }

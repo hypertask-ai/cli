@@ -1,7 +1,11 @@
 use std::fmt::Write;
+use std::num::NonZeroU64;
 
+pub use ht_api::tasks::TaskIdentity as Task;
+use ht_api::tasks::{TaskListResponse, TaskSummary, TaskTarget};
+use ht_api::{Failure, Reply};
 use ht_core::http::decode;
-use ht_core::ids::BoardId;
+use ht_core::ids::{BoardId, TaskId, TicketKey};
 use ht_core::{Api, CliError, Method, Query};
 use serde_json::{Map, Value};
 
@@ -34,9 +38,9 @@ fn invalid_response(what: &str) -> CliError {
 }
 
 pub fn access_denied(status: u16, body: &str) -> bool {
-    let reply: Value = serde_json::from_str(body).unwrap_or_default();
+    let failure = Failure::read(body);
     status == 403
-        || ["error", "message"].iter().filter_map(|field| reply[field].as_str()).any(|message| {
+        || [failure.error, failure.message].into_iter().flatten().any(|message| {
             let message = message.trim();
             message.eq_ignore_ascii_case("forbidden")
                 || message.eq_ignore_ascii_case("project not found or access denied")
@@ -109,12 +113,12 @@ pub fn identifier<'a>(positional: Option<&'a str>, flag: Option<&'a str>) -> Res
 }
 
 /// How a task was named: a ticket link, `id:<n>`, bare digits or a ticket key.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TaskRef {
     Link { project: String, number: String },
     Internal(String),
     Bare(String),
-    Ticket(String),
+    Ticket(TicketKey),
 }
 
 impl TaskRef {
@@ -128,77 +132,55 @@ impl TaskRef {
         if is_numeric(text) {
             return Ok(Self::Bare(text.to_owned()));
         }
-        normalized_ticket(text).map(Self::Ticket).ok_or_else(|| usage(format!("invalid ticket: {text}")))
+        ticket_key(text).map(Self::Ticket)
     }
 
-    /// The `/mcp/tasks` query that reads this task. A bare number with `--project` is the board index.
-    pub fn add_query(&self, path: &mut Query, project: Option<&str>) -> Result<(), CliError> {
-        match self {
-            Self::Link { project: linked, number } => {
-                if project.is_some_and(|project| project != linked) {
+    /// The task as a typed request names it. A bare number with `--project` is the board index.
+    pub fn target(&self, project: Option<&str>) -> Result<TaskTarget, CliError> {
+        let project = project.map(board_number);
+        Ok(match (self, project) {
+            (Self::Link { project: linked, number }, project) => {
+                let linked = board_number(linked)?;
+                if project.transpose()?.is_some_and(|project| project != linked) {
                     return Err(usage("--project and the ticket link name different boards"));
                 }
-                positive(number, "ticket")?;
-                positive(linked, "project")?;
-                path.add("unique_index", number).add("project_id", linked);
+                TaskTarget::Index { unique_index: index(number)?, project_id: linked }
             }
-            Self::Internal(id) => {
-                positive(id, "task-id")?;
-                path.add("task_id", id);
+            (Self::Bare(number), Some(project)) => {
+                TaskTarget::Index { unique_index: index(number)?, project_id: project? }
             }
-            Self::Bare(number) => {
-                positive(number, "task-id")?;
-                match project {
-                    Some(project) => {
-                        positive(project, "project")?;
-                        path.add("unique_index", number).add("project_id", project);
-                    }
-                    None => {
-                        path.add("task_id", number);
-                    }
-                }
+            (Self::Internal(id) | Self::Bare(id), _) => TaskTarget::Id { task_id: task_id(id)? },
+            (Self::Ticket(ticket), project) => {
+                TaskTarget::Ticket { ticket_number: ticket.clone(), project_id: project.transpose()? }
             }
-            Self::Ticket(ticket) => {
-                path.add("ticket_number", ticket);
-                if let Some(project) = project {
-                    positive(project, "project")?;
-                    path.add("project_id", project);
-                }
-            }
-        }
+        })
+    }
+
+    pub fn add_query(&self, path: &mut Query, project: Option<&str>) -> Result<(), CliError> {
+        self.target(project)?.add_query(path);
         Ok(())
     }
 
     pub fn add_body(&self, body: &mut Map<String, Value>, project: Option<&str>) -> Result<(), CliError> {
-        match self {
-            Self::Link { project: linked, number } => {
-                if project.is_some_and(|project| project != linked) {
-                    return Err(usage("--project and the ticket link name different boards"));
-                }
-                body.insert("unique_index".into(), positive(number, "ticket")?.into());
-                body.insert("project_id".into(), positive(linked, "project")?.into());
-            }
-            Self::Internal(id) => {
-                body.insert("task_id".into(), positive(id, "task-id")?.into());
-            }
-            Self::Bare(number) => match project {
-                Some(project) => {
-                    body.insert("unique_index".into(), positive(number, "ticket")?.into());
-                    body.insert("project_id".into(), positive(project, "project")?.into());
-                }
-                None => {
-                    body.insert("task_id".into(), positive(number, "task-id")?.into());
-                }
-            },
-            Self::Ticket(ticket) => {
-                body.insert("ticket_number".into(), ticket.clone().into());
-                if let Some(project) = project {
-                    body.insert("project_id".into(), positive(project, "project")?.into());
-                }
-            }
+        if let Value::Object(target) = ht_api::body(&self.target(project)?)? {
+            body.extend(target);
         }
         Ok(())
     }
+}
+
+/// A board id typed by the user, refused with the flag's name.
+pub fn board_number(text: &str) -> Result<BoardId, CliError> {
+    BoardId::parse(&positive(text, "project")?.to_string())
+}
+
+/// An internal task id typed by the user.
+pub fn task_id(text: &str) -> Result<TaskId, CliError> {
+    TaskId::parse(&positive(text, "task-id")?.to_string())
+}
+
+fn index(text: &str) -> Result<NonZeroU64, CliError> {
+    NonZeroU64::new(positive(text, "ticket")?).ok_or_else(|| usage("ticket must be a positive integer"))
 }
 
 /// `https://app.hypertask.ai/detail/project-15/8341` gives the board `15` and the ticket number `8341`.
@@ -224,13 +206,9 @@ pub fn normalized_ticket(text: &str) -> Option<String> {
     (prefix_ok && is_numeric(number)).then(|| text.to_ascii_uppercase())
 }
 
-/// The task a reference resolved to.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Task {
-    pub id: i64,
-    pub project_id: i64,
-    ticket_number: Option<String>,
-    board: Option<String>,
+pub fn ticket_key(text: &str) -> Result<TicketKey, CliError> {
+    let key = normalized_ticket(text).and_then(|ticket| TicketKey::parse(&ticket).ok());
+    key.ok_or_else(|| usage(format!("invalid ticket: {text}")))
 }
 
 /// Resolves a reference to one task. A bare number without `--project` is an internal id on any board,
@@ -251,14 +229,14 @@ pub fn task(api: &dyn Api, reference: &TaskRef, project: Option<&str>) -> Result
                 return on_board(api, number, project);
             }
             let found = fetch(api, "task_id", number, None)?.ok_or_else(|| CliError::NotFound(miss_note(number)))?;
-            eprintln!("{}", note(number, found.id, found.ticket_number.as_deref(), found.board.as_deref()));
+            eprintln!("{}", note(number, &found.id, found.ticket_number.as_deref(), found.board_title.as_deref()));
             Ok(found)
         }
-        TaskRef::Ticket(ticket) => fetch(api, "ticket_number", ticket, project)?.ok_or_else(not_found),
+        TaskRef::Ticket(ticket) => fetch(api, "ticket_number", ticket.get(), project)?.ok_or_else(not_found),
     }
 }
 
-fn note(number: &str, id: i64, ticket: Option<&str>, board: Option<&str>) -> String {
+fn note(number: &str, id: &TaskId, ticket: Option<&str>, board: Option<&str>) -> String {
     format!(
         "{number} is task id {id}: {} on {}. {BARE_NUMBER}",
         ticket.unwrap_or("an untitled task"),
@@ -270,15 +248,9 @@ pub fn miss_note(number: &str) -> String {
     format!("no task has id {number}. {TICKET_NUMBER}")
 }
 
-pub fn read_note(number: &str, reply: &Value) -> Option<String> {
-    match reply["tasks"].as_array() {
-        Some(tasks) if tasks.is_empty() => Some(miss_note(number)),
-        Some(tasks) => {
-            let row = &tasks[0];
-            Some(note(number, integer_field(row, "id")?, row["ticketNumber"].as_str(), row["boardTitle"].as_str()))
-        }
-        None => reply["error"].as_str().filter(|error| error.contains("not found")).map(|_| miss_note(number)),
-    }
+pub fn read_note(number: &str, tasks: &[TaskSummary]) -> Option<String> {
+    let Some(row) = tasks.first() else { return Some(miss_note(number)) };
+    Some(note(number, row.id.as_ref()?, row.ticket_number.as_deref(), row.board_title.as_deref()))
 }
 
 pub fn refuse_bare_write(api: &dyn Api, reference: &TaskRef, project: Option<&str>) -> Result<(), CliError> {
@@ -289,14 +261,14 @@ pub fn refuse_bare_write(api: &dyn Api, reference: &TaskRef, project: Option<&st
     let Ok(Some(found)) = fetch(api, "task_id", number, None) else { return Ok(()) };
     let id = found.id;
     let ticket = found.ticket_number.as_deref().unwrap_or("an unnamed task");
-    let board = found.board.as_deref().unwrap_or("another board");
+    let board = found.board_title.as_deref().unwrap_or("another board");
     let advice = format!("Pass the ticket number to write to the ticket, or id:{id} to write to that task");
     Err(usage(format!("nothing was written: {number} is task id {id}: {ticket} on {board}. {advice}")))
 }
 
 /// A bare number on a named board: the board index and the internal id must not name two different tasks.
 fn on_board(api: &dyn Api, number: &str, project: &str) -> Result<Task, CliError> {
-    let project_id = i64::try_from(positive(project, "project")?).map_err(|_| usage("project id is too large"))?;
+    let project_id = board_number(project)?;
     let by_index = fetch(api, "unique_index", number, Some(project))?;
     let by_id = fetch(api, "task_id", number, None)?;
     let by_id_here = by_id.clone().filter(|found| found.project_id == project_id);
@@ -327,24 +299,18 @@ fn fetch(api: &dyn Api, key: &str, value: &str, project: Option<&str>) -> Result
     if status == 404 {
         return Ok(None);
     }
-    let envelope: Value = serde_json::from_str(&body).unwrap_or_default();
-    if envelope["success"] == false && envelope["error"].as_str().is_some_and(|error| error.contains("not found")) {
+    let failure = Failure::read(&body);
+    if failure.success == Some(false) && failure.error_contains("not found") {
         return Ok(None);
     }
-    let reply = decode(status, &body)?;
-    let Some(row) = reply["tasks"].as_array().and_then(|tasks| tasks.first()) else { return Ok(None) };
-    let id = integer_field(row, "id").ok_or_else(|| invalid_response("task id"))?;
-    let project_id = integer_field(row, "projectId")
-        .or_else(|| integer_field(row, "project_id"))
-        .ok_or_else(|| invalid_response("task project id"))?;
-    let text = |name: &str| row[name].as_str().map(str::to_owned);
-    Ok(Some(Task { id, project_id, ticket_number: text("ticketNumber"), board: text("boardTitle") }))
+    let reply = Reply::<TaskListResponse<Task>>::decode(status, &body)?;
+    Ok(reply.data.tasks.into_iter().next())
 }
 
 #[cfg(test)]
 mod tests {
     use ht_core::Query;
-    use ht_core::ids::BoardId;
+    use ht_core::ids::{BoardId, TaskId, TicketKey};
 
     use super::{TaskRef, section_id, task};
     use crate::commands::fake::FakeApi;
@@ -355,7 +321,7 @@ mod tests {
         assert_eq!(link, TaskRef::Link { project: "15".into(), number: "8341".into() });
         assert_eq!(TaskRef::parse("id:37799").unwrap(), TaskRef::Internal("37799".into()));
         assert_eq!(TaskRef::parse("5834").unwrap(), TaskRef::Bare("5834".into()));
-        assert_eq!(TaskRef::parse(" htpr_x-12 ").unwrap(), TaskRef::Ticket("HTPR_X-12".into()));
+        assert_eq!(TaskRef::parse(" htpr_x-12 ").unwrap(), TaskRef::Ticket(TicketKey::parse("HTPR_X-12").unwrap()));
         assert!(["HTPR", "-1", "1X-2", "A-1-2", "A-"].iter().all(|bad| TaskRef::parse(bad).is_err()));
     }
 
@@ -399,7 +365,7 @@ mod tests {
         let api = FakeApi::new(&[(200, same.as_str()), (200, other.as_str()), (200, same.as_str()), (404, "{}")]);
         let bare = TaskRef::Bare("12".into());
         assert_eq!(task(&api, &bare, Some("15")).unwrap_err().exit_code(), 2);
-        assert_eq!(task(&api, &bare, Some("15")).unwrap().id, 70);
+        assert_eq!(task(&api, &bare, Some("15")).unwrap().id, TaskId::parse("70").unwrap());
         assert_eq!(
             api.lines(),
             [

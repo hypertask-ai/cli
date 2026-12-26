@@ -1,12 +1,16 @@
 use clap::Args;
+use ht_api::Reply;
+use ht_api::tasks::{MoveTaskRequest, TaskRecord, TaskTarget, UpdateTaskRequest};
 use ht_core::query::encode;
 use ht_core::{Api, CliError, Method, Query};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use super::write::confirm_section;
-use super::{Ticket, board_of, positive_id, with_task_link};
-use crate::commands::resolve::{identifier, miss_note, normalized_ticket, read_note, section_id};
-use crate::commands::{board, missing, positive, usage};
+use super::{Ticket, with_task_link};
+use crate::commands::resolve::{
+    board_number, identifier, miss_note, normalized_ticket, read_note, section_id, task_id,
+};
+use crate::commands::{board, is_projection, missing, positive, usage};
 
 #[derive(Args, Debug)]
 pub struct GetArgs {
@@ -130,16 +134,20 @@ pub fn get(api: &dyn Api, args: &GetArgs) -> Result<Value, CliError> {
     let mut ticket = Ticket::new(api, identifier(args.ticket.as_deref(), args.task.as_deref())?, project)?;
     let mut path = ticket.query("/mcp/tasks")?;
     path.add_opt("fields", args.fields.as_deref());
-    let Some(number) = ticket.bare_number().filter(|_| project.is_none()) else { return api.get(path.as_str()) };
+    let projected = is_projection(args.fields.as_deref());
+    let Some(number) = ticket.bare_number().filter(|_| project.is_none()) else {
+        return Ok(Reply::tasks::<TaskRecord>(api.get(path.as_str())?, projected)?.raw);
+    };
     let reply = api.get(path.as_str()).inspect_err(|err| {
         if err.exit_code() == 4 {
             eprintln!("{}", miss_note(number));
         }
     })?;
-    if let Some(note) = read_note(number, &reply) {
+    let reply = Reply::tasks::<TaskRecord>(reply, projected)?;
+    if let Some(note) = read_note(number, &reply.data.tasks) {
         eprintln!("{note}");
     }
-    Ok(reply)
+    Ok(reply.raw)
 }
 
 pub fn agent_log(api: &dyn Api, args: &AgentLogArgs) -> Result<Value, CliError> {
@@ -180,7 +188,7 @@ pub fn context(api: &dyn Api, args: &ContextArgs) -> Result<Value, CliError> {
 pub fn ticket_context(api: &dyn Api, ticket: &str, project: Option<&str>, summary: bool) -> Result<Value, CliError> {
     let found = Ticket::new(api, ticket, project)?.task()?;
     if let Some(project) = project
-        && positive_id(project, "project")? != found.project_id
+        && board_number(project)? != found.project_id
     {
         return Err(usage(format!("{ticket} is on project {}, not project {project}", found.project_id)));
     }
@@ -240,34 +248,39 @@ pub fn move_task(api: &dyn Api, args: &MoveArgs) -> Result<Value, CliError> {
     let mut ticket = Ticket::new(api, &args.ticket, project)?;
     if let Some(target) = &args.to {
         let task_id = if ticket.bare_number().is_some() && project.is_none() {
-            positive_id(&args.ticket, "task-id")?
+            task_id(&args.ticket)?
         } else {
             ticket.task()?.id
         };
-        let mut body = json!({"task_id": task_id, "target_project_id": positive(target, "to")?});
-        if let Some(section) = args.destination.as_deref().or(args.to_section.as_deref()) {
-            body["target_section_id"] = section_id(api, &board(target)?, section)?.into();
-        }
-        return api.post("/mcp/tasks/move", Some(&body));
+        let target_project_id = board(&positive(target, "to")?.to_string())?;
+        let section = args.destination.as_deref().or(args.to_section.as_deref());
+        let target_section_id = section.map(|section| section_id(api, &target_project_id, section)).transpose()?;
+        return cross_board_move(api, &MoveTaskRequest { task_id, target_project_id, target_section_id });
     }
     let section = args.destination.as_deref().or(args.section.as_deref()).or(args.to_section.as_deref());
     let section = section.ok_or_else(|| missing("--section <name>"))?;
     let found = ticket.task()?;
-    let section = section_id(api, &board_of(found.project_id)?, section)?;
-    let reply = api.post("/mcp/tasks/update", Some(&json!({"task_id": found.id, "sectionId": section})))?;
-    confirm_section(api, found.id, section)?;
+    let section = section_id(api, &found.project_id, section)?;
+    let mut request = UpdateTaskRequest::new(TaskTarget::Id { task_id: found.id.clone() });
+    request.section_id = Some(section);
+    let reply = api.post("/mcp/tasks/update", Some(&ht_api::body(&request)?))?;
+    confirm_section(api, &found.id, section)?;
     with_task_link(reply)
 }
 
 pub fn move_board(api: &dyn Api, args: &MoveBoardArgs) -> Result<Value, CliError> {
-    let mut body = json!({
-        "task_id": positive(&args.task, "task-id")?,
-        "target_project_id": positive(&args.target_project, "target-project")?,
-    });
-    if let Some(section) = &args.target_section {
-        body["target_section_id"] = positive(section, "target-section")?.into();
-    }
-    api.post("/mcp/tasks/move", Some(&body))
+    let target_section_id =
+        args.target_section.as_deref().map(|section| positive(section, "target-section")).transpose()?;
+    let request = MoveTaskRequest {
+        task_id: task_id(&args.task)?,
+        target_project_id: board(&positive(&args.target_project, "target-project")?.to_string())?,
+        target_section_id,
+    };
+    cross_board_move(api, &request)
+}
+
+fn cross_board_move(api: &dyn Api, request: &MoveTaskRequest) -> Result<Value, CliError> {
+    api.post("/mcp/tasks/move", Some(&ht_api::body(request)?))
 }
 
 #[cfg(test)]
@@ -275,6 +288,8 @@ mod tests {
     use serde_json::json;
 
     use super::super::tests::{get, last, post, refused, run, sent};
+
+    const NONE: &str = r#"{"tasks":[]}"#;
 
     #[test]
     fn get_reads_tickets_ids_and_board_indexes() {
@@ -290,12 +305,13 @@ mod tests {
             (&["get", "HTPR-8509", "--task", "HTPR-8510"], "/mcp/tasks?ticket_number=HTPR-8509"),
         ];
         for (args, path) in cases {
-            assert_eq!(sent(args, &[]), [get(path)], "{args:?}");
+            assert_eq!(sent(args, &[(200, NONE)]), [get(path)], "{args:?}");
         }
-        let by_index = [
-            (200, r#"{"success":true,"tasks":[{"id":9001,"projectId":15}]}"#),
-            (200, r#"{"success":true,"tasks":[]}"#),
-        ];
+        for bad in ["{}", r#"{"tasks":[{"id":1,"projectId":15}]}"#, r#"{"tasks":[{"id":1,"name":"T","projectId":15}]}"#]
+        {
+            assert_eq!(refused(&["get", "HTPR-1"], &[(200, bad)]), (7, 1), "{bad}");
+        }
+        let by_index = [(200, r#"{"success":true,"tasks":[{"id":9001,"projectId":15}]}"#), (200, NONE), (200, NONE)];
         assert_eq!(last(&["get", "5661", "--project", "15"], &by_index), get("/mcp/tasks?task_id=9001"));
         let clash =
             [(200, r#"{"tasks":[{"id":100,"projectId":15}]}"#), (200, r#"{"tasks":[{"id":200,"projectId":15}]}"#)];

@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 base64 = { version = "0.23", default-features = false, features = ["std"] }
 clap = { version = "4.5", features = ["derive"] }
+ht-api = { path = "../ht-api" }
 ht-core = { path = "../ht-core" }
 ring = "0.17"
 serde_json = { version = "1", features = ["preserve_order"] }
