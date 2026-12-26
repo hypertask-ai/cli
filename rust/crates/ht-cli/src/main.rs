@@ -12,6 +12,7 @@ use std::process::ExitCode;
 use clap::{CommandFactory, Parser, Subcommand};
 use ht_core::config::{config_path, has_environment_token};
 use ht_core::error::json_requested;
+use ht_core::http::latest_version;
 use ht_core::{Api, CliError, Config};
 use serde_json::json;
 
@@ -276,9 +277,11 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error) => {
+            let config = Config::load(flags.0, flags.1);
+            let error = if human { auth::explain_rejection(error, &config, latest_version()) } else { error };
             let code = fail(&error, json, human);
             if reportable {
-                reports::send(&words, &Config::load(flags.0, flags.1), &error);
+                reports::send(&words, &config, &error);
             }
             code
         }
@@ -432,14 +435,16 @@ fn emit(text: &str) {
 
 /// The login report in the Zig CLI's field order. A failed login still prints it, then exits nonzero.
 fn status(api: &dyn Api, config: &Config, path: &Path, human: bool) -> Result<String, CliError> {
-    let (report, failure) = auth::status(api, config, path);
-    let report = report.to_string();
-    let Some(error) = failure else { return Ok(report) };
+    let (mut report, failure) = auth::status(api, config, path);
+    let Some(error) = failure else { return Ok(report.to_string()) };
     if human {
-        emit(&output::present(report, None, human));
+        if let Some(fields) = report.as_object_mut() {
+            fields.shift_remove("message");
+        }
+        emit(&output::present(report.to_string(), None, human));
         return Err(error);
     }
-    Err(error.with_stdout(&report))
+    Err(error.with_stdout(&report.to_string()))
 }
 
 #[cfg(test)]

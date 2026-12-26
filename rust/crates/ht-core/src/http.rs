@@ -1,4 +1,5 @@
 use std::io::ErrorKind;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
@@ -21,11 +22,17 @@ const IDENTITY: (&str, &str) = ("Accept-Encoding", "identity");
 const MAX_REDIRECTS: u8 = 3;
 
 static LAST_STATUS: AtomicU16 = AtomicU16::new(0);
+static LATEST_VERSION: OnceLock<String> = OnceLock::new();
 
 /// The HTTP status of the last API reply, or `None` when the last request got no reply.
 #[must_use]
 pub fn last_status() -> Option<u16> {
     Some(LAST_STATUS.load(Ordering::Relaxed)).filter(|status| *status != 0)
+}
+
+#[must_use]
+pub fn latest_version() -> Option<&'static str> {
+    LATEST_VERSION.get().map(String::as_str)
 }
 
 /// The HTTP methods the `/api/mcp/*` routes use.
@@ -300,6 +307,9 @@ impl ApiClient {
         })?;
         let status = response.status().as_u16();
         LAST_STATUS.store(status, Ordering::Relaxed);
+        if let Some(latest) = header(&response, "x-cli-latest-version") {
+            LATEST_VERSION.set(latest).ok();
+        }
         let (retry_after, location) = (header(&response, "retry-after"), header(&response, "location"));
         let text = read_text(&mut response, &self.wire)?;
         Ok(Reply { status, text, retry_after, location })

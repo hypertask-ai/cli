@@ -75,6 +75,9 @@ pub fn features(api: &dyn Api, json: bool) -> Result<String, CliError> {
     for row in reply["features"].as_array().ok_or_else(invalid)? {
         let key = row["key"].as_str().ok_or_else(invalid)?;
         let about = without_flag_notes(row["description"].as_str().ok_or_else(invalid)?);
+        if is_ticket_slug(key) || about.is_empty() {
+            continue;
+        }
         let link = row["url"].as_str().map_or_else(String::new, |url| format!(" ({url})"));
         let name = row["name"].as_str().unwrap_or(key);
         lines[usize::from(!key.starts_with("core-"))].push(format!("{name}: {about}{link}"));
@@ -82,8 +85,14 @@ pub fn features(api: &dyn Api, json: bool) -> Result<String, CliError> {
     Ok(lines.concat().join("\n"))
 }
 
+fn is_ticket_slug(key: &str) -> bool {
+    let number = key.split('-').nth(1).unwrap_or_default();
+    !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 fn without_flag_notes(about: &str) -> String {
-    let shown: String = about.split_inclusive(". ").filter(|sentence| !sentence.starts_with("Off ")).collect();
+    let is_flag_note = |sentence: &str| sentence.starts_with("On ") || sentence.starts_with("Off ");
+    let shown: String = about.split_inclusive(". ").filter(|sentence| !is_flag_note(sentence)).collect();
     shown.trim_end().to_owned()
 }
 
@@ -185,6 +194,25 @@ mod tests {
         assert!(features(true).contains(about));
         let gone = super::features(&FakeApi::new(&[(404, "{}")]), false).unwrap_err();
         assert_eq!((gone.exit_code(), gone.stdout()), (4, None));
+    }
+
+    #[test]
+    fn features_never_show_internal_rollout_flags() {
+        let row = |key: &str, name: &str, about: &str| json!({"key": key, "name": name, "description": about});
+        let lease = "Manager agents must show proof of the current manager lease before they can switch a flag.";
+        let listed = json!({"features": [
+            row("yper4-801-manager-lease-flag-switch", "yper4 801 manager lease flag switch", lease),
+            row("htpr-9625-agents-join-boards", "agents join boards", "On lets an agent add itself. Off keeps it out."),
+            row("hyfa-12-probe", "probe", "Daily funnel probe."),
+            row("hyci-210-runner", "runner", "Runner rollout."),
+            row("switches", "Switches", "On lets an agent join. Off keeps the refusal."),
+            row("chat", "Chat", "Answers questions. On lets an agent join. Off hides it."),
+            row("core-inbox", "Inbox", "Read and manage your notifications."),
+        ]})
+        .to_string();
+        let features = |json: bool| super::features(&FakeApi::new(&[(200, listed.as_str())]), json).unwrap();
+        assert_eq!(features(false), "Inbox: Read and manage your notifications.\nChat: Answers questions.");
+        assert!(features(true).contains("yper4-801-manager-lease-flag-switch"));
     }
 
     #[test]

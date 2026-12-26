@@ -22,6 +22,11 @@ FAILURES = {
     "403": (5, DENIED, ("does not have access", "Project not found or access denied", "Keep the current token")),
     "404": (4, '{"title":"Not Found","status":404,"detail":"No such board"}', ("was not found: No such board",)),
 }
+REJECTED = json.dumps({
+    "success": False, "reason": "invalid_token", "error": "Unauthorized. Invalid or missing authentication token.",
+    "detail": "Authentication required. Open https://app.hypertask.ai/agents. An owner can renew the same agent: "
+              "hypertask agents rotate-token --id <agent-id>. Older CLI? Update available: https://example.test",
+})
 POINTERS = {
     ("tsk", "list"): "Did you mean 'hypertask task'?",
     ("boards", "list"): "hypertask project list",
@@ -35,6 +40,13 @@ POINTERS = {
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         status = self.path.split("/")[1]
+        if status.startswith("latest-"):
+            self.send_response(401)
+            self.send_header("x-cli-latest-version", status.removeprefix("latest-"))
+            self.send_header("Content-Length", str(len(REJECTED)))
+            self.end_headers()
+            self.wfile.write(REJECTED.encode())
+            return
         body = (FAILURES[status][1] if status in FAILURES else BODY).encode()
         self.send_response(int(status) if status in FAILURES else 200)
         self.send_header("Content-Length", str(len(body)))
@@ -89,6 +101,16 @@ def check_failures(binary: str, base: str, env: dict[str, str]) -> None:
         assert (code, shown) == (2, "") and pointer in stderr and "valid commands:" not in stderr, stderr
 
 
+def check_rejected_login(binary: str, base: str, env: dict[str, str]) -> None:
+    for latest, is_newer in (("0.2.1", False), ("99.0.0", True)):
+        for words in (("task", "list", "--project", "15"), ("status",)):
+            code, shown, stderr = run_on_terminal([binary, "--api-url", f"{base}/latest-{latest}", *words], env)
+            assert code == 10 and "login was rejected" in stderr and stderr.count("Next: ") == 1, (code, stderr)
+            assert ("Update available: 99.0.0" in stderr) == is_newer, stderr
+            assert "rotate-token" not in shown + stderr and "Older CLI" not in shown + stderr, (shown, stderr)
+            assert len(stderr) < 400, stderr
+
+
 def main() -> int:
     binary = str(Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "rust/target/release/hypertask").resolve())
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -119,6 +141,7 @@ def main() -> int:
             for name, value in (("HYPERTASK_OUTPUT", "json"), ("CLAUDECODE", "1"), ("CODEX_CI", "1"), ("TERM", "dumb")):
                 assert on_terminal(command, {**env, name: value}) == BODY + "\n", name
             check_failures(binary, f"http://127.0.0.1:{server.server_port}", env)
+            check_rejected_login(binary, f"http://127.0.0.1:{server.server_port}", env)
     finally:
         server.shutdown()
     print("human terminal checks passed")
