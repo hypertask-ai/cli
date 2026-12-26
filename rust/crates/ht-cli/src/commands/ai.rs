@@ -1,4 +1,5 @@
 use clap::{Args, Subcommand};
+use ht_api::generated::ImproveTextRequest;
 use ht_core::{Api, CliError, Query};
 use serde_json::{Map, Value, json};
 
@@ -85,7 +86,8 @@ fn improve(api: &dyn Api, args: &ImproveArgs) -> Result<Value, CliError> {
         Some(ticket) => resolve::task(api, &TaskRef::parse(ticket)?, args.project.as_deref())?.project_id,
         None => board_number(args.project.as_deref().ok_or_else(|| missing("--project <id>"))?)?,
     };
-    api.post("/mcp/ai/improve", Some(&json!({"project_id": project, "text": text, "command": command})))
+    let request = ImproveTextRequest { project_id: project, task_id: None, text, command: Some(command) };
+    api.post("/mcp/ai/improve", Some(&ht_api::body(&request)?))
 }
 
 fn stdin_text() -> Result<String, CliError> {

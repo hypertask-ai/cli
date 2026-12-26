@@ -12,6 +12,7 @@ SCRIPTS = Path(__file__).resolve().parent
 SUITE_TIMEOUT = 300
 OWN_ARGUMENTS = {
     "automerge_workflow_test.py": [],
+    "gen_openapi_models_test.py": [],
     "parity_test.py": ["--architecture-only"],
     "parity_test_test.py": [],
 }

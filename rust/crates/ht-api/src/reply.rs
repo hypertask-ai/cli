@@ -5,6 +5,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::generated::ProblemDetails;
+
 /// A reply that matched `T`, next to the server's own JSON, which commands print unchanged.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reply<T> {
@@ -51,7 +53,12 @@ pub struct Failure {
 impl Failure {
     #[must_use]
     pub fn read(text: &str) -> Self {
-        serde_json::from_str(text).unwrap_or_default()
+        let failure: Self = serde_json::from_str(text).unwrap_or_default();
+        if failure.error.is_some() || failure.message.is_some() {
+            return failure;
+        }
+        let problem = serde_json::from_str::<ProblemDetails>(text).ok();
+        Self { error: problem.map(|problem| problem.detail), ..failure }
     }
 
     #[must_use]
@@ -69,5 +76,10 @@ mod tests {
         let failure = Failure::read(r#"{"success":false,"error":"Task not found"}"#);
         assert!(failure.success == Some(false) && failure.error_contains("not found"));
         assert_eq!(Failure::read("<html>"), Failure::default());
+        let problem = r#"{"type":"about:blank","title":"Not Found","status":404,"detail":"Task not found"}"#;
+        assert!(Failure::read(problem).error_contains("not found"));
+        let both =
+            r#"{"type":"x","title":"t","status":409,"detail":"new","error":"old","allowed_values":[1,"a",null]}"#;
+        assert_eq!(Failure::read(both).error.as_deref(), Some("old"));
     }
 }

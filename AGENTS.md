@@ -23,6 +23,8 @@ Builds and tests run on GitHub-hosted CI, never on the shared VPS. `rust/rust-to
 
 `generated.rs` in that crate comes from `spec/openapi.json`, a copy of Hypertask's OpenAPI spec. Never edit it: change the spec copy or the tables in `scripts/gen_openapi_models.py`, then run `python3 scripts/gen_openapi_models.py`. CI runs it with `--check` and fails when the file is out of date.
 
+On pull requests, CI also runs `python3 scripts/gen_openapi_models.py --check-live`, which fails when the live spec has something `spec/openapi.json` lacks. A copy that is ahead of live passes, so it can be refreshed before a server deploy.
+
 ## Shipping a change
 
 Branch off `main`, push, open a PR with base `main`, and enable auto-merge (`gh pr merge --auto --squash`). Auto-merge is on for this repo. There is no branch protection, so a green PR merges itself.

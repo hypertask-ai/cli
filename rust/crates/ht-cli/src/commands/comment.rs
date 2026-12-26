@@ -5,6 +5,7 @@ use ht_api::Reply;
 use ht_api::comments::{
     AddCommentRequest, AddCommentResponse, CommentListResponse, ListCommentsRequest, UpdateCommentRequest,
 };
+use ht_api::generated::ImproveTextRequest;
 use ht_api::tasks::ContentType;
 use ht_core::http::decode;
 use ht_core::ids::CommentId;
@@ -283,7 +284,9 @@ fn publish(
 fn improve(api: &dyn Api, ticket: &mut Ticket, text: &str, command: Option<&str>) -> Result<String, CliError> {
     let project = ticket.task()?.project_id;
     let command = improve_command(command.unwrap_or("improve-readability"))?;
-    let reply = api.post("/mcp/ai/improve", Some(&json!({"project_id": project, "text": text, "command": command})))?;
+    let request =
+        ImproveTextRequest { project_id: project, task_id: None, text: text.to_owned(), command: Some(command) };
+    let reply = api.post("/mcp/ai/improve", Some(&ht_api::body(&request)?))?;
     reply.get("html").and_then(Value::as_str).map(str::to_owned).ok_or_else(|| invalid("the rewrite has no html"))
 }
 

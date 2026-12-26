@@ -2,6 +2,7 @@
 """Generate rust/crates/ht-api/src/generated.rs from spec/openapi.json.
 
 Run without arguments to write the file, or with --check to fail when it is out of date.
+--check-live compares spec/openapi.json with the live spec and fails when the live one has something the copy lacks.
 The tables below hold everything the spec cannot say. An entry that no longer fits the spec stops the run.
 """
 
@@ -11,10 +12,15 @@ import json
 from pathlib import Path
 import re
 import sys
+import time
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = ROOT / "spec/openapi.json"
 OUTPUT = ROOT / "rust/crates/ht-api/src/generated.rs"
+LIVE_URL = "https://app.hypertask.ai/openapi.json"
+FETCH_ATTEMPTS = 3
+SHOWN_CHANGES = 60
 
 # Fields with a type of their own in every model.
 SHARED_TYPES = {
@@ -60,8 +66,7 @@ MODELS = [
     Model("CreateCommentRequest", "post", "/api/mcp/comments"),
     Model(
         "ListTasksQuery", "get", "/api/mcp/tasks",
-        types={"offset": "String"},
-        extra={"created_by": "String", "sort_by": "String", "has_due_date": "bool"},
+        types={"offset": "String", "created_by": "String"},
         # Aliases of project_id, and the filters that ListArgs adds as `filter.<key>`.
         skip=("boardId", "board_id", "project", "projectId", "filter"),
         order=("project_id", "created_by", "sort_by", "sort_order", "status", "assigned_to", "section", "priority",
@@ -69,9 +74,21 @@ MODELS = [
     ),
     Model(
         "ListProjectsQuery", "get", "/api/mcp/projects",
-        extra={"offset": "String"},
+        types={"offset": "String"},
         skip=("filter",),
         order=("status", "limit", "offset"),
+    ),
+    Model("UpdateProjectRequest", "patch", "/api/mcp/projects/{projectId}"),
+    Model("UpdateInstructionsRequest", "put", "/api/mcp/projects/{projectId}/instructions"),
+    Model("ImproveTextRequest", "post", "/api/mcp/ai/improve"),
+    Model("NotificationIdsRequest", "post", "/api/mcp/inbox/archive", types={"notification_ids": "Vec<i64>"}),
+    Model("CreateKeyRequest", "post", "/api/mcp/admin/keys", types={"scope": "String", "expiresInDays": "i64"}),
+    Model("RevokeKeyRequest", "delete", "/api/mcp/admin/keys"),
+    Model("MintTokenRequest", "post", "/api/mcp/admin/tokens", types={"expires_in_days": "i64"}),
+    Model("RevokeTokenRequest", "delete", "/api/mcp/admin/tokens"),
+    Model(
+        "ProblemDetails", "schema", "ProblemDetails",
+        types={"status": "u16", "success": "bool", "allowed_values": "Vec<Value>"},
     ),
 ]
 
@@ -88,7 +105,8 @@ class Field:
 
     @property
     def name(self):
-        return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", self.wire).lower()
+        name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", self.wire).lower()
+        return "r#type" if name == "type" else name
 
 
 def pascal(text):
@@ -108,16 +126,20 @@ class Generator:
             "//! Generated from `spec/openapi.json` by `scripts/gen_openapi_models.py`. Do not edit.\n\n"
             "use ht_core::Query;\n"
             f"use ht_core::ids::{{{', '.join(ids)}}};\n"
-            "use serde::{Deserialize, Serialize};\n\n"
+            "use serde::{Deserialize, Serialize};\n"
+            "use serde_json::Value;\n\n"
             "use crate::tasks::{LabelId, Patch};\n\n"
         ) + body
 
     def model(self, model):
+        source = self.spec["components"]["schemas"] if model.method == "schema" else self.spec["paths"]
         try:
-            operation = self.spec["paths"][model.path][model.method]
+            operation = source[model.path] if model.method == "schema" else source[model.path][model.method]
         except KeyError:
             raise SpecError(f"the spec has no {model.method.upper()} {model.path}") from None
-        if model.method == "get":
+        if model.method == "schema":
+            schemas, required = operation["properties"], set(operation.get("required", []))
+        elif model.method == "get":
             schemas = {item["name"]: item.get("schema") for item in operation["parameters"] if item["in"] == "query"}
             required = {item["name"] for item in operation["parameters"] if item.get("required")}
         else:
@@ -204,7 +226,7 @@ class Generator:
             f"pub struct {name} {{",
         ]
         for item in fields:
-            attributes = [f'rename = "{item.wire}"'] if item.name != item.wire else []
+            attributes = [f'rename = "{item.wire}"'] if item.name.removeprefix("r#") != item.wire else []
             kind = item.kind
             if kind.startswith("Patch<"):
                 attributes += ['default = "Patch::keep"', 'skip_serializing_if = "Patch::is_keep"']
@@ -255,12 +277,113 @@ class Generator:
         ])
 
 
+def schema_lines(schema, where):
+    if not isinstance(schema, dict):
+        return
+    if "$ref" in schema:
+        yield f"{where}: {schema['$ref']}"
+    kinds = schema.get("type", [])
+    kinds = [kinds] if isinstance(kinds, str) else kinds
+    if kinds:
+        yield f"{where}: {' or '.join(sorted(kinds))}"
+    values = [*schema.get("enum", []), *([schema["const"]] if "const" in schema else [])]
+    for value in values:
+        yield f"{where}: accepts {json.dumps(value)}"
+    for name in schema.get("required", []):
+        yield f"{where}.{name}: required"
+    for name, child in schema.get("properties", {}).items():
+        yield f"{where}.{name}"
+        yield from schema_lines(child, f"{where}.{name}")
+    yield from schema_lines(schema.get("items"), f"{where}[]")
+    yield from schema_lines(schema.get("additionalProperties"), f"{where}.*")
+    for branch in [*schema.get("anyOf", []), *schema.get("oneOf", []), *schema.get("allOf", [])]:
+        yield from schema_lines(branch, where)
+
+
+def content_lines(holder, where):
+    if "$ref" in holder:
+        yield f"{where}: {holder['$ref']}"
+    for media, content in holder.get("content", {}).items():
+        yield from schema_lines(content.get("schema"), f"{where} {media}")
+
+
+def parameter_lines(parameter, where):
+    if "$ref" not in parameter:
+        where = f"{where} {parameter['in']} {parameter['name']}"
+        yield where
+    if parameter.get("required"):
+        yield f"{where}: required"
+    yield from schema_lines(parameter.get("schema"), where)
+    yield from content_lines(parameter, where)
+
+
+def signatures(spec):
+    lines = set()
+    for path, item in spec["paths"].items():
+        for method, operation in item.items():
+            if not isinstance(operation, dict):
+                continue
+            where = f"{method.upper()} {path}"
+            lines.add(where)
+            for parameter in [*item.get("parameters", []), *operation.get("parameters", [])]:
+                lines.update(parameter_lines(parameter, where))
+            body = operation.get("requestBody", {})
+            if body.get("required"):
+                lines.add(f"{where} body: required")
+            lines.update(content_lines(body, f"{where} body"))
+            for status, response in operation.get("responses", {}).items():
+                lines.add(f"{where} {status}")
+                lines.update(content_lines(response, f"{where} {status}"))
+    components = spec.get("components", {})
+    for name, schema in components.get("schemas", {}).items():
+        lines.update(schema_lines(schema, f"schema {name}"))
+    for name, parameter in components.get("parameters", {}).items():
+        lines.update(parameter_lines(parameter, f"parameter {name}"))
+    for name, response in components.get("responses", {}).items():
+        lines.update(content_lines(response, f"response {name}"))
+    return lines
+
+
+def fetch(url):
+    request = Request(url, headers={"Accept": "application/json", "User-Agent": "hypertask-cli-spec-check"})
+    for attempt in range(1, FETCH_ATTEMPTS + 1):
+        try:
+            with urlopen(request, timeout=20) as response:
+                return json.load(response)
+        except (OSError, ValueError) as error:
+            if attempt == FETCH_ATTEMPTS:
+                raise SpecError(f"cannot read {url}: {error}") from None
+            time.sleep(attempt * 2)
+
+
+def check_live(url):
+    live, local = signatures(fetch(url)), signatures(json.loads(SPEC.read_text(encoding="utf-8")))
+    behind, ahead = sorted(live - local), sorted(local - live)
+    if not behind:
+        print(f"spec/openapi.json covers {url}" + (f"; {len(ahead)} entries are not live" if ahead else ""))
+        return 0
+    print(f"error: spec/openapi.json is behind {url}: {len(behind)} live entries are missing here (+), "
+          f"{len(ahead)} entries here are not live (-)", file=sys.stderr)
+    for sign, entries in (("+", behind), ("-", ahead)):
+        for entry in entries[:SHOWN_CHANGES]:
+            print(f"{sign} {entry}", file=sys.stderr)
+        if len(entries) > SHOWN_CHANGES:
+            print(f"{sign} ... and {len(entries) - SHOWN_CHANGES} more", file=sys.stderr)
+    print("Update spec/openapi.json, then run: python3 scripts/gen_openapi_models.py", file=sys.stderr)
+    return 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--check", action="store_true", help="exit 1 when the generated file is out of date")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="exit 1 when the generated file is out of date")
+    mode.add_argument("--check-live", nargs="?", const=LIVE_URL, metavar="URL",
+                      help=f"exit 1 when spec/openapi.json is behind the live spec (default: {LIVE_URL})")
     options = parser.parse_args()
     name = OUTPUT.relative_to(ROOT)
     try:
+        if options.check_live:
+            return check_live(options.check_live)
         wanted = Generator(json.loads(SPEC.read_text(encoding="utf-8"))).render()
     except SpecError as error:
         print(f"error: {error}", file=sys.stderr)
