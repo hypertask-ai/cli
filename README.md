@@ -353,7 +353,7 @@ curl -fsSL https://raw.githubusercontent.com/hypertask-ai/cli/main/scripts/insta
 hypertask --version
 ```
 
-Windows x64 binaries are available from [GitHub Releases](https://github.com/hypertask-ai/cli/releases). The npm v2 installer source is under `npm/`; publishing it is a separate owner-approved release step.
+Windows x64 binaries are available from [GitHub Releases](https://github.com/hypertask-ai/cli/releases). The npm v2 installer source is under `npm/`; each release publishes it when the `NPM_TRUSTED_PUBLISHING` repository variable is `true` and the version in `npm/package.json` is new.
 
 From 0.2.74, each release file has a GitHub build attestation. It proves that a workflow in this repository produced the file, which a checksum alone cannot. The installer does not check it. To check a downloaded file yourself with the GitHub CLI:
 

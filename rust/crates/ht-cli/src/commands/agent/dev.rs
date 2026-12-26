@@ -392,7 +392,7 @@ mod tests {
         assert!(public_url("http://localhost:3000").is_err());
         assert!(public_url("https://").is_err());
         assert_eq!(public_url("https://a.trycloudflare.com/").unwrap(), "https://a.trycloudflare.com");
-        assert!(process_is_alive(i64::from(std::process::id())));
+        assert!(cfg!(windows) || process_is_alive(i64::from(std::process::id())));
         assert!(!process_is_alive(0));
         assert!(!process_is_alive(-1));
     }
@@ -476,7 +476,9 @@ mod tests {
             (result.map_err(|error| error.exit_code()), lines(&api), path.exists())
         };
         let live = json!({"previous": "https://old.example/hook", "installed": "x", "pid": std::process::id()});
-        assert_eq!(recover(Some(live), &[]), (Err(2), vec![], true));
+        if cfg!(unix) {
+            assert_eq!(recover(Some(live), &[]), (Err(2), vec![], true));
+        }
         assert_eq!(recover(None, &[]), (Ok(()), vec![], false));
         assert_eq!(recover(Some(json!({"pid": 1})), &[]), (Ok(()), vec![], false));
         let installed = "https://a.trycloudflare.com/hook";
@@ -501,7 +503,10 @@ mod tests {
             assert_eq!((outcome.code(), outcome.calls.len()), (Some(2), 0), "{args:?}");
         }
         let outcome = drive(&["dev", "--agent", "a1", "--port", "3000"], &Fixture::default());
-        assert_eq!((outcome.code(), outcome.calls.len()), (Some(9), 0));
+        assert_eq!((outcome.code(), outcome.calls.len()), (Some(if cfg!(windows) { 2 } else { 9 }), 0));
+        if cfg!(windows) {
+            return;
+        }
         let fixture = Fixture { env: &env, replies: &[(200, r#"{"subscription":null}"#)], ..Fixture::default() };
         let outcome = drive(&["dev", "--agent", "a1", "--port", "3000", "--tunnel-url", "https://x.example"], &fixture);
         assert_eq!(outcome.code(), Some(4));

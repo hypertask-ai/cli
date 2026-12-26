@@ -74,6 +74,14 @@ jobs:
           ./scripts/install_test.sh
           npm test --prefix npm
 
+      - name: Verify npm installer version and package contents
+        run: |
+          test "$(node -p "require('./npm/install.cjs').BINARY_VERSION")" = "${GITHUB_REF_NAME#v}"
+          tarball=$(npm pack ./npm --pack-destination "$RUNNER_TEMP" | tail -n 1)
+          tar -tzf "$RUNNER_TEMP/$tarball" | LC_ALL=C sort | tee "$RUNNER_TEMP/npm-files"
+          printf 'package/%s\n' README.md bin/hypertask.exe install.cjs package.json | cmp - "$RUNNER_TEMP/npm-files"
+          echo "NPM_TARBALL=$RUNNER_TEMP/$tarball" >> "$GITHUB_ENV"
+
       - name: Download release binaries
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -98,3 +106,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --title "Hypertask CLI $GITHUB_REF_NAME"
+
+      - name: Set up Node for npm trusted publishing
+        if: vars.NPM_TRUSTED_PUBLISHING == 'true'
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+
+      - name: Publish npm installer
+        if: vars.NPM_TRUSTED_PUBLISHING == 'true'
+        run: |
+          package=$(node -p "const { name, version } = require('./npm/package.json'); name + '@' + version")
+          if [ -n "$(npm view "$package" version 2>/dev/null)" ]; then
+            echo "::warning::$package is already on npm; bump npm/package.json to publish this release"
+            exit 0
+          fi
+          npm publish "$NPM_TARBALL" --provenance --access public
