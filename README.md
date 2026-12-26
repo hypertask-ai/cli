@@ -503,7 +503,7 @@ Preview mode is an SDK option, not a CLI flag: set `dryRun: true` on `createAgen
 
 ## Pull request checks
 
-Every pull request to `main` runs the Rust format, lint and unit tests, builds the static Linux release binary and the Windows binary, then runs installer tests, capability and architecture checks, and live read-only parity. Live parity authenticates with `HYPERTASK_PARITY_TOKEN`, which must be a non-expiring agent JWT with read access to board 15 (`hypertask agents create --name 'CLI Live Parity' --project 15 --role read`). The repository's auto-merge evaluator merges eligible same-repository changes only after the current `test` check passes.
+Every pull request to `main` runs the Rust format, lint and unit tests, builds the static Linux release binary and the Windows binary, then runs installer tests, capability and architecture checks, and a live read-only contract check. The live check authenticates with `HYPERTASK_PARITY_TOKEN`, which must be a non-expiring agent JWT with read access to board 15 (`hypertask agents create --name 'CLI Live Parity' --project 15 --role read`). The repository's auto-merge evaluator merges eligible same-repository changes only after the current `test` check passes.
 
 ## Verification
 
@@ -515,9 +515,9 @@ python3 scripts/parity_test.py --architecture-only
 python3 scripts/parity_test.py
 ```
 
-`cargo test` runs the unit tests. It does not need a token or contact the live API. The final command compares read-only JSON schemas, authentication sources, human output, and error behavior across both implementations.
+`cargo test` runs the unit tests. It does not need a token or contact the live API. `--capabilities-only` checks that every command and option in `tests/golden/capability-contract.json` still exists. The final command also checks authentication sources, human output and error behavior, and compares the JSON shape of each live read with the server reply it came from.
 
-Write parity is opt-in. It creates one clearly named throwaway task per implementation on board 15, comments, moves, assigns, renames, and archives each task. Cleanup retries the archive if an earlier command fails.
+The write check is opt-in. It creates one clearly named throwaway task on board 15, then comments on, moves, assigns, renames, and archives it. Cleanup retries the archive if an earlier command fails.
 
 ```bash
 python3 scripts/parity_test.py --write --token "$HYPERTASKS_JWT_TOKEN"

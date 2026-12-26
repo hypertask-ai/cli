@@ -73,12 +73,27 @@ class ParityTest(unittest.TestCase):
             ["tasks", "update", "HTPR-2", "--status", "Archive", "--json"],
         )
 
-    def test_write_parity_rejects_a_shape_difference(self) -> None:
-        node = {"create": {"success": True, "task": {"link": {"url": "x"}}}}
-        rust = {"create": {"success": True, "task": {}}}
-        with mock.patch.object(parity_test, "write_round_trip", side_effect=[node, rust]):
-            with self.assertRaisesRegex(AssertionError, "create: JSON shape differs"):
-                parity_test.write_parity(["node"], ["rust"], "token")
+    def test_write_contract_rejects_a_reply_without_success(self) -> None:
+        replies = {"create": {"success": True}, "move": {"success": False}}
+        with mock.patch.object(parity_test, "write_round_trip", return_value=replies):
+            with self.assertRaisesRegex(AssertionError, r"without a success reply: \['move'\]"):
+                parity_test.write_contract(["rust"], "token")
+
+    def test_write_contract_rejects_a_create_without_a_link(self) -> None:
+        replies = {"create": {"success": True, "task": {"id": 1, "ticketNumber": "HTPR-1"}}}
+        with mock.patch.object(parity_test, "write_round_trip", return_value=replies):
+            with self.assertRaisesRegex(AssertionError, "lacks id, ticketNumber or link.url"):
+                parity_test.write_contract(["rust"], "token")
+
+    def test_inbox_streams_follow_the_cli_fallbacks(self) -> None:
+        self.assertEqual(
+            parity_test.inbox_streams([{"notifications": [{"id": 4}], "split": False}]),
+            {"success": True, "user_notifications": [{"id": 4}], "split": False},
+        )
+        self.assertEqual(
+            parity_test.inbox_streams([{"success": True, "agent_notifications": []}]),
+            {"success": True, "user_notifications": [], "agent_notifications": []},
+        )
 
     def test_live_parity_token_requires_a_non_expiring_agent_jwt(self) -> None:
         agent = (
@@ -104,7 +119,7 @@ class ParityTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "non-expiring agent JWT"):
             parity_test.require_live_parity_token("not-a-jwt")
 
-    def test_actionable_unknown_command_keeps_the_parity_error_shape(self) -> None:
+    def test_actionable_unknown_command_keeps_the_error_shape(self) -> None:
         stderr = (
             "valid commands: list get\n"
             "hypertask: that command does not exist\n"
@@ -121,20 +136,20 @@ class ParityTest(unittest.TestCase):
             self.assertEqual(parity_test.error_shape(stderr), "missing-required-argument:project-id")
 
     def test_arguments_allow_an_extra_optional_rust_positional(self) -> None:
-        node = (("ticket-or-task-id", False, True),)
-        self.assertTrue(parity_test.arguments_compatible(node, node))
+        contract = (("ticket-or-task-id", False, True),)
+        self.assertTrue(parity_test.arguments_compatible(contract, contract))
         self.assertTrue(
-            parity_test.arguments_compatible(node, (("ticket-or-task-id", False, True), ("section", False, False)))
+            parity_test.arguments_compatible(contract, (("ticket-or-task-id", False, True), ("section", False, False)))
         )
         self.assertFalse(
-            parity_test.arguments_compatible(node, (("ticket-or-task-id", False, True), ("section", False, True)))
+            parity_test.arguments_compatible(contract, (("ticket-or-task-id", False, True), ("section", False, True)))
         )
-        self.assertFalse(parity_test.arguments_compatible(node, ()))
+        self.assertFalse(parity_test.arguments_compatible(contract, ()))
         self.assertFalse(
-            parity_test.arguments_compatible(node, (("ticket", False, True), ("section", False, False)))
+            parity_test.arguments_compatible(contract, (("ticket", False, True), ("section", False, False)))
         )
         self.assertFalse(
-            parity_test.arguments_compatible(node, (("ticket-or-task-id", True, True), ("section", False, False)))
+            parity_test.arguments_compatible(contract, (("ticket-or-task-id", True, True), ("section", False, False)))
         )
 
     def test_write_mode_requires_an_explicit_token(self) -> None:
