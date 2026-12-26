@@ -256,13 +256,16 @@ fn main() -> ExitCode {
             emit(&page);
             return ExitCode::SUCCESS;
         }
-        Err(error) => return fail(&error, json),
+        Err(error) => return fail(&error, json, false),
     }
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
-        Err(error) => return fail(&discovery::invalid_input(&error), json),
+        Err(error) => return fail(&discovery::invalid_input(&error), json, false),
     };
     let flags = (cli.token.clone(), cli.api_url.clone());
+    let is_json_first =
+        matches!(cli.command, Command::Feedback(_) | Command::Comment { command: CommentCommand::Add(_) });
+    let human = is_human(&cli) && !(cli.json && is_json_first);
     let reportable = !matches!(cli.command, Command::Login(_) | Command::Status);
     match run(cli) {
         Ok(output) => {
@@ -272,7 +275,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error) => {
-            let code = fail(&error, json);
+            let code = fail(&error, json, human);
             if reportable {
                 reports::send(&words, &Config::load(flags.0, flags.1), &error);
             }
@@ -281,7 +284,11 @@ fn main() -> ExitCode {
     }
 }
 
-fn fail(error: &CliError, json: bool) -> ExitCode {
+fn fail(error: &CliError, json: bool, human: bool) -> ExitCode {
+    if human {
+        writeln!(io::stderr(), "{}", error.readable_report()).ok();
+        return ExitCode::from(error.exit_code());
+    }
     if let Some(text) = error.render(json) {
         emit(&text);
     }
@@ -298,8 +305,7 @@ fn run(cli: Cli) -> Result<Option<String>, CliError> {
     let flag_token = cli.token.as_deref();
     let is_json_first =
         matches!(cli.command, Command::Feedback(_) | Command::Comment { command: CommentCommand::Add(_) });
-    let is_automatic = !cli.json && !is_for_programs(&cli.command) && output::is_a_person_here();
-    let human = (cli.human || is_automatic) && !(cli.json && is_json_first);
+    let human = is_human(&cli) && !(cli.json && is_json_first);
     let printed = match cli.command {
         Command::Version => Ok(format!("hypertask {VERSION}")),
         Command::Completion { shell } => return Ok(Some(completions::script(shell, Cli::command()))),
@@ -393,6 +399,10 @@ fn manages_token(command: &Command) -> bool {
             | Command::Token { .. }
             | Command::Update(_)
     )
+}
+
+fn is_human(cli: &Cli) -> bool {
+    cli.human || (!cli.json && !is_for_programs(&cli.command) && output::is_a_person_here())
 }
 
 /// Commands whose reply a program reads, so a terminal alone does not turn it into readable text.

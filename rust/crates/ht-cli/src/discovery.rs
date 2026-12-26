@@ -9,6 +9,7 @@ use crate::{CAPABILITIES, VERSION};
 
 const CHOOSE: &str = "choose one of the valid commands listed above.";
 const SEE_HELP: &str = "run the same command with --help.";
+const NO_COMMAND: &str = "that command does not exist";
 const MISSING: &str = "required command input is missing";
 const INVALID: &str = "command input is invalid";
 const GLOBAL_FLAGS: [&str; 6] = ["api-url", "help", "human", "json", "token", "version"];
@@ -215,8 +216,7 @@ fn check_path(catalog: &Value, path: &[&str]) -> Result<(), CliError> {
         if commands.is_empty() {
             return check_arguments(command, &path[index..]);
         }
-        let parent = index.checked_sub(1).map_or("", |before| path[before]);
-        command = find(command, word).ok_or_else(|| unknown_command(commands, parent, word))?;
+        command = find(command, word).ok_or_else(|| unknown_command(commands, &path[..index], word))?;
     }
     let commands = list(command, "commands");
     if commands.is_empty() { Ok(()) } else { Err(refuse(&choices(commands), MISSING, CHOOSE)) }
@@ -244,22 +244,31 @@ fn choices(commands: &[Value]) -> String {
     format!("valid commands: {}", names.join(" "))
 }
 
-fn unknown_command(commands: &[Value], parent: &str, word: &str) -> CliError {
-    let mut detail = format!("unknown command: {word}\n{}", choices(commands));
+fn unknown_command(commands: &[Value], parents: &[&str], word: &str) -> CliError {
+    let unknown = format!("unknown command: {word}");
+    let detail = format!("{unknown}\n{}", choices(commands));
+    let scope = [&["hypertask"][..], parents].concat().join(" ");
     let noun = word.rsplit('.').next().unwrap_or(word);
-    if let Some(suggestion) = suggest(commands, noun).or_else(|| suggest(commands, word)) {
-        let _ = write!(detail, "\ndid you mean: {suggestion}");
-    }
-    if let Some(hint) = misplaced_hint(parent, word) {
-        let _ = write!(detail, "\n{hint}");
-    }
-    refuse(&detail, "that command does not exist", CHOOSE)
+    let guess = || suggest(commands, noun).or_else(|| suggest(commands, word));
+    let pointer = misplaced_hint(parents.last().copied().unwrap_or_default(), word).map(str::to_owned);
+    let Some(hint) = pointer.or_else(|| guess().map(|name| format!("Did you mean '{scope} {name}'?"))) else {
+        return refuse(&detail, NO_COMMAND, CHOOSE);
+    };
+    let step = format!("run the command suggested above, or list them all with: {scope} --help");
+    let shown = format!("{unknown}\n{hint}\nhypertask: {NO_COMMAND}\nNext: {step}");
+    CliError::Usage(format!("{detail}\n{hint}")).with_stderr(shown)
 }
 
 fn misplaced_hint(parent: &str, word: &str) -> Option<&'static str> {
     match (parent, word) {
-        (_, "board" | "boards") | ("board" | "boards", _) => {
-            Some("board columns are sections: hypertask section list --project <id>")
+        ("", "doctor") => Some("check this login and connection with: hypertask status"),
+        ("", "auth") => Some("log in with: hypertask login, and check the login with: hypertask status"),
+        (_, "board" | "boards") => Some("boards are listed with: hypertask project list"),
+        ("task" | "tasks" | "ticket" | "tickets", "delete") => {
+            Some("a ticket is deleted with: hypertask task update <id> --status Deleted")
+        }
+        ("task" | "tasks" | "ticket" | "tickets", "archive") => {
+            Some("a ticket is archived with: hypertask task update <id> --status Archive")
         }
         ("comment" | "comments" | "activity", "last" | "log" | "tail") => {
             Some("a ticket's agent log is read with: hypertask task agent-log <ticket>")
@@ -537,8 +546,28 @@ mod tests {
         let (code, text) = refused("task comments HTPR-1 --bogus x");
         assert_eq!(code, 2);
         assert!(text.contains("\na ticket's comments are read with: hypertask comment list <ticket>\n"), "{text}");
-        assert!(refused("task lst").1.contains("\ndid you mean: list\n"));
         assert_eq!(refused("help bogus features extra --nope x").0, 2);
+    }
+
+    #[test]
+    fn a_wrong_command_is_answered_with_the_right_one() {
+        let cases = [
+            ("tsk list", "Did you mean 'hypertask task'?"),
+            ("task lst", "Did you mean 'hypertask task list'?"),
+            ("doctor", "hypertask status"),
+            ("auth status", "hypertask status"),
+            ("boards list", "hypertask project list"),
+            ("board 15", "hypertask project list"),
+            ("task delete HTPR-1", "hypertask task update <id> --status Deleted"),
+            ("ticket archive HTPR-1", "hypertask task update <id> --status Archive"),
+        ];
+        for (line, want) in cases {
+            let (code, text) = refused(line);
+            assert_eq!(code, 2, "{line}");
+            assert!(text.lines().nth(1).is_some_and(|hint| hint.ends_with(want)), "{line}: {text}");
+            assert!(!text.contains("valid commands:") && text.contains("\nNext: run the command suggested"), "{text}");
+            assert!(check(line).unwrap_err().message().contains("\nvalid commands: "), "{line}");
+        }
     }
 
     #[test]

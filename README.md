@@ -26,9 +26,9 @@ Known coding agents (Claude Code, Codex, Gemini, Antigravity, Cursor, or any too
 
 `hypertask ticket` is the same command as `hypertask task`, so `hypertask ticket get HTPR-1` reads a ticket instead of answering `unknown command: ticket` with the whole command list.
 
-`hypertask task view` is an alias for `hypertask task get`, next to `task show`. A wrong command is answered as a command: `hypertask task lst HTPR-1 --project 15` prints `unknown command: lst`, the commands that do exist, and `did you mean: list`, instead of blaming the flag that followed it.
+`hypertask task view` is an alias for `hypertask task get`, next to `task show`. A wrong command is answered as a command: `hypertask task lst HTPR-1 --project 15` prints `unknown command: lst` and `Did you mean 'hypertask task list'?`, instead of blaming the flag that followed it.
 
-A guess from the wrong command says where the work lives: `hypertask task comments 44` prints `unknown command: comments`, the commands that do exist, and `a ticket's comments are read with: hypertask comment list <ticket>`.
+A guess from the wrong command says where the work lives: `hypertask task comments 44` prints `unknown command: comments` and `a ticket's comments are read with: hypertask comment list <ticket>`. `doctor`, `auth status`, `boards list`, `task delete` and `task archive` name the right command too. A wrong command with no close match lists the commands that do exist, and `--json` always includes that list.
 
 Help names where a topic's help lives. `hypertask help task`, `hypertask --help task`, `hypertask task --help` and `hypertask task help` all print that command's page, and the task page says a ticket's comments are read with `hypertask comment list <ticket>`. `hypertask help features` keeps its own command, and any other topic with no command path names `hypertask capabilities --json`, instead of replying `unknown command`. `hypertask help` with no topic prints the top-level page, which ends with the list of commands.
 
@@ -70,7 +70,7 @@ With `--json`, a failure also prints one JSON object on stdout, even when the co
 {"success":false,"error":"unknown option: --bogus\naccepted flags: ...","kind":"usage","exitCode":2}
 ```
 
-When the server sent a JSON object, its other fields, such as `reason`, stay in that object. The readable text and the `Next:` line still go to stderr. Without `--json`, stdout carries the server's own reply, if there was one. `chat listen` and `login` print progress first, so read the last line there.
+When the server sent a JSON object, its other fields, such as `reason`, stay in that object. The readable text and the `Next:` line still go to stderr. Without `--json`, a pipe gets the server's own reply on stdout, if there was one. A person at a terminal, or `--human`, gets the server's words on stderr and no JSON. `chat listen` and `login` print progress first, so read the last line there.
 
 A crash prints only the command name and the CLI version, never arguments, tokens or ticket text, and exits `1`.
 

@@ -359,7 +359,7 @@ def main() -> None:
             expect(first["question"].startswith("Question ") and first["recommendation"].startswith("Recommendation ") and "d " in first["age"], first)
             Handler.blockers_failure = True
             failed = run(binary, token, api_url, home, "blockers", "--human")
-            expect(failed.returncode != 0 and json.loads(failed.stdout)["success"] is False, failed)
+            expect(failed.returncode != 0 and not failed.stdout and "{" not in failed.stderr and "Next:" in failed.stderr, failed)
             Handler.blockers_failure = False
             expect_command(
                 binary, token, api_url, home,

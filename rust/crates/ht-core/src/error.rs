@@ -5,7 +5,8 @@ use serde_json::{Map, Value, json};
 use crate::config::RECOVERY_HINT;
 
 pub const UNUSABLE: &str = "the server returned a response the CLI could not use";
-const NO_ACCESS: &str = "this token does not have the required access";
+const REJECTED: &str = "this login was rejected because the token is invalid or expired";
+const NO_ACCESS: &str = "this token does not have access to that board or resource";
 const LOGIN_HINT: &str = concat!(
     "run: hypertask status. If the login is refused, copy the current token from https://app.hypertask.ai/agents, ",
     "then run: hypertask login --token <token>. ",
@@ -96,6 +97,19 @@ impl CliError {
         format!("hypertask: {summary}\nNext: {}", next_step(kind, body.unwrap_or(message)))
     }
 
+    /// The stderr text for a person, who gets no stdout: the server's own words replace its JSON.
+    #[must_use]
+    pub fn readable_report(&self) -> String {
+        match self {
+            Self::Detailed(detail) if detail.stderr.is_none() => {
+                let (_, kind, message) = self.parts();
+                let Some(body) = self.stdout() else { return self.report() };
+                format!("hypertask: {}\nNext: {}", in_words(message, body), next_step(kind, body))
+            }
+            _ => self.report(),
+        }
+    }
+
     #[must_use]
     pub fn kind(&self) -> &'static str {
         self.parts().1
@@ -143,7 +157,7 @@ impl CliError {
     pub fn from_status(status: u16, detail: &str) -> Self {
         let (make, summary): (fn(String) -> Self, &str) = match status {
             400 | 422 => (Self::Usage, "the server rejected the command input"),
-            401 => (Self::Auth, NO_ACCESS),
+            401 => (Self::Auth, REJECTED),
             403 => (Self::Permission, NO_ACCESS),
             404 => (Self::NotFound, "the requested item was not found"),
             429 => (Self::RateLimited, "the server is rate limiting this request"),
@@ -194,6 +208,19 @@ fn next_step(kind: &str, body: &str) -> String {
     step.to_owned()
 }
 
+fn in_words(message: &str, body: &str) -> String {
+    let summary = message.split(" (HTTP ").next().unwrap_or(message);
+    let reply: Value = serde_json::from_str(body).unwrap_or_default();
+    let words = ["detail", "message", "error"]
+        .iter()
+        .find_map(|key| reply[*key].as_str().map(str::trim).filter(|text| !text.is_empty()));
+    match words {
+        Some(words) => format!("{summary}: {words}"),
+        None if body.trim_start().starts_with(['{', '[', '<']) => summary.to_owned(),
+        None => message.to_owned(),
+    }
+}
+
 fn token_ended(body: &str) -> bool {
     let reply: Value = serde_json::from_str(body).unwrap_or_default();
     matches!(reply["reason"].as_str(), Some("token_expired" | "token_revoked"))
@@ -236,7 +263,10 @@ mod tests {
         let object = parse(&refused);
         assert_eq!((&object["success"], &object["exitCode"]), (&Value::Bool(false), &Value::from(10)));
         assert_eq!((object["kind"].as_str(), object["reason"].as_str()), (Some("auth"), Some("token_expired")));
-        assert_eq!(object["error"], "this token does not have the required access (HTTP 401: Unauthorized)");
+        assert_eq!(
+            object["error"],
+            "this login was rejected because the token is invalid or expired (HTTP 401: Unauthorized)"
+        );
         for body in ["<html>down</html>", "[1]", ""] {
             assert_eq!(parse(&CliError::from_status(503, "").with_stdout(body)).as_object().unwrap().len(), 4);
         }
@@ -280,6 +310,39 @@ mod tests {
         let invite = r#"{"error":"No access. Ask a member of Board to run hypertask project invite 15"}"#;
         let refused = CliError::from_status(403, "No access").with_stdout(invite).report();
         assert!(refused.ends_with("Next: Ask a member of Board to run hypertask project invite 15"), "{refused}");
+    }
+
+    #[test]
+    fn a_person_reads_the_servers_words_and_never_its_json() {
+        let denied = r#"{"success":false,"error":"Project not found or access denied"}"#;
+        let problem = r#"{"type":"about:blank","title":"Not Found","status":404,"detail":"No board 7","error":"x"}"#;
+        let cases = [
+            (
+                401,
+                r#"{"error":"Unauthorized"}"#,
+                "this login was rejected because the token is invalid or expired: Unauthorized",
+            ),
+            (
+                403,
+                denied,
+                "this token does not have access to that board or resource: Project not found or access denied",
+            ),
+            (404, problem, "the requested item was not found: No board 7"),
+            (404, r#"{"error":"code","message":"No ticket"}"#, "the requested item was not found: No ticket"),
+            (500, r#"{"success":false}"#, "the server could not complete the command"),
+            (502, "<html>down</html>", "the server could not complete the command"),
+            (503, "down", "the server could not complete the command (HTTP 503: down)"),
+        ];
+        for (status, body, want) in cases {
+            let detail = if body.starts_with('{') { "" } else { body };
+            let report = CliError::from_status(status, detail).with_stdout(body).readable_report();
+            assert!(report.starts_with(&format!("hypertask: {want}\nNext: ")), "{status} {body}: {report}");
+            assert_eq!(report.contains("Keep the current token"), status == 403, "{report}");
+        }
+        let plain = Usage("bad".into());
+        assert_eq!(plain.readable_report(), plain.report());
+        let exact = Auth("a".into()).with_stderr("b\nNext: c".into()).with_stdout("{}");
+        assert_eq!(exact.readable_report(), "b\nNext: c");
     }
 
     #[test]
