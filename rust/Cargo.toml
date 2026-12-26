@@ -3,7 +3,7 @@ members = ["crates/ht-core", "crates/ht-api", "crates/ht-cli"]
 resolver = "3"
 
 [workspace.package]
-version = "0.2.75"
+version = "0.2.76"
 rust-version = "1.101.0"
 
 [workspace.lints.rust]
