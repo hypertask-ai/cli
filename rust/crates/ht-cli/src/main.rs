@@ -13,6 +13,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 use ht_core::config::{config_path, has_environment_token};
 use ht_core::error::json_requested;
 use ht_core::{Api, CliError, Config};
+use serde_json::json;
 
 use commands::admin::AdminCommand;
 use commands::agent::{AgentCommand, Session};
@@ -307,6 +308,9 @@ fn run(cli: Cli) -> Result<Option<String>, CliError> {
         matches!(cli.command, Command::Feedback(_) | Command::Comment { command: CommentCommand::Add(_) });
     let human = is_human(&cli) && !(cli.json && is_json_first);
     let printed = match cli.command {
+        Command::Version if cli.json => {
+            Ok(json!({ "version": env!("CARGO_PKG_VERSION"), "runtime": "rust" }).to_string())
+        }
         Command::Version => Ok(format!("hypertask {VERSION}")),
         Command::Completion { shell } => return Ok(Some(completions::script(shell, Cli::command()))),
         Command::Capabilities { check: true } => catalog::check(),
@@ -481,6 +485,15 @@ mod tests {
     }
 
     #[test]
+    fn version_is_json_only_when_asked() {
+        let printed = |argv: &[&str]| super::run(Cli::try_parse_from(argv).unwrap()).unwrap().unwrap();
+        let want = concat!(r#"{"version":""#, env!("CARGO_PKG_VERSION"), r#"","runtime":"rust"}"#);
+        assert_eq!(printed(&["hypertask", "version", "--json"]), want);
+        assert_eq!(printed(&["hypertask", "--json", "version"]), want);
+        assert_eq!(printed(&["hypertask", "version"]), format!("hypertask {}", super::VERSION));
+    }
+
+    #[test]
     fn a_missing_login_points_at_the_agents_page() {
         let config = ht_core::Config::resolve(&Value::Null, &|_| None, None, None);
         let error = config.require_token().unwrap_err();
@@ -503,7 +516,7 @@ mod tests {
 
     #[test]
     fn completion_needs_no_login_and_prints_the_script_as_is() {
-        for shell in ["bash", "zsh", "fish"] {
+        for shell in ["bash", "zsh", "fish", "powershell"] {
             let cli = Cli::try_parse_from(["hypertask", "completion", shell, "--json"]).unwrap();
             assert!(super::manages_token(&cli.command));
             let text = super::run(cli).unwrap().unwrap();

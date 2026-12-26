@@ -74,12 +74,17 @@ pub fn features(api: &dyn Api, json: bool) -> Result<String, CliError> {
     let mut lines = [Vec::new(), Vec::new()];
     for row in reply["features"].as_array().ok_or_else(invalid)? {
         let key = row["key"].as_str().ok_or_else(invalid)?;
-        let about = row["description"].as_str().ok_or_else(invalid)?;
+        let about = without_flag_notes(row["description"].as_str().ok_or_else(invalid)?);
         let link = row["url"].as_str().map_or_else(String::new, |url| format!(" ({url})"));
         let name = row["name"].as_str().unwrap_or(key);
         lines[usize::from(!key.starts_with("core-"))].push(format!("{name}: {about}{link}"));
     }
     Ok(lines.concat().join("\n"))
+}
+
+fn without_flag_notes(about: &str) -> String {
+    let shown: String = about.split_inclusive(". ").filter(|sentence| !sentence.starts_with("Off ")).collect();
+    shown.trim_end().to_owned()
 }
 
 pub fn context(api: &dyn Api, args: &ContextArgs) -> Result<Value, CliError> {
@@ -173,6 +178,11 @@ mod tests {
         let listed = json!({"features": [writes, reads]}).to_string();
         let text = super::features(&FakeApi::new(&[(200, listed.as_str())]), false).unwrap();
         assert_eq!(text, "Inbox: Reads (u)\nai: Writes");
+        let about = "Adds a switch. Thinking starts off. Off keeps today's routing. Search stays. Off hides it.";
+        let listed = json!({"features": [{"key": "ai", "description": about}]}).to_string();
+        let features = |json: bool| super::features(&FakeApi::new(&[(200, listed.as_str())]), json).unwrap();
+        assert_eq!(features(false), "ai: Adds a switch. Thinking starts off. Search stays.");
+        assert!(features(true).contains(about));
         let gone = super::features(&FakeApi::new(&[(404, "{}")]), false).unwrap_err();
         assert_eq!((gone.exit_code(), gone.stdout()), (4, None));
     }

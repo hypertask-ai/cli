@@ -29,7 +29,7 @@ def complete(script, *words):
 
 def test_completion(binary, home):
     scripts = {}
-    for shell in ("bash", "zsh", "fish"):
+    for shell in ("bash", "zsh", "fish", "powershell"):
         result = run(binary, home, "completion", shell)
         assert result.returncode == 0 and "--idempotency-key" in result.stdout, (shell, result.stderr)
         scripts[shell] = result.stdout
@@ -39,7 +39,7 @@ def test_completion(binary, home):
     assert complete(scripts["bash"], "task", "create", "--project", "") == []
     check = run(binary, home, "capabilities", "--check")
     assert check.returncode == 0 and json.loads(check.stdout) == {"ok": True, "drift": []}, check.stdout
-    return 4
+    return 5
 
 
 def main():
