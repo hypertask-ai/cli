@@ -16,12 +16,27 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BODY = (ROOT / "tests/golden/task-list.json").read_text().strip()
 ESCAPE = "\x1b["
+DENIED = '{"success":false,"error":"Project not found or access denied"}'
+FAILURES = {
+    "401": (10, '{"success":false,"error":"Unauthorized"}', ("login was rejected", "Unauthorized")),
+    "403": (5, DENIED, ("does not have access", "Project not found or access denied", "Keep the current token")),
+    "404": (4, '{"title":"Not Found","status":404,"detail":"No such board"}', ("was not found: No such board",)),
+}
+POINTERS = {
+    ("tsk", "list"): "Did you mean 'hypertask task'?",
+    ("boards", "list"): "hypertask project list",
+    ("doctor",): "hypertask status",
+    ("auth", "status"): "hypertask status",
+    ("task", "delete", "HTPR-1"): "hypertask task update <id> --status Deleted",
+    ("task", "archive", "HTPR-1"): "hypertask task update <id> --status Archive\n",
+}
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
-        body = BODY.encode()
-        self.send_response(200)
+        status = self.path.split("/")[1]
+        body = (FAILURES[status][1] if status in FAILURES else BODY).encode()
+        self.send_response(int(status) if status in FAILURES else 200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -30,7 +45,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-def on_terminal(command: list[str], env: dict[str, str]) -> str:
+def run_on_terminal(command: list[str], env: dict[str, str]) -> tuple[int, str, str]:
     primary, secondary = pty.openpty()
     fcntl.ioctl(secondary, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 100, 0, 0))
     process = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=secondary, stderr=subprocess.PIPE)
@@ -46,8 +61,32 @@ def on_terminal(command: list[str], env: dict[str, str]) -> str:
         shown += chunk
     _, stderr = process.communicate(timeout=30)
     os.close(primary)
-    assert process.returncode == 0, (process.returncode, stderr)
-    return shown.decode().replace("\r\n", "\n")
+    return process.returncode, shown.decode().replace("\r\n", "\n"), stderr.decode()
+
+
+def on_terminal(command: list[str], env: dict[str, str]) -> str:
+    code, shown, stderr = run_on_terminal(command, env)
+    assert code == 0, (code, stderr)
+    return shown
+
+
+def check_failures(binary: str, base: str, env: dict[str, str]) -> None:
+    for status, (code, body, words) in FAILURES.items():
+        command = [binary, "--api-url", f"{base}/{status}", "task", "list", "--project", "15"]
+        human = subprocess.run([*command, "--human"], env=env, capture_output=True, text=True, timeout=30)
+        for failed in (run_on_terminal(command, env), (human.returncode, human.stdout, human.stderr)):
+            assert failed[:2] == (code, ""), failed
+            assert "{" not in failed[2] and "\nNext: " in failed[2], failed
+            assert all(word in failed[2] for word in words), failed
+            assert "required access" not in failed[2] and ("Keep the current token" in failed[2]) == (status == "403"), failed
+        piped = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
+        assert (piped.returncode, piped.stdout) == (code, body + "\n"), piped
+        code_json, shown, _ = run_on_terminal([*command, "--json"], env)
+        envelope = json.loads(shown)
+        assert (code_json, envelope["exitCode"], envelope["success"]) == (code, code, False), envelope
+    for words, pointer in POINTERS.items():
+        code, shown, stderr = run_on_terminal([binary, *words], env)
+        assert (code, shown) == (2, "") and pointer in stderr and "valid commands:" not in stderr, stderr
 
 
 def main() -> int:
@@ -79,6 +118,7 @@ def main() -> int:
             assert on_terminal([*command, "--json"], env) == BODY + "\n"
             for name, value in (("HYPERTASK_OUTPUT", "json"), ("CLAUDECODE", "1"), ("CODEX_CI", "1"), ("TERM", "dumb")):
                 assert on_terminal(command, {**env, name: value}) == BODY + "\n", name
+            check_failures(binary, f"http://127.0.0.1:{server.server_port}", env)
     finally:
         server.shutdown()
     print("human terminal checks passed")
