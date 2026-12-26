@@ -94,7 +94,11 @@ pub fn list(api: &dyn Api, args: &TaskListArgs) -> Result<Value, CliError> {
     let mut path = request.path();
     list.apply(&mut path)?;
     if !all_updated {
-        return Ok(Reply::tasks::<TaskRow>(api.get(path.as_str())?, list.is_projected())?.raw);
+        let page = api.get(path.as_str())?;
+        if list.is_projected() {
+            return Ok(Reply::tasks::<TaskRow>(page, true)?.raw);
+        }
+        return Ok(Reply::<TaskListResponse<TaskRow<u64>>>::parse(page)?.raw);
     }
     let statuses: &[&str] = if args.status.is_none() && !list.has_filter("status") { &["", "Archive"] } else { &[""] };
     let is_sorted = list.sort.is_some() || args.sort_by.is_some();

@@ -259,11 +259,11 @@ pub struct TaskRecord {
     pub updated_at: Option<String>,
 }
 
-/// One row of a board list, where only the id is certain.
+/// One row of a board list, where only the id is certain. A list that is only printed reads it as a plain number.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TaskRow {
-    pub id: TaskId,
+pub struct TaskRow<I = TaskId> {
+    pub id: I,
     pub title: Option<String>,
     pub project_id: Option<BoardId>,
 }
@@ -423,6 +423,8 @@ mod tests {
         assert!(Reply::tasks::<TaskRecord>(page.clone(), true).is_ok());
         assert!(Reply::tasks::<TaskRecord>(page.clone(), false).is_err());
         assert!(Reply::tasks::<TaskRow>(page, false).is_err());
+        assert!(read::<TaskRow<u64>>(&json!({"id": 0})).is_ok() && read::<TaskRow>(&json!({"id": 0})).is_err());
+        assert!(read::<TaskRow<u64>>(&json!({"taskId": 1})).is_err());
         assert!(Reply::tasks::<TaskRecord>(json!({"tasks": [{"title": 5}]}), true).is_err());
         assert!(read::<TaskListResponse<TaskSummary>>(&json!({"tasks": [{}]})).is_ok());
     }
