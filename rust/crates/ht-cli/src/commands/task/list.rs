@@ -1,13 +1,16 @@
 use std::fmt::Write as _;
 
 use clap::Args;
-use ht_core::error::UNUSABLE;
+use ht_api::Reply;
+use ht_api::tasks::{ListTasksRequest, TaskListResponse, TaskRecord, TaskRow, TaskSummary};
+use ht_core::ids::TaskId;
 use ht_core::query::encode;
 use ht_core::{Api, CliError, Query};
 use serde_json::Value;
 
 use super::write::{label_ids, priority};
-use super::{add_link, invalid, positive_id};
+use super::{add_link, invalid};
+use crate::commands::resolve::board_number;
 use crate::commands::{ListArgs, missing, option_list};
 
 #[derive(Args, Debug)]
@@ -58,63 +61,53 @@ pub fn list(api: &dyn Api, args: &TaskListArgs) -> Result<Value, CliError> {
     if let Some(text) = &args.search {
         return search_text(api, text, args.project.as_deref(), &args.list);
     }
-    let mut path = Query::new("/mcp/tasks");
-    path.add_opt("project_id", args.project.as_deref())
-        .add_opt("created_by", args.created_by.as_deref())
-        .add_opt("sort_by", args.sort_by.as_deref())
-        .add_opt("sort_order", args.sort_order.as_deref())
-        .add_opt("status", args.status.as_deref());
-    for assignee in option_list(&args.assigned_to).iter().chain(&option_list(&args.assignee)) {
-        path.add("assigned_to", assignee);
+    if args.section.is_some() && args.project.is_none() {
+        return Err(missing("--project <id> with --section"));
     }
-    if let Some(section) = &args.section {
-        if args.project.is_none() {
-            return Err(missing("--project <id> with --section"));
+    let mut priorities = option_list(&args.priority);
+    for value in &mut priorities {
+        if !matches!(value.as_str(), "0" | "1" | "2" | "3" | "4") {
+            *value = priority(value)?.to_string();
         }
-        path.add("section", section);
-    }
-    for value in option_list(&args.priority) {
-        let level =
-            if matches!(value.as_str(), "0" | "1" | "2" | "3" | "4") { value } else { priority(&value)?.to_string() };
-        path.add("priority", &level);
     }
     let labels = option_list(&args.labels);
     let labels = if labels.is_empty() { option_list(&args.label) } else { labels };
-    let project = args.project.as_deref().map(|project| positive_id(project, "project")).transpose()?;
-    for label in label_ids(api, &labels, project, false)? {
-        path.add("labels", &label);
-    }
-    if args.has_due_date {
-        path.add("has_due_date", "true");
-    }
+    let project = args.project.as_deref().map(board_number).transpose()?;
+    let labels = label_ids(api, &labels, project.as_ref(), false)?;
     let list = &args.list;
     let all_updated =
         list.limit.is_none() && list.cursor.is_none() && args.offset.is_none() && list.has_filter("updated_since");
-    if list.limit.is_none() {
-        path.add("limit", if all_updated { "100" } else { "10" });
-    }
-    path.add("offset", args.offset.as_deref().unwrap_or("0"));
+    let request = ListTasksRequest {
+        project,
+        created_by: args.created_by.clone(),
+        sort_by: args.sort_by.clone(),
+        sort_order: args.sort_order.clone(),
+        status: args.status.clone(),
+        assigned_to: [option_list(&args.assigned_to), option_list(&args.assignee)].concat(),
+        section: args.section.clone(),
+        priorities,
+        labels,
+        has_due_date: args.has_due_date,
+        default_limit: list.limit.is_none().then_some(if all_updated { 100 } else { 10 }),
+        offset: args.offset.clone(),
+    };
+    let mut path = request.path();
     list.apply(&mut path)?;
     if !all_updated {
-        let page = api.get(path.as_str())?;
-        return if page.is_null() { Err(CliError::Server(UNUSABLE.into())) } else { Ok(page) };
+        return Ok(Reply::tasks::<TaskRow>(api.get(path.as_str())?, list.is_projected())?.raw);
     }
     let statuses: &[&str] = if args.status.is_none() && !list.has_filter("status") { &["", "Archive"] } else { &[""] };
-    let mut combined = all_pages(api, path.as_str(), statuses)?;
-    if list.sort.is_none()
-        && args.sort_by.is_none()
-        && let Some(tasks) = combined["tasks"].as_array_mut()
-    {
-        tasks.sort_by(|left, right| {
-            let updated = |task: &Value| task["updatedAt"].as_str().unwrap_or_default().to_owned();
-            let id = |task: &Value| task["id"].as_i64().unwrap_or_default();
-            updated(right).cmp(&updated(left)).then(id(left).cmp(&id(right)))
-        });
-    }
-    Ok(combined)
+    let is_sorted = list.sort.is_some() || args.sort_by.is_some();
+    all_pages(api, path.as_str(), statuses, list.is_projected(), is_sorted)
 }
 
-fn all_pages(api: &dyn Api, base: &str, statuses: &[&str]) -> Result<Value, CliError> {
+fn all_pages(
+    api: &dyn Api,
+    base: &str,
+    statuses: &[&str],
+    projected: bool,
+    is_sorted: bool,
+) -> Result<Value, CliError> {
     let mut first: Option<Value> = None;
     let (mut tasks, mut total) = (Vec::new(), 0);
     for status in statuses {
@@ -127,27 +120,34 @@ fn all_pages(api: &dyn Api, base: &str, statuses: &[&str]) -> Result<Value, CliE
             if let Some(cursor) = &cursor {
                 let _ = write!(path, "&cursor={}", encode(cursor));
             }
-            let mut page = api.get(&path)?;
-            let rows = page["tasks"].as_array_mut().ok_or_else(|| invalid("the task page has no tasks array"))?;
-            tasks.append(rows);
+            let mut page = Reply::tasks::<TaskRow>(api.get(&path)?, projected)?;
+            let rows: Vec<Value> = page.rows_mut().iter_mut().map(Value::take).collect();
+            tasks.extend(page.data.tasks.into_iter().zip(rows));
             if cursor.is_none() {
-                total += page["total"].as_i64().ok_or_else(|| invalid("the task page has no integer total"))?;
+                total += page.data.total.ok_or_else(|| invalid("the task page has no integer total"))?;
             }
-            let next = match &page["nextCursor"] {
-                Value::Null => None,
-                Value::String(next) if !next.is_empty() && cursor.as_ref() != Some(next) => Some(next.clone()),
-                _ => return Err(invalid("the task page has a bad nextCursor")),
-            };
+            let next = page.data.next_cursor;
+            if next.as_ref().is_some_and(|next| next.is_empty() || cursor.as_ref() == Some(next)) {
+                return Err(invalid("the task page has a bad nextCursor"));
+            }
             if first.is_none() {
-                first = Some(page);
+                first = Some(page.raw);
             }
-            let Some(next) = next else { break };
-            cursor = Some(next);
+            if next.is_none() {
+                break;
+            }
+            cursor = next;
         }
+    }
+    if !is_sorted {
+        tasks.sort_by(|(left, _), (right, _)| {
+            let id = |task: &TaskSummary| task.id.as_ref().map(|id| id.get().get());
+            right.updated_at.cmp(&left.updated_at).then(id(left).cmp(&id(right)))
+        });
     }
     let mut combined = first.ok_or_else(|| invalid("no task page"))?;
     let count = tasks.len();
-    combined["tasks"] = tasks.into();
+    combined["tasks"] = tasks.into_iter().map(|(_, row)| row).collect();
     combined["total"] = total.into();
     combined["limit"] = count.into();
     combined["offset"] = 0.into();
@@ -168,28 +168,28 @@ fn search_text(api: &dyn Api, text: &str, project: Option<&str>, list: &ListArgs
     }
     path.add_opt("project_id", project);
     list.apply_without_query(&mut path)?;
-    let mut reply = api.get(path.as_str())?;
-    let tasks = reply["tasks"].as_array_mut().ok_or_else(|| invalid("search response: missing tasks array"))?;
-    if let Some(index) = tasks.iter().position(|task| !task.is_object()) {
-        return Err(invalid(&format!("search response: expected tasks[{index}] to be an object")));
-    }
-    let projected =
-        list.fields.as_deref().is_some_and(|fields| !fields.trim_matches([' ', ',', '\t', '\r', '\n']).is_empty());
+    let projected = list.is_projected();
+    let mut reply = Reply::tasks::<TaskRecord>(api.get(path.as_str())?, projected)?;
     if projected {
-        return Ok(reply);
+        return Ok(reply.raw);
     }
-    for (index, task) in tasks.iter_mut().enumerate() {
-        if task["description"].as_str().is_none_or(str::is_empty) {
-            let id = task["id"].as_i64().ok_or_else(|| {
-                invalid(&format!("search response: expected tasks[{index}].id to be an integer for description lookup"))
-            })?;
-            let mut detail = api.get(&format!("/mcp/tasks?task_id={id}"))?;
-            let description = detail.pointer_mut("/tasks/0/description").map(Value::take).filter(Value::is_string);
-            task["description"] = description.ok_or_else(|| invalid("the task read has no description"))?;
+    for index in 0..reply.data.tasks.len() {
+        let found = &reply.data.tasks[index];
+        let missing = found.description.as_deref().is_none_or(str::is_empty).then(|| found.id.clone()).flatten();
+        let restored = missing.map(|id| description(api, &id)).transpose()?;
+        let row = &mut reply.rows_mut()[index];
+        if let Some(text) = restored {
+            row["description"] = text.into();
         }
-        add_link(task)?;
+        add_link(row)?;
     }
-    Ok(reply)
+    Ok(reply.raw)
+}
+
+fn description(api: &dyn Api, id: &TaskId) -> Result<String, CliError> {
+    let detail = Reply::<TaskListResponse<TaskSummary>>::get(api, &format!("/mcp/tasks?task_id={id}"))?;
+    let text = detail.data.tasks.into_iter().next().and_then(|task| task.description);
+    text.ok_or_else(|| invalid("the task read has no description"))
 }
 
 #[cfg(test)]
@@ -237,10 +237,11 @@ mod tests {
             ),
         ];
         for (args, path) in cases {
-            assert_eq!(sent(args, &[]), [get(path)], "{args:?}");
+            assert_eq!(sent(args, &[(200, PAGE)]), [get(path)], "{args:?}");
         }
         let labels = r#"{"labels":[{"id":"bug-id","name":"Bug"}]}"#;
-        let calls = sent(&["list", "--project", "15", "--labels", "bug", "--section", "Doing"], &[(200, labels)]);
+        let calls =
+            sent(&["list", "--project", "15", "--labels", "bug", "--section", "Doing"], &[(200, labels), (200, PAGE)]);
         assert_eq!(
             calls,
             [
@@ -254,6 +255,9 @@ mod tests {
             let error = result.unwrap_err();
             assert_eq!((error.process_code(), error.stdout()), (4, None), "{unusable:?}");
             assert!(error.report().contains("response the CLI could not use"), "{error:?}");
+        }
+        for renamed in ["{}", r#"{"items":[]}"#, r#"{"tasks":[{"taskId":1}]}"#] {
+            assert_eq!(refused(&["list", "--project", "15"], &[(200, renamed)]), (7, 1), "{renamed}");
         }
         assert_eq!(refused(&["list", "--project", "15", "--priority", "impossible"], &[]), (2, 0));
     }
@@ -296,14 +300,21 @@ mod tests {
         let paged =
             last(&["search", "query", "--fields", "title", "--cursor", "next", "--project", "15"], &[(200, projected)]);
         assert_eq!(paged, get("/mcp/tasks/search?q=query&limit=10&project_id=15&fields=title&cursor=next"));
-        for bad in ["[]", "{}", r#"{"tasks":null}"#, r#"{"tasks":[null]}"#, r#"{"tasks":[{"id":"1"}]}"#] {
+        for bad in [
+            "[]",
+            "{}",
+            r#"{"tasks":null}"#,
+            r#"{"tasks":[null]}"#,
+            r#"{"tasks":[{"id":"1"}]}"#,
+            r#"{"tasks":[{"id":1,"projectId":15}]}"#,
+        ] {
             assert_eq!(refused(&["search", "search"], &[(200, bad)]), (7, 1), "{bad}");
         }
     }
 
     #[test]
     fn search_restores_empty_descriptions_and_links() {
-        let found = r#"{"tasks":[{"id":32507,"ticketNumber":"HTPR-5658","projectId":15,"description":""}],"total":1}"#;
+        let found = r#"{"tasks":[{"id":32507,"ticketNumber":"HTPR-5658","title":"T","projectId":15,"description":""}],"total":1}"#;
         let detail = r#"{"success":true,"tasks":[{"id":32507,"description":"Full description"}]}"#;
         for fields in ["", " , "] {
             let (result, calls) = run(&["search", "search", "--fields", fields], &[(200, found), (200, detail)]);

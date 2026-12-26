@@ -177,6 +177,11 @@ impl BoardArg {
     }
 }
 
+#[must_use]
+pub fn is_projection(fields: Option<&str>) -> bool {
+    fields.is_some_and(|fields| !fields.trim_matches([' ', ',', '\t', '\r', '\n']).is_empty())
+}
+
 /// The shared list flags: `--query`, `--filter`, `--sort`, `--fields`, `--limit`, `--cursor`.
 #[derive(Args, Debug, Default)]
 pub struct ListArgs {
@@ -223,6 +228,12 @@ impl ListArgs {
             path.add(&format!("filter.{key}"), value);
         }
         Ok(())
+    }
+
+    /// Whether `--fields` names a field, so the server may leave out every other one.
+    #[must_use]
+    pub fn is_projected(&self) -> bool {
+        is_projection(self.fields.as_deref())
     }
 
     #[must_use]

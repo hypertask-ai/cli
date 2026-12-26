@@ -5,7 +5,8 @@ pub mod waiting;
 pub mod write;
 
 use clap::Subcommand;
-use ht_core::ids::BoardId;
+use ht_api::tasks::TaskTarget;
+use ht_core::ids::CommentId;
 use ht_core::{Api, CliError, Query};
 use serde_json::{Map, Value, json};
 
@@ -155,43 +156,36 @@ impl<'a> Ticket<'a> {
         matches!(self.reference, TaskRef::Bare(_)) && self.project.is_some()
     }
 
-    pub fn query(&mut self, base: &str) -> Result<Query, CliError> {
-        let mut path = Query::new(base);
+    fn target(&mut self) -> Result<TaskTarget, CliError> {
         if self.resolves_by_id() {
-            path.add("task_id", &self.task()?.id.to_string());
-        } else {
-            self.reference.add_query(&mut path, self.project)?;
+            return Ok(TaskTarget::Id { task_id: self.task()?.id });
         }
-        Ok(path)
+        self.reference.target(self.project)
     }
 
-    pub fn lookup_query(&mut self, base: &str) -> Result<Query, CliError> {
+    /// The task as a read names it, with a bare number resolved to its task id.
+    pub fn lookup_target(&mut self) -> Result<TaskTarget, CliError> {
         if self.bare_number().is_none() {
-            return self.query(base);
+            return self.target();
         }
+        Ok(TaskTarget::Id { task_id: self.task()?.id })
+    }
+
+    /// The task as a write names it, after refusing a bare number that could mean another task.
+    pub fn write_target(&mut self) -> Result<TaskTarget, CliError> {
+        self.check_write()?;
+        self.target()
+    }
+
+    pub fn query(&mut self, base: &str) -> Result<Query, CliError> {
         let mut path = Query::new(base);
-        path.add("task_id", &self.task()?.id.to_string());
+        self.target()?.add_query(&mut path);
         Ok(path)
     }
 
     pub fn body(&mut self) -> Result<Map<String, Value>, CliError> {
-        self.check_write()?;
-        let mut body = Map::new();
-        if self.resolves_by_id() {
-            body.insert("task_id".into(), self.task()?.id.into());
-        } else {
-            self.reference.add_body(&mut body, self.project)?;
-        }
-        Ok(body)
-    }
-
-    pub fn lookup_body(&mut self) -> Result<Map<String, Value>, CliError> {
-        if self.bare_number().is_none() {
-            return self.body();
-        }
-        self.check_write()?;
-        let mut body = Map::new();
-        body.insert("task_id".into(), self.task()?.id.into());
+        let target = ht_api::body(&self.write_target()?)?;
+        let Value::Object(body) = target else { return Err(invalid("a task target is not an object")) };
         Ok(body)
     }
 
@@ -203,17 +197,13 @@ impl<'a> Ticket<'a> {
         Ok(())
     }
 
-    pub fn attach(&self, comment: Option<i64>, inputs: &[String]) -> Result<Value, CliError> {
+    pub fn attach(&self, comment: Option<&CommentId>, inputs: &[String]) -> Result<Value, CliError> {
         super::attachments::upload(self.api, &self.reference, self.project, comment, inputs)
     }
 }
 
 pub fn positive_id(text: &str, label: &str) -> Result<i64, CliError> {
     i64::try_from(positive(text, label)?).map_err(|_| super::usage(format!("{label} is too large")))
-}
-
-pub fn board_of(project_id: i64) -> Result<BoardId, CliError> {
-    BoardId::parse(&project_id.to_string())
 }
 
 pub fn invalid(what: &str) -> CliError {

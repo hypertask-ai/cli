@@ -1,6 +1,9 @@
 use std::collections::HashSet;
 
 use clap::Args;
+use ht_api::Reply;
+use ht_api::tasks::{TaskListResponse, TaskRow};
+use ht_core::ids::{BoardId, TaskId};
 use ht_core::{Api, CliError, Query};
 use serde_json::{Map, Value};
 
@@ -121,7 +124,7 @@ fn agent_target(ticket: &mut Ticket, value: &str) -> Result<String, CliError> {
         return Ok(value.to_owned());
     }
     let project = ticket.task()?.project_id;
-    let (agents, person) = named_members(ticket.api, project, value)?;
+    let (agents, person) = named_members(ticket.api, &project, value)?;
     match (agents.as_slice(), person) {
         ([agent], _) => Ok(agent.clone()),
         ([], Some(user)) => Err(usage(format!(
@@ -146,7 +149,7 @@ pub fn board_assignee(ticket: &mut Ticket, value: &str) -> Result<Assignee, CliE
         return Ok(Assignee::Agent(value.to_owned()));
     }
     let project = ticket.task()?.project_id;
-    let (agents, person) = named_members(ticket.api, project, value)?;
+    let (agents, person) = named_members(ticket.api, &project, value)?;
     match (agents.as_slice(), person) {
         ([agent], _) => Ok(Assignee::Agent(agent.clone())),
         ([], Some(user)) => Ok(Assignee::User(user)),
@@ -161,7 +164,7 @@ pub fn board_assignee(ticket: &mut Ticket, value: &str) -> Result<Assignee, CliE
     }
 }
 
-fn named_members(api: &dyn Api, project: i64, name: &str) -> Result<(Vec<String>, Option<i64>), CliError> {
+fn named_members(api: &dyn Api, project: &BoardId, name: &str) -> Result<(Vec<String>, Option<i64>), CliError> {
     let reply = api.get(&format!("/mcp/projects/{project}/members"))?;
     let members = reply["members"].as_array().ok_or_else(|| invalid("the member list has no members array"))?;
     let matching =
@@ -268,7 +271,7 @@ fn unassign_all(api: &dyn Api, args: &AssignArgs, project: &str) -> Result<Value
     Err(CliError::Server(format!("{failed} of {} tasks were not unassigned", ids.len())))
 }
 
-fn assigned_tasks(api: &dyn Api, project: &str, who: &str) -> Result<Vec<i64>, CliError> {
+fn assigned_tasks(api: &dyn Api, project: &str, who: &str) -> Result<Vec<TaskId>, CliError> {
     let (mut ids, mut seen) = (Vec::new(), HashSet::new());
     for status in STATUSES {
         let mut offset = 0;
@@ -279,19 +282,13 @@ fn assigned_tasks(api: &dyn Api, project: &str, who: &str) -> Result<Vec<i64>, C
                 .add("status", status)
                 .add("limit", &PAGE_SIZE.to_string())
                 .add("offset", &offset.to_string());
-            let page = api.get(path.as_str())?;
-            let rows = page["tasks"].as_array().ok_or_else(|| invalid("the task page has no tasks array"))?;
-            for row in rows {
-                let id =
-                    crate::commands::resolve::integer_field(row, "id").ok_or_else(|| invalid("a task has no id"))?;
-                if seen.insert(id) {
-                    ids.push(id);
-                }
-            }
-            if rows.len() < PAGE_SIZE {
+            let rows = Reply::<TaskListResponse<TaskRow>>::get(api, path.as_str())?.data.tasks;
+            let count = rows.len();
+            ids.extend(rows.into_iter().map(|row| row.id).filter(|id| seen.insert(id.clone())));
+            if count < PAGE_SIZE {
                 break;
             }
-            offset += rows.len();
+            offset += count;
         }
     }
     Ok(ids)
