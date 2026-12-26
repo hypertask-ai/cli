@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use clap::error::{ContextKind, ContextValue, ErrorKind};
+use ht_core::CliError;
 use serde_json::Value;
 
 use crate::{CAPABILITIES, VERSION};
@@ -38,16 +39,9 @@ const ROOT_HELP: &str = concat!(
     "Commands:",
 );
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct Refusal {
-    pub code: u8,
-    pub text: String,
-}
-
-impl Refusal {
-    fn new(code: u8, detail: &str, summary: &str, step: &str) -> Self {
-        Self { code, text: format!("{}\nhypertask: {summary}\nNext: {step}", detail.trim_end()) }
-    }
+fn refuse(detail: &str, summary: &str, step: &str) -> CliError {
+    let detail = detail.trim_end();
+    CliError::Usage(detail.to_owned()).with_stderr(format!("{detail}\nhypertask: {summary}\nNext: {step}"))
 }
 
 #[derive(Default)]
@@ -58,7 +52,7 @@ struct Words<'a> {
     unfinished: Option<&'a str>,
 }
 
-pub fn preflight(words: &[String]) -> Result<Option<String>, Refusal> {
+pub fn preflight(words: &[String]) -> Result<Option<String>, CliError> {
     let catalog: Value = serde_json::from_str(CAPABILITIES).unwrap_or_default();
     let given = split_words(&catalog, words);
     let topic = help_topic(&catalog, &given);
@@ -67,7 +61,7 @@ pub fn preflight(words: &[String]) -> Result<Option<String>, Refusal> {
     }
     check_options(&catalog, &given)?;
     if let Some(name) = given.unfinished {
-        return Err(Refusal::new(2, &format!("missing value for --{name}"), MISSING, SEE_HELP));
+        return Err(refuse(&format!("missing value for --{name}"), MISSING, SEE_HELP));
     }
     if given.version {
         return Ok(Some(format!("hypertask {VERSION}")));
@@ -79,7 +73,7 @@ pub fn preflight(words: &[String]) -> Result<Option<String>, Refusal> {
 }
 
 #[must_use]
-pub fn invalid_input(error: &clap::Error) -> Refusal {
+pub fn invalid_input(error: &clap::Error) -> CliError {
     let rendered = error.to_string();
     let detail = rendered.split("\n\n").next().unwrap_or_default();
     let missing = matches!(error.kind(), ErrorKind::MissingRequiredArgument | ErrorKind::MissingSubcommand);
@@ -87,7 +81,7 @@ pub fn invalid_input(error: &clap::Error) -> Refusal {
     for flag in missing_flags(error) {
         let _ = write!(detail, "\nrequired option: {flag}");
     }
-    Refusal::new(2, &detail, if missing { MISSING } else { INVALID }, SEE_HELP)
+    refuse(&detail, if missing { MISSING } else { INVALID }, SEE_HELP)
 }
 
 fn missing_flags(error: &clap::Error) -> Vec<&str> {
@@ -209,11 +203,11 @@ fn help_topic<'a>(catalog: &Value, given: &Words<'a>) -> Option<Vec<&'a str>> {
     }
 }
 
-fn check_path(catalog: &Value, path: &[&str]) -> Result<(), Refusal> {
+fn check_path(catalog: &Value, path: &[&str]) -> Result<(), CliError> {
     if path.first() == Some(&"raw") {
         let Some(extra) = path.get(4) else { return Ok(()) };
         let detail = format!("unexpected argument: {extra}\naccepted arguments: METHOD path body");
-        return Err(Refusal::new(2, &detail, INVALID, SEE_HELP));
+        return Err(refuse(&detail, INVALID, SEE_HELP));
     }
     let mut command = catalog;
     for (index, word) in path.iter().enumerate() {
@@ -225,10 +219,10 @@ fn check_path(catalog: &Value, path: &[&str]) -> Result<(), Refusal> {
         command = find(command, word).ok_or_else(|| unknown_command(commands, parent, word))?;
     }
     let commands = list(command, "commands");
-    if commands.is_empty() { Ok(()) } else { Err(Refusal::new(2, &choices(commands), MISSING, CHOOSE)) }
+    if commands.is_empty() { Ok(()) } else { Err(refuse(&choices(commands), MISSING, CHOOSE)) }
 }
 
-fn check_arguments(command: &Value, given: &[&str]) -> Result<(), Refusal> {
+fn check_arguments(command: &Value, given: &[&str]) -> Result<(), CliError> {
     let accepted = list(command, "arguments");
     if accepted.last().is_some_and(|last| last["variadic"] == true) {
         return Ok(());
@@ -242,7 +236,7 @@ fn check_arguments(command: &Value, given: &[&str]) -> Result<(), Refusal> {
     if !valued.is_empty() {
         let _ = write!(detail, "\noptions that take a value: {}", valued.join(", "));
     }
-    Err(Refusal::new(2, &detail, INVALID, SEE_HELP))
+    Err(refuse(&detail, INVALID, SEE_HELP))
 }
 
 fn choices(commands: &[Value]) -> String {
@@ -250,7 +244,7 @@ fn choices(commands: &[Value]) -> String {
     format!("valid commands: {}", names.join(" "))
 }
 
-fn unknown_command(commands: &[Value], parent: &str, word: &str) -> Refusal {
+fn unknown_command(commands: &[Value], parent: &str, word: &str) -> CliError {
     let mut detail = format!("unknown command: {word}\n{}", choices(commands));
     let noun = word.rsplit('.').next().unwrap_or(word);
     if let Some(suggestion) = suggest(commands, noun).or_else(|| suggest(commands, word)) {
@@ -259,7 +253,7 @@ fn unknown_command(commands: &[Value], parent: &str, word: &str) -> Refusal {
     if let Some(hint) = misplaced_hint(parent, word) {
         let _ = write!(detail, "\n{hint}");
     }
-    Refusal::new(1, &detail, "that command does not exist", CHOOSE)
+    refuse(&detail, "that command does not exist", CHOOSE)
 }
 
 fn misplaced_hint(parent: &str, word: &str) -> Option<&'static str> {
@@ -320,7 +314,7 @@ fn flag_names(option: &Value) -> impl Iterator<Item = &str> {
     })
 }
 
-fn check_options(catalog: &Value, given: &Words) -> Result<(), Refusal> {
+fn check_options(catalog: &Value, given: &Words) -> Result<(), CliError> {
     let mut accepted = BTreeSet::new();
     let mut command = catalog;
     for word in &given.path {
@@ -338,7 +332,7 @@ fn check_options(catalog: &Value, given: &Words) -> Result<(), Refusal> {
     let flags: Vec<String> = accepted.iter().map(|name| format!("--{name}")).collect();
     let detail = format!("unknown option: --{unknown}\naccepted flags: {}", flags.join(", "));
     let step = "retry with one of the accepted flags listed above.";
-    Err(Refusal::new(2, &detail, "the command does not accept that option", step))
+    Err(refuse(&detail, "the command does not accept that option", step))
 }
 
 fn root_help(catalog: &Value) -> String {
@@ -449,21 +443,20 @@ fn write_leaves(page: &mut String, prefix: &str, parent: &Value) {
 #[cfg(test)]
 mod tests {
     use clap::Parser;
+    use ht_core::CliError;
     use serde_json::Value;
 
-    use super::{
-        Refusal, command_path, field, flag_names, invalid_input, is_valued, list, markdown, preflight, split_words,
-    };
+    use super::{command_path, field, flag_names, invalid_input, is_valued, list, markdown, preflight, split_words};
     use crate::{CAPABILITIES, Cli};
 
-    fn check(line: &str) -> Result<Option<String>, Refusal> {
+    fn check(line: &str) -> Result<Option<String>, CliError> {
         let words: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
         preflight(&words)
     }
 
     fn refused(line: &str) -> (u8, String) {
         let refusal = check(line).unwrap_err();
-        (refusal.code, refusal.text)
+        (refusal.exit_code(), refusal.report())
     }
 
     fn owned(path: &[&str], tail: &[&str]) -> Vec<String> {
@@ -493,8 +486,8 @@ mod tests {
                         assert_eq!(preflight(&words), Ok(None), "{words:?}");
                         assert_eq!(split_words(&catalog, &words).path, path, "{words:?}");
                     }
-                    let bare = preflight(&owned(&path, &[&format!("--{name}")])).unwrap_err();
-                    assert!(bare.text.starts_with(&format!("missing value for --{name}\n")), "{}", bare.text);
+                    let bare = preflight(&owned(&path, &[&format!("--{name}")])).unwrap_err().report();
+                    assert!(bare.starts_with(&format!("missing value for --{name}\n")), "{bare}");
                     checked += 1;
                 }
             }
@@ -535,14 +528,14 @@ mod tests {
     }
 
     #[test]
-    fn unknown_commands_exit_one_and_name_the_valid_ones() {
+    fn unknown_commands_exit_two_and_name_the_valid_ones() {
         let (code, text) = refused("bogus-command");
-        assert_eq!(code, 1);
+        assert_eq!(code, 2);
         assert!(text.starts_with("unknown command: bogus-command\nvalid commands: feedback login "), "{text}");
         let tail = "hypertask: that command does not exist\nNext: choose one of the valid commands listed above.";
         assert!(text.ends_with(tail), "{text}");
         let (code, text) = refused("task comments HTPR-1 --bogus x");
-        assert_eq!(code, 1);
+        assert_eq!(code, 2);
         assert!(text.contains("\na ticket's comments are read with: hypertask comment list <ticket>\n"), "{text}");
         assert!(refused("task lst").1.contains("\ndid you mean: list\n"));
         assert_eq!(refused("help bogus features extra --nope x").0, 2);
@@ -565,8 +558,9 @@ mod tests {
         }
         let error = Cli::try_parse_from(["hypertask", "task", "waiting-on", "HTPR-1", "--json"]).err().unwrap();
         let refusal = invalid_input(&error);
-        assert_eq!(refusal.code, 2);
-        assert!(refusal.text.contains("--user") && refusal.text.contains("\nNext: "), "{}", refusal.text);
+        assert_eq!(refusal.exit_code(), 2);
+        let text = refusal.report();
+        assert!(text.contains("--user") && text.contains("\nNext: "), "{text}");
     }
 
     #[test]

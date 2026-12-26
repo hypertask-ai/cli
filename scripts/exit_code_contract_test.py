@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Every failure kind has its own exit code and, with --json, one JSON object on stdout. Loopback only."""
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+
+
+CLI = Path(sys.argv[1]).resolve()
+TOKEN = "offline-fixture-secret"
+STATUSES = {400: (2, "usage"), 401: (10, "auth"), 403: (5, "permission"), 404: (4, "not_found"),
+            422: (2, "usage"), 429: (6, "rate_limited"), 500: (7, "server"), 503: (7, "server")}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def reply(self, status, body):
+        raw = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Retry-After", "0")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        status = int(self.path.rsplit("/", 1)[1])
+        self.reply(status, {"success": False, "error": "fixture failure", "reason": "fixture_reason"})
+
+    def do_GET(self):
+        self.reply(429, {"success": False, "error": "slow down"})
+
+
+def envelope(result, code, kind):
+    assert result.returncode == code, (code, result)
+    failure = json.loads(result.stdout)
+    assert failure["success"] is False and failure["error"], failure
+    assert (failure["kind"], failure["exitCode"]) == (kind, code), failure
+    assert result.stderr.strip() and TOKEN not in result.stdout + result.stderr, result
+    return failure
+
+
+def check(run, base, home):
+    for status, (code, kind) in STATUSES.items():
+        call = ("--api-url", base, "raw", "POST", f"/mcp/status/{status}", "{}")
+        failure = envelope(run("--json", *call), code, kind)
+        assert failure["reason"] == "fixture_reason" and f"HTTP {status}" in failure["error"], failure
+        plain = run(*call)
+        assert plain.returncode == code and "Next:" in plain.stderr, plain
+        assert json.loads(plain.stdout) == {"success": False, "error": "fixture failure", "reason": "fixture_reason"}, plain
+
+    for words, message in ((("--json", "task", "list", "--bogus"), "unknown option: --bogus"),
+                           (("task", "list", "--bogus", "--json"), "unknown option: --bogus"),
+                           (("--json", "bogus-command"), "unknown command: bogus-command"),
+                           (("--json", "task", "lst"), "unknown command: lst"),
+                           (("--json", "task", "list", "--project"), "missing value for --project"),
+                           (("--json", "task", "waiting-on", "HTPR-1"), "--user")):
+        failure = envelope(run(*words), 2, "usage")
+        assert message in failure["error"], failure
+    for words in (("bogus-command",), ("task", "list", "--bogus")):
+        plain = run(*words)
+        assert plain.returncode == 2 and not plain.stdout and "Next:" in plain.stderr, plain
+
+    envelope(run("--json", "--api-url", "http://127.0.0.1:1", "raw", "GET", "/mcp/x"), 8, "network")
+    envelope(run("--json", "task", "list", token=None), 10, "auth")
+    status = envelope(run("--json", "status", token=None), 10, "auth")
+    assert status["authenticated"] is False and status["status"] == "missing_token", status
+    envelope(run("--json", "raw", "POST", "/mcp/x", "{}", VCC_HELPER="1"), 3, "refused")
+
+    blocked = Path(home) / "not-a-directory"
+    blocked.write_text("")
+    saved = run("--json", "--api-url", "http://127.0.0.1:1", "login", HOME=str(blocked), USERPROFILE=str(blocked))
+    envelope(saved, 9, "config")
+
+
+def check_crash(run, base):
+    with open("/dev/full", "w") as full:
+        crashed = run("--json", "--api-url", base, "raw", "GET", "/mcp/PRIVATE", stderr=full)
+    assert crashed.returncode == 1 and "PRIVATE" not in crashed.stdout and TOKEN not in crashed.stdout, crashed
+    failure = json.loads(crashed.stdout)
+    assert (failure["kind"], failure["exitCode"]) == ("unexpected", 1), failure
+    assert "command: raw, version: " in failure["error"], failure
+
+
+def main():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    runs = 0
+    try:
+        with tempfile.TemporaryDirectory(prefix="hypertask-exit-codes-") as home:
+            def run(*args, token=TOKEN, stderr=subprocess.PIPE, **extra):
+                nonlocal runs
+                runs += 1
+                env = {"PATH": os.defpath, "HOME": home, "USERPROFILE": home, "HYPERTASK_NO_ERROR_REPORTS": "1",
+                       "VCC_HELPER": "0", "VCC_HELPER_PROC_ROOT": str(Path(home) / "no-proc"), **extra}
+                login = [] if token is None else ["--token", token]
+                return subprocess.run([str(CLI), *login, *args], env=env, stdout=subprocess.PIPE, stderr=stderr,
+                                      text=True, timeout=20)
+
+            base = f"http://127.0.0.1:{server.server_port}"
+            check(run, base, home)
+            if Path("/dev/full").exists():
+                check_crash(run, base)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    print(f"exit code contract passed ({runs} runs)")
+
+
+if __name__ == "__main__":
+    main()

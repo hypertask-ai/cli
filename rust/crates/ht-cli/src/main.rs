@@ -11,6 +11,7 @@ use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser, Subcommand};
 use ht_core::config::{config_path, has_environment_token};
+use ht_core::error::json_requested;
 use ht_core::{Api, CliError, Config};
 
 use commands::admin::AdminCommand;
@@ -44,7 +45,6 @@ use commands::view::ViewCommand;
 use commands::webhook::WebhookCommand;
 use commands::{LazyClient, auth, chat, meta, render};
 use completions::Shell;
-use discovery::Refusal;
 
 const CAPABILITIES: &str = include_str!("../../../../src/capabilities.json");
 const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (rust)");
@@ -248,20 +248,22 @@ enum Command {
 
 fn main() -> ExitCode {
     let words: Vec<String> = std::env::args_os().skip(1).map(|word| word.to_string_lossy().into_owned()).collect();
+    let json = json_requested();
+    reports::catch_crashes(&words, json);
     match discovery::preflight(&words) {
         Ok(None) => {}
         Ok(Some(page)) => {
             emit(&page);
             return ExitCode::SUCCESS;
         }
-        Err(refusal) => return refuse(&refusal),
+        Err(error) => return fail(&error, json),
     }
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
-        Err(error) => return refuse(&discovery::invalid_input(&error)),
+        Err(error) => return fail(&discovery::invalid_input(&error), json),
     };
     let flags = (cli.token.clone(), cli.api_url.clone());
-    let reportable = !matches!(cli.command, Command::Login(_));
+    let reportable = !matches!(cli.command, Command::Login(_) | Command::Status);
     match run(cli) {
         Ok(output) => {
             if let Some(output) = output {
@@ -270,21 +272,21 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error) => {
-            if let Some(body) = error.stdout() {
-                emit(body);
-            }
-            eprintln!("{}", error.report());
+            let code = fail(&error, json);
             if reportable {
                 reports::send(&words, &Config::load(flags.0, flags.1), &error);
             }
-            ExitCode::from(error.process_code())
+            code
         }
     }
 }
 
-fn refuse(refusal: &Refusal) -> ExitCode {
-    eprintln!("{}", refusal.text);
-    ExitCode::from(refusal.code)
+fn fail(error: &CliError, json: bool) -> ExitCode {
+    if let Some(text) = error.render(json) {
+        emit(&text);
+    }
+    writeln!(io::stderr(), "{}", error.report()).ok();
+    ExitCode::from(error.exit_code())
 }
 
 fn run(cli: Cli) -> Result<Option<String>, CliError> {
@@ -312,7 +314,7 @@ fn run(cli: Cli) -> Result<Option<String>, CliError> {
             with_path(|path| auth::login(&Live, &config, path, &args, flag_token))
         }
         Command::Logout => with_path(|path| auth::logout(&api, &config, path, flag_token.is_some())),
-        Command::Status => with_path(|path| status(&api, &config, path, human)),
+        Command::Status => with_path(|path| status(&api, &config, path, human && !cli.json)),
         Command::Token { command: TokenCommand::Refresh } => {
             let persist = flag_token.is_none() && !has_environment_token();
             with_path(|path| auth::refresh(&api, &config, path, persist).map(|reply| render(&reply)))
@@ -417,9 +419,13 @@ fn emit(text: &str) {
 /// The login report in the Zig CLI's field order. A failed login still prints it, then exits nonzero.
 fn status(api: &dyn Api, config: &Config, path: &Path, human: bool) -> Result<String, CliError> {
     let (report, failure) = auth::status(api, config, path);
-    let Some(error) = failure else { return Ok(report.to_string()) };
-    emit(&output::present(report.to_string(), None, human));
-    Err(error)
+    let report = report.to_string();
+    let Some(error) = failure else { return Ok(report) };
+    if human {
+        emit(&output::present(report, None, human));
+        return Err(error);
+    }
+    Err(error.with_stdout(&report))
 }
 
 #[cfg(test)]
@@ -468,7 +474,7 @@ mod tests {
     fn a_missing_login_points_at_the_agents_page() {
         let config = ht_core::Config::resolve(&Value::Null, &|_| None, None, None);
         let error = config.require_token().unwrap_err();
-        assert_eq!((error.process_code(), error.stdout()), (2, None));
+        assert_eq!((error.exit_code(), error.stdout()), (10, None));
         let report = error.report();
         assert!(report.starts_with("hypertask: authentication token is missing\nNext: "), "{report}");
         assert!(report.contains("https://app.hypertask.ai/agents"), "{report}");

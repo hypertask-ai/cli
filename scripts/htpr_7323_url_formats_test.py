@@ -106,7 +106,7 @@ def main():
                 passed += 1
 
             for failed_path in (CONTEXT_PATH, PROJECTS_PATH):
-                for status in (403, 200):
+                for status, code in ((403, 5), (200, 7)):
                     Handler.requests = []
                     Handler.responses = {
                         CONTEXT_PATH: (200, USER_CONTEXT),
@@ -114,7 +114,7 @@ def main():
                         failed_path: (status, {"success": False, "error": "Context access denied"}),
                     }
                     result = run("--token", "test-token", "context", "--json")
-                    assert result.returncode == 4, (result.returncode, result.stderr)
+                    assert result.returncode == code, (result.returncode, result.stderr)
                     assert "Context access denied" in result.stdout + result.stderr, result
                     assert "urlFormats" not in result.stdout, result.stdout
                     assert Handler.requests == expected_requests[:1 if failed_path == CONTEXT_PATH else 2], Handler.requests

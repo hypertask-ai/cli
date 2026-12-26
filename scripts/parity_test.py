@@ -480,7 +480,7 @@ def assert_status(
     status = json.loads(process.stdout)
     if process.returncode != 0:
         # The native CLI verifies fake .test credentials; the frozen Node reference does not.
-        if process.returncode != 4 or status.get("status") != "unverified" or status.get("authenticated") is not False:
+        if process.returncode != 8 or status.get("status") != "unverified" or status.get("authenticated") is not False:
             raise AssertionError(f"status failed unexpectedly: {process.stderr}")
     if status.get("agentId") != expected_agent or status.get("apiUrl") != expected_api:
         raise AssertionError(
@@ -546,7 +546,7 @@ def human_output(rust_cli: list[str]) -> None:
         write_config(home, "human", "https://saved.example.test/api")
         env = isolated_env(home)
         status = run(rust_cli, ["--human", "status"], env=env)
-        if status.returncode != 4 or "authenticated: false" not in status.stdout or "status: unverified" not in status.stdout:
+        if status.returncode != 8 or "authenticated: false" not in status.stdout or "status: unverified" not in status.stdout:
             raise AssertionError(f"offline human status did not report unverified: {status}")
         if status.stdout.lstrip().startswith("{"):
             raise AssertionError("human status printed JSON")
@@ -573,7 +573,7 @@ def negative_cases(node_cli: list[str], rust_cli: list[str]) -> None:
         (("task", "get"), 2),
         (("project", "show"), 2),
         (("comment", "list"), 2),
-        (("task", "does-not-exist"), 1),
+        (("task", "does-not-exist"), 2),
     )
     with tempfile.TemporaryDirectory(prefix="hypertask-parity-") as directory:
         home = Path(directory)

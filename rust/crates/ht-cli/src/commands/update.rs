@@ -279,7 +279,7 @@ mod tests {
         let sums = |bytes: &[u8]| format!("{}  {}\n", sha256(bytes), asset()).into_bytes();
         let tampered = |url: &str| Ok(if url.contains("checksums") { sums(b"new") } else { b"evil".to_vec() });
         let error = install(&tampered, &target, "0.2.74").unwrap_err();
-        assert_eq!(error.process_code(), 1);
+        assert_eq!(error.exit_code(), 9);
         assert!(error.report().contains("does not match its published SHA-256 checksum"), "{}", error.report());
         let unlisted = install(&|_| Ok(b"nothing here".to_vec()), &target, "0.2.74").unwrap_err();
         assert!(unlisted.report().contains("has no checksum for hypertask-"), "{}", unlisted.report());

@@ -69,14 +69,7 @@ pub fn listen(api: &dyn Api, args: &ListenArgs, api_url: &str) -> Result<(), Cli
         std::thread::sleep(Duration::from_secs(seconds));
         true
     };
-    listen_loop(api, &mut place, seconds, args.once, &mut io::stdout(), &mut pause).map_err(exit_like_zig)
-}
-
-fn exit_like_zig(error: CliError) -> CliError {
-    match error {
-        CliError::Server(message) if message == POLL_FAILED || message == UNUSABLE => CliError::Rejected(message),
-        other => other,
-    }
+    listen_loop(api, &mut place, seconds, args.once, &mut io::stdout(), &mut pause)
 }
 
 fn interval(raw: Option<&str>) -> Result<u64, CliError> {
@@ -85,7 +78,7 @@ fn interval(raw: Option<&str>) -> Result<u64, CliError> {
 }
 
 fn token_required() -> CliError {
-    CliError::Rejected(TOKEN_REQUIRED.into())
+    CliError::Auth(TOKEN_REQUIRED.into())
 }
 
 fn invalid_response() -> CliError {
@@ -93,7 +86,7 @@ fn invalid_response() -> CliError {
 }
 
 fn retryable(error: &CliError) -> bool {
-    matches!(error.kind(), "server" | "network")
+    matches!(error.kind(), "server" | "network" | "rate_limited")
 }
 
 fn state_error(err: &io::Error) -> CliError {
@@ -106,9 +99,11 @@ fn checked(api: &dyn Api, method: Method, path: &str, body: Option<&Value>) -> R
     let (status, text) = api.request(method, path, body)?;
     match status {
         200..=299 => {}
-        401 | 403 => return Err(token_required()),
-        404 => return Err(CliError::Rejected(ENDPOINT_MISSING.into())),
-        400 | 402 | 405..=428 | 430..=499 => return Err(CliError::Rejected(REQUEST_REJECTED.into())),
+        401 => return Err(token_required()),
+        403 => return Err(CliError::Permission(TOKEN_REQUIRED.into())),
+        404 => return Err(CliError::NotFound(ENDPOINT_MISSING.into())),
+        400 | 402 | 405..=428 | 430..=499 => return Err(CliError::Usage(REQUEST_REJECTED.into())),
+        429 => return Err(CliError::RateLimited(POLL_FAILED.into())),
         _ => return Err(CliError::Server(POLL_FAILED.into())),
     }
     if serde_json::from_str::<Value>(&text).is_ok_and(|reply| reply["success"] == false) {
@@ -227,10 +222,6 @@ fn poll(api: &dyn Api, directory: &Path, out: &mut dyn Write) -> Result<(), CliE
 }
 
 pub fn reply(api: &dyn Api, args: &ReplyArgs) -> Result<String, CliError> {
-    send_reply(api, args).map_err(exit_like_zig)
-}
-
-fn send_reply(api: &dyn Api, args: &ReplyArgs) -> Result<String, CliError> {
     if args.chat_id.is_empty() {
         return Err(missing("chat-id"));
     }
@@ -344,7 +335,9 @@ mod tests {
         assert!(delays.is_empty() && !out.is_empty() && failure.is_none());
         let cases = [
             (500, "{}", true, 7),
-            (401, "{}", false, 4),
+            (401, "{}", false, 10),
+            (403, "{}", false, 5),
+            (429, "{}", true, 6),
             (404, "{}", false, 4),
             (200, r#"{"success":false}"#, true, 7),
         ];
@@ -369,7 +362,7 @@ mod tests {
         assert_eq!(first, Path::new("/home/x/.hypertask/chat").join(hash));
         assert_ne!(state_directory(&api, config, "https://other.test/api").unwrap(), first);
         assert_ne!(state_directory(&api, config, "https://x.test/api").unwrap(), first);
-        assert_eq!(state_directory(&api, config, "https://x.test/api").unwrap_err().exit_code(), 4);
+        assert_eq!(state_directory(&api, config, "https://x.test/api").unwrap_err().exit_code(), 10);
         assert!(api.lines().iter().all(|line| line == "GET /mcp/user/context"));
     }
 
@@ -416,9 +409,9 @@ mod tests {
     }
 
     #[test]
-    fn chat_failures_exit_like_the_zig_cli() {
+    fn chat_reply_failures_exit_by_cause() {
         let hello = parse_chat(&["hypertask", "chat", "reply", "chat-1", "--text", "Hello"]);
-        let cases = [(500, "{}", 4), (200, "not json", 4), (200, r#"{"success":false}"#, 4), (0, "reset", 8)];
+        let cases = [(500, "{}", 7), (200, "not json", 7), (200, r#"{"success":false}"#, 7), (0, "reset", 8)];
         for (status, body, code) in cases {
             let error = run(&FakeApi::new(&[(status, body)]), &hello, "https://x.test/api").unwrap_err();
             assert_eq!(error.exit_code(), code, "{status} {body}");

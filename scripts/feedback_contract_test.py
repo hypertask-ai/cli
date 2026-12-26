@@ -106,29 +106,33 @@ def main() -> None:
                     rejected = run("feedback", "--category", "call_failed", *flags)
                     assert rejected.returncode == 2, (rejected.returncode, rejected.stderr)
                     assert f"hypertask feedback: {message}\n" in rejected.stderr, rejected.stderr
-                    assert json.loads(rejected.stdout) == Handler.response, rejected.stdout
+                    printed = json.loads(rejected.stdout)
+                    if flags:
+                        assert (printed["kind"], printed["exitCode"]) == ("usage", 2) and message in printed["error"], printed
+                    else:
+                        assert printed == Handler.response, printed
                     assert "Filed" not in rejected.stdout and "Added to" not in rejected.stdout
 
-            for status, message in ((404, "Feedback is not enabled for this account"),
-                                    (429, "Feedback rate limit reached, try again later")):
+            for status, code, message in ((404, 4, "Feedback is not enabled for this account"),
+                                          (429, 6, "Feedback rate limit reached, try again later")):
                 Handler.status = status
                 Handler.response = {"success": False, "error": "fixture failure"}
                 for flags in ((), ("--json",)):
                     failed = run("feedback", "Unexpected failure", *flags)
-                    assert failed.returncode == 4, (failed.returncode, failed.stdout, failed.stderr)
+                    assert failed.returncode == code, (failed.returncode, failed.stdout, failed.stderr)
                     assert message in failed.stderr, failed.stderr
                     assert "Filed" not in failed.stdout and "Added to" not in failed.stdout, failed.stdout
 
             for status in (200, 500):
                 Handler.status = status
                 failed = run("feedback", "Unexpected failure")
-                assert failed.returncode == 4, (failed.returncode, failed.stdout, failed.stderr)
+                assert failed.returncode == 7, (failed.returncode, failed.stdout, failed.stderr)
                 assert "Filed" not in failed.stdout and "Added to" not in failed.stdout, failed.stdout
 
             Handler.status = 200
             Handler.response = {}
             malformed = run("feedback", "Unexpected failure")
-            assert malformed.returncode == 4, (malformed.returncode, malformed.stdout, malformed.stderr)
+            assert malformed.returncode == 7, (malformed.returncode, malformed.stdout, malformed.stderr)
 
             requests_before = len(Handler.requests)
             for args, message in (

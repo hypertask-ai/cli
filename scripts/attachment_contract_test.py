@@ -108,7 +108,7 @@ def main():
             for file in (missing, large):
                 result = run((a, file))
                 assert result.returncode != 0 and str(file) in result.stderr, result
-                assert not result.stdout and not Handler.requests
+                assert json.loads(result.stdout)["exitCode"] == 2 and not Handler.requests, result
             assert "3 MiB" in result.stderr and "https URL" in result.stderr
 
             for mode in ("http", "empty", "logical", "invalid", "malformed", "payload"):
@@ -117,7 +117,7 @@ def main():
                 assert result.returncode != 0 and str(failing) in result.stderr, (mode, result)
                 if result.stdout:
                     if mode == "payload":
-                        assert result.stdout.strip() == "Request Entity Too Large"
+                        assert "Request Entity Too Large" in json.loads(result.stdout)["error"], result
                     else:
                         assert json.loads(result.stdout).get("success") is not True, (mode, result.stdout)
                 assert "may already exist" in result.stderr

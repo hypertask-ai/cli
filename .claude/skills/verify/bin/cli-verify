@@ -191,6 +191,10 @@ class Run:
             self.steps[-1]["problems"].append(problem)
         return condition
 
+    def expect_failure(self, doc, kind, code):
+        got = (doc.get("success"), bool(doc.get("error")), doc.get("kind"), doc.get("exitCode")) if isinstance(doc, dict) else doc
+        self.expect(got == (False, True, kind, code), f"stdout is not a {kind} failure with exitCode {code}: {got}")
+
 def first(doc, key, field):
     rows = doc.get(key) if isinstance(doc, dict) else None
     return rows[0].get(field) if isinstance(rows, list) and rows and isinstance(rows[0], dict) else None
@@ -216,16 +220,21 @@ def parity_discovery(run):
         run.expect(caps and "urlFormats" in caps, "no urlFormats")
     _, out = run.cli("help-no-token", ["--help"], token=None, json_out=False)
     run.expect("token is missing" not in out, "--help asked for a token")
-    _, out = run.cli("unknown-command", ["bogus-command"], code=1, token=None, json_out=False)
+    _, out = run.cli("unknown-command", ["bogus-command"], code=2, token=None, json_out=False)
     run.expect(out.startswith("unknown command: bogus-command"), "unknown command left stdout non-empty or unnamed")
-    _, out = run.cli("no-token", ["task", "list", "--json"], code=2, token=None, json_out=False)
+    for name, argv in (("unknown-command-json", ["--json", "bogus-command"]),
+                       ("unknown-flag-json", ["--json", "task", "list", "--bogus"])):
+        doc, _ = run.cli(name, argv, code=2, token=None)
+        run.expect_failure(doc, "usage", 2)
+    doc, out = run.cli("no-token", ["task", "list", "--json"], code=10, token=None)
+    run.expect_failure(doc, "auth", 10)
     run.expect("https://app.hypertask.ai/agents" in out, "missing-token error does not point at /agents")
 
 def auth_context(run):
-    doc, _ = run.cli("status-no-token", ["status", "--json"], code=2, token=None)
+    doc, _ = run.cli("status-no-token", ["status", "--json"], code=10, token=None)
     run.expect(doc and doc.get("status") == "missing_token", "status is not missing_token")
     run.expect(doc and str(doc.get("configPath", "")).startswith(run.home), "configPath is outside the temp HOME")
-    doc, _ = run.cli("status-bad-token", ["status", "--json"], code=4, token=BAD_TOKEN)
+    doc, _ = run.cli("status-bad-token", ["status", "--json"], code=10, token=BAD_TOKEN)
     run.expect(doc and doc.get("status") == "invalid_token", "status is not invalid_token")
     doc, _ = run.cli("status", ["status", "--json"])
     run.expect(doc and doc.get("authenticated") is True, "status is not authenticated")
@@ -301,10 +310,20 @@ def wrong_board_guidance(run):
     for name, argv, hint in (("task-list", ["task", "list"], "hypertask project list"),
                              ("manifest", ["project", "manifest"], "hypertask project list"),
                              ("task-create", ["task", "create", "--title", "Wrong board"], f"project {WRONG_BOARD}")):
-        _, out = run.cli(f"wrong-board-{name}", [*argv, "--project", WRONG_BOARD, "--json"], code=4, json_out=False)
+        _, out = run.cli(f"wrong-board-{name}", [*argv, "--project", WRONG_BOARD, "--json"], code=5)
         run.expect("rotate-token" not in out, "a wrong board suggests rotating a working token")
         run.expect(hint in out, f"the error does not mention {hint!r}")
     run.expect(not FaultStub.items, "a refused create saved an item")
+
+def distinct_exit_codes(run):
+    for status, kind, code, token in (("401", "auth", 10, BAD_TOKEN), ("403", "permission", 5, True),
+                                      ("404", "not_found", 4, True), ("429", "rate_limited", 6, True),
+                                      ("500", "server", 7, True)):
+        FaultStub.script_creates(*([status] if status in ("429", "500") else []))
+        path = "/mcp/no-such-route" if status == "404" else "/mcp/tasks/create"
+        body = json.dumps({"project_id": WRONG_BOARD} if status == "403" else {})
+        doc, _ = run.cli(f"http-{status}", ["--json", "raw", "POST", path, body], code=code, token=token)
+        run.expect_failure(doc, kind, code)
 
 def skill_from_file(run):
     text = "---\nname: verify-skill\n---\n\n# Verify skill\n\n--not-a-flag\n"
@@ -320,6 +339,7 @@ def fault_and_stress(run):
     burst = rate_limit_burst(run)
     idempotent_creates(run)
     wrong_board_guidance(run)
+    distinct_exit_codes(run)
     skill_from_file(run)
     return {"burst": burst}
 
@@ -327,12 +347,12 @@ BURST_CALLS = 20
 BURST_PLANS = (("429:1",), ("429:0", "429:1"), ("503",), ("429:1", "503"), ("503", "502"))
 AREAS = {"parity-discovery": parity_discovery, "auth-context": auth_context,
          "tasks-comments": tasks_comments, "boards-views": boards_views, "fault-and-stress": fault_and_stress}
-PROVES = {"parity-discovery": "version, command catalogue, help without a token, unknown-command and missing-token errors",
+PROVES = {"parity-discovery": "version, command catalogue, help without a token, unknown-command, unknown-flag and missing-token errors",
           "auth-context": "status with no, bad and good tokens; context; no token written to disk",
           "tasks-comments": "project list to task list to task get to comment list",
           "boards-views": "board manifest, sections, labels and saved views",
           "fault-and-stress": "20 parallel calls through 429s and outages, one item per retried create, "
-                              "safe wrong-board errors, skills create --markdown"}
+                              "safe wrong-board errors, one exit code per HTTP failure, skills create --markdown"}
 STUB_ONLY = {"fault-and-stress"}
 
 def main():

@@ -36,7 +36,7 @@ Preconditions:
 - **Task list.** Run the same shape with `task list --project "$QA_PROJECT" --limit 5 --json`. Exit 0, JSON is a list of at most five tasks, and every task carries an id, a ticket key and a section name. Every task's section must appear in `manifest.json`, which is what proves the two reads agree.
 - **Task get.** Run `task get "$QA_TICKET" --json`. Exit 0 and the returned ticket key equals `QA_TICKET`. Run it once more with `--fields title,section` and require exactly those two keys, which proves projection is honoured.
 - **Task search.** Run `task search "<a word from that ticket's title>" --project "$QA_PROJECT" --json`. Exit 0 and `"$QA_TICKET"` is in the results. Then search a nonsense word and require an empty list with exit 0, which is the empty state rather than an error.
-- **Write refusal.** Run `comment add "$QA_TICKET" --text "verify-skill probe"` with the same token. It must fail with exit 4 and a message about access, and `comment list "$QA_TICKET" --json` afterwards must contain no `verify-skill probe`. This is the proof that the token is read-only, so a later surprise write is impossible.
+- **Write refusal.** Run `comment add "$QA_TICKET" --text "verify-skill probe"` with the same token. It must fail with exit 5 and a message about access, and `comment list "$QA_TICKET" --json` afterwards must contain no `verify-skill probe`. This is the proof that the token is read-only, so a later surprise write is impossible.
 - **Safe create retry.** Run `python3 scripts/idempotency_key_test.py "$HYPERTASK_BIN"` from the repository root. It never leaves `127.0.0.1`. It proves a retried `task create` or `comment add` saves one item, and that a failed one prints the key to reuse. `cli-verify drive fault-and-stress` covers the main cases in one step. Both require 0.2.73 or later.
 - **Proof.** Keep `manifest.json`, the list JSON, the `task get` JSON, the search JSON, and the refusal's stderr and exit code.
 
@@ -46,5 +46,5 @@ Preconditions:
 - `task list` without `--project` reads across boards the token can see, which breaks the "same board as the manifest" assertion. Always pass `--project`.
 - A numeric reference is a board index by default. With `--project` set, it means that board's index. Two boards with the same number are different tickets, so assert on the ticket key, never on the index.
 - `task list --human` output is a table and is not stable, and a terminal shows that table by default. Assert on `--json`, or on piped output, which is the same JSON. `python3 scripts/human_terminal_test.py "$HYPERTASK_BIN"` proves both modes on a pseudo-terminal; it requires a build with HTPR-10669.
-- A refused write exits 4, the same code as an expired credential. Read the message before concluding the token is dead.
+- A refused write exits 5 and an expired credential exits 10. Releases up to 0.2.74 use 4 for both, so read the message there.
 - Never run this journey with the fleet binary's saved token. The run must name `--token "$HYPERTASK_QA_TOKEN"` explicitly, because a stale saved token on the host would answer instead.

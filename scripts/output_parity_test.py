@@ -256,14 +256,22 @@ def expect_transport_failure(
     # much the client already read before the RST lands, either error is a
     # correct "clean failure, no crash" outcome.
     result = run(binary, token, api_url + suffix, home, "tasks", "list", "--project", "15")
-    expect(result.returncode == 1, (
-        f"{suffix} exited {result.returncode}, expected clean error 1\n"
+    expect(result.returncode == 8, (
+        f"{suffix} exited {result.returncode}, expected clean error 8\n"
         f"stdout: {result.stdout}\nstderr: {result.stderr}"
     ))
     expect(any(err in result.stderr for err in expected_errors), (
         f"{suffix} stderr missing one of {expected_errors}: {result.stderr!r}"
     ))
-    expect(result.stdout == "", f"{suffix} leaked partial stdout: {result.stdout!r}")
+    expect_json_failure(result, 8)
+
+
+def expect_json_failure(result: subprocess.CompletedProcess[str], code: int) -> dict:
+    failure = json.loads(result.stdout)
+    expect(result.returncode == code and failure["exitCode"] == code, f"expected exit {code}: {result}")
+    expect(failure["success"] is False and failure["error"] and failure["kind"], result)
+    expect("tasks" not in failure, f"partial reply leaked: {result}")
+    return failure
 
 
 def expect(condition: bool, message: str) -> None:
@@ -292,10 +300,16 @@ def expect_command(
         "{{API_URL}}": api_url,
         "{{HOME}}": home,
     }
-    expect(result.stdout == fixture(output_fixture, replacements), (
-        f"{' '.join(args)} output differs from {output_fixture}\n"
-        f"actual: {result.stdout!r}"
-    ))
+    expected_output = fixture(output_fixture, replacements)
+    if exit_code == 0:
+        expect(result.stdout == expected_output, (
+            f"{' '.join(args)} output differs from {output_fixture}\n"
+            f"actual: {result.stdout!r}"
+        ))
+    else:
+        failure, reply = expect_json_failure(result, exit_code), json.loads(expected_output)
+        expect(reply.pop("error") in failure["error"], failure)
+        expect(all(failure[key] == value for key, value in reply.items()), failure)
     if exit_code == 0:
         expect(result.stderr == "", f"{' '.join(args)} wrote stderr: {result.stderr!r}")
     else:
@@ -358,8 +372,7 @@ def main() -> None:
                 Handler.login_status = 401
                 Handler.login_body = json.dumps({"success": False, "reason": reason})
                 result = run(binary, token, api_url, home, "status")
-                expect(result.returncode == 4, result)
-                status = json.loads(result.stdout)
+                status = expect_json_failure(result, 10)
                 expect(status["authenticated"] is False and status["verified"] is True, status)
                 expect(status["status"] == reason, status)
                 for guidance in ("https://app.hypertask.ai/agents", "hypertask agents rotate-token", "hypertask login --token", "cannot be refreshed"):
@@ -367,8 +380,7 @@ def main() -> None:
             for code, body in ((503, '{}'), (200, 'not JSON'), (200, '{"success":false}')):
                 Handler.login_status, Handler.login_body = code, body
                 result = run(binary, token, api_url, home, "status")
-                expect(result.returncode == 4, result)
-                status = json.loads(result.stdout)
+                status = expect_json_failure(result, 7)
                 expect(status["authenticated"] is False and status["verified"] is False, status)
                 expect(status["status"] == "unverified", status)
             Handler.login_status, Handler.login_body = 200, healthy_body
@@ -497,11 +509,11 @@ def main() -> None:
                 "hypertask: the requested item was not found\n"
                 "Next: check the requested identifier and retry.\n"
             ), f"not-found guidance was {missing.stderr!r}")
-            expect(json.loads(missing.stdout)["error"] == "Task not found", missing.stdout)
+            expect("Task not found" in expect_json_failure(missing, 4)["error"], missing.stdout)
 
             wrong_board = run(binary, token, api_url, home, "task", "list", "--project", "999999999", "--limit", "1")
-            expect(wrong_board.returncode == 4, f"wrong-board exit was {wrong_board.returncode}")
-            expect(json.loads(wrong_board.stdout)["error"] == "Project not found or access denied", wrong_board.stdout)
+            expect(wrong_board.returncode == 5, f"wrong-board exit was {wrong_board.returncode}")
+            expect("Project not found or access denied" in expect_json_failure(wrong_board, 5)["error"], wrong_board.stdout)
             expect("Next: check the board or resource ID with: hypertask project list." in wrong_board.stderr, wrong_board.stderr)
             expect("rotate-token" not in wrong_board.stderr, wrong_board.stderr)
 
@@ -512,7 +524,7 @@ def main() -> None:
                 "task", "move", "HTPR-5787", "--section", "Totally Not A Section",
             )
             expect(bad_section.returncode == 4, f"bad section exit was {bad_section.returncode}")
-            expect(bad_section.stdout == "", f"bad section wrote stdout: {bad_section.stdout!r}")
+            expect_json_failure(bad_section, 4)
             expect(bad_section.stderr == (
                 "section not found: Totally Not A Section\n"
                 "sections on this board: Bugs, In Progress (in-progress), Done (done)\n"
@@ -579,7 +591,7 @@ def main() -> None:
                     "task", "waiting-on", "HTPR-5787", *options,
                 )
                 expect(invalid_waiting.returncode == 2, invalid_waiting)
-                expect(invalid_waiting.stdout == "", invalid_waiting.stdout)
+                expect_json_failure(invalid_waiting, 2)
                 expect("Next:" in invalid_waiting.stderr, invalid_waiting.stderr)
             with Handler.lock:
                 expect(len(Handler.requests) == before, "invalid waiting-on made network requests")
@@ -590,8 +602,8 @@ def main() -> None:
                 binary, token, api_url, home,
                 "task", "waiting-on", "HTPR-5787", "--user", "invalid", "--json",
             )
-            expect(invalid_agent.returncode == 4, invalid_agent)
-            expect(invalid_agent.stdout == "", invalid_agent.stdout)
+            expect(invalid_agent.returncode == 7, invalid_agent)
+            expect_json_failure(invalid_agent, 7)
             expect("Next:" in invalid_agent.stderr, invalid_agent.stderr)
             with Handler.lock:
                 expect(len(Handler.requests) > before, "agent waiting-on should call the server")
@@ -614,7 +626,7 @@ def main() -> None:
                 before = len(Handler.requests)
             for value in ("invalid", "0", "-1"):
                 refused = run(binary, token, api_url, home, "task", "blocker-comment", "HTPR-5787", "--comment-id", value)
-                expect(refused.returncode == 2 and refused.stdout == "", refused)
+                expect_json_failure(refused, 2)
             with Handler.lock:
                 expect(len(Handler.requests) == before, "invalid blocker-comment made network requests")
 
@@ -645,7 +657,7 @@ def main() -> None:
                     (("--comment-id", "101") if root == "blocker-comment" else ("--user", "6")) + ("--reason", "Answered"),
                 ):
                     refused = run(binary, token, api_url, home, "task", root, "HTPR-5787", *args)
-                    expect(refused.returncode == 2 and refused.stdout == "", refused)
+                    expect_json_failure(refused, 2)
                 with Handler.lock:
                     expect(len(Handler.requests) == before, f"invalid {root} reason made network requests")
 
@@ -658,7 +670,7 @@ def main() -> None:
             for args in identity_args:
                 result = run(binary, token, api_url, home, *args, strip_identity=True)
                 expect(result.returncode != 0, f"{' '.join(args)} exited 0 without agent identity")
-                expect(result.stdout == "", f"{' '.join(args)} printed to stdout: {result.stdout!r}")
+                expect_json_failure(result, 2)
                 expect(result.stderr == (
                     "hypertask: required command input is missing\n"
                     "Next: pass --agent-id or set HT_AGENT_ID, then retry.\n"
@@ -838,11 +850,11 @@ def main() -> None:
                         )
                         json.loads(page.stdout)
                     else:
-                        expect(page.returncode == 4, (
-                            f"offset {offset} exited {page.returncode}, expected invalid response 4\n"
+                        expect(page.returncode == 7, (
+                            f"offset {offset} exited {page.returncode}, expected invalid response 7\n"
                             f"stdout: {page.stdout!r}\nstderr: {page.stderr}"
                         ))
-                        expect(page.stdout == "", f"offset {offset} leaked invalid JSON")
+                        expect_json_failure(page, 7)
                         expect("response the CLI could not use" in page.stderr, page.stderr)
                         expect("Next:" in page.stderr, page.stderr)
             finally:

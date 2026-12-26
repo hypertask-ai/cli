@@ -60,6 +60,9 @@ def main():
                 assert len(requests) == before, requests
 
             blocked("comment", "add", "TEST-1", "--text", "blocked")
+            refused = run("--json", "raw", "POST", "/mcp/tasks/update", "{}")
+            failure = json.loads(refused.stdout)
+            assert (refused.returncode, refused.stderr, failure["kind"], failure["exitCode"]) == (3, REFUSAL, "refused", 3), refused
             blocked("task", "create", "--project", "15", "--title", "blocked", "--description", "bare text")
             blocked("task", "update", "TEST-1", "--description", "bare text")
             blocked("raw", "POST", "/mcp/token/refresh", "--api-url", api + "/mcp/tasks/update?x=")

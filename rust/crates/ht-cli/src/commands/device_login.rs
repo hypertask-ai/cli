@@ -55,23 +55,27 @@ impl Transport for Live {
 }
 
 pub fn saved_not_connected() -> CliError {
-    CliError::Rejected("credential saved; run hypertask project list to finish connecting".into())
+    CliError::Server("credential saved; run hypertask project list to finish connecting".into())
+}
+
+fn not_signed_in(cause: &str) -> CliError {
+    CliError::Auth(cause.to_owned()).with_stderr(format!("hypertask: {cause}\nNext: retry the same command once."))
 }
 
 fn expired() -> CliError {
-    CliError::Rejected("sign-in code expired; start again in your browser".into())
+    not_signed_in("sign-in code expired; start again in your browser")
 }
 
 fn denied() -> CliError {
-    CliError::Rejected("agent sign-in was declined or is unavailable".into())
+    not_signed_in("agent sign-in was declined or is unavailable")
 }
 
 fn refused() -> CliError {
-    CliError::Rejected("agent sign-in was rejected; start again".into())
+    not_signed_in("agent sign-in was rejected; start again")
 }
 
 fn unavailable() -> CliError {
-    CliError::Rejected("agent sign-in is unavailable; try again later".into())
+    CliError::Server("agent sign-in is unavailable; try again later".into())
 }
 
 pub fn secret() -> Result<String, CliError> {
@@ -401,7 +405,7 @@ mod tests {
                 assert_eq!(device_url(api, endpoint).unwrap(), format!("{origin}/api/cli/device/{endpoint}"));
             }
         }
-        assert_eq!(device_url("not a url", "token").unwrap_err().exit_code(), 4);
+        assert_eq!(device_url("not a url", "token").unwrap_err().exit_code(), 7);
     }
 
     #[test]
@@ -458,19 +462,19 @@ mod tests {
     fn browser_login_prints_text_and_stops_on_denial_expiry_or_bad_tokens() {
         let net = FakeNet::new(&[(200, APPROVAL), (403, r#"{"error":"access_denied"}"#)]);
         let denied = browser_login(&net, OFFICIAL, Some("x"), false).unwrap_err();
-        assert!(denied.message().contains("declined") && denied.exit_code() == 4);
+        assert!(denied.message().contains("declined") && denied.exit_code() == 10);
         let expected = "Open this link to approve sign-in: https://app.hypertask.ai/login/agent?device=fixture";
         assert_eq!(net.shown.borrow().as_slice(), [expected]);
-        let cases: [(&str, u16, &str, &str); 4] = [
-            (APPROVAL, 400, r#"{"error":"expired_token"}"#, "expired"),
-            (APPROVAL, 200, r#"{"token":""}"#, "unavailable"),
-            (APPROVAL, 400, r#"{"error":"mystery"}"#, "rejected"),
-            (r#"{"id":"x","approvalUrl":"javascript:alert(1)","expiresAt":"t"}"#, 200, "{}", "unavailable"),
+        let cases: [(&str, u16, &str, &str, u8); 4] = [
+            (APPROVAL, 400, r#"{"error":"expired_token"}"#, "expired", 10),
+            (APPROVAL, 200, r#"{"token":""}"#, "unavailable", 7),
+            (APPROVAL, 400, r#"{"error":"mystery"}"#, "rejected", 10),
+            (r#"{"id":"x","approvalUrl":"javascript:alert(1)","expiresAt":"t"}"#, 200, "{}", "unavailable", 7),
         ];
-        for (approval, status, reply, word) in cases {
+        for (approval, status, reply, word, code) in cases {
             let net = FakeNet::new(&[(200, approval), (status, reply)]);
             let error = browser_login(&net, OFFICIAL, Some("x"), true).unwrap_err();
-            assert!(error.message().contains(word) && error.exit_code() == 4, "{error:?}");
+            assert!(error.message().contains(word) && error.exit_code() == code, "{error:?}");
         }
     }
 
@@ -504,7 +508,7 @@ mod tests {
         for (replies, word) in cases {
             let net = FakeNet::new(replies);
             let error = code_login(&net, OFFICIAL, "ABCD-1234", false).unwrap_err();
-            assert!(error.message().contains(word) && error.exit_code() == 4, "{error:?}");
+            assert!(error.message().contains(word) && error.exit_code() == 10, "{error:?}");
             assert_eq!(net.left(), 0);
         }
         let refusals =
@@ -536,6 +540,6 @@ mod tests {
         assert_eq!(last.2.as_deref(), Some(AGENT_TOKEN));
         let waits: Vec<u64> = net.pauses.borrow().iter().map(Duration::as_secs).collect();
         assert_eq!(waits, [10, 15, 20, 25, 30, 1, 1, 1]);
-        assert_eq!(acknowledge(&net, OFFICIAL, &issued).unwrap_err().exit_code(), 4);
+        assert_eq!(acknowledge(&net, OFFICIAL, &issued).unwrap_err().exit_code(), 7);
     }
 }

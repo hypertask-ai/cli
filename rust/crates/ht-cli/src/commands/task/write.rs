@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::assign::{self, Assignee};
 use super::{Ticket, invalid, positive_id, with_task_link};
 use crate::commands::idempotency::KeyArg;
-use crate::commands::resolve::{self, TaskRef, access_denied, board_number, integer_field, section_id};
+use crate::commands::resolve::{self, TaskRef, access_denied, board_number, integer_field, not_a_member, section_id};
 use crate::commands::rich_text::html_or_markdown;
 use crate::commands::{missing, option_list, read_file, usage};
 
@@ -177,7 +177,7 @@ pub fn create(api: &dyn Api, args: &CreateArgs) -> Result<Value, CliError> {
 fn submit(api: &dyn Api, args: &CreateArgs, request: &CreateTaskRequest) -> Result<Value, CliError> {
     let (status, text) = api.create("/mcp/tasks/create", &ht_api::body(request)?, &request.idempotency_key)?;
     if access_denied(status, &text) {
-        return Err(CliError::NotFound(format!("this token is not a member of project {}", request.project_id)));
+        return Err(not_a_member(status, &request.project_id));
     }
     let reply = decode(status, &text)?;
     let attach = option_list(&args.attach);
@@ -368,7 +368,7 @@ pub fn label_ids(
     let project = project.ok_or_else(|| missing("--project <id> to resolve label names"))?;
     let (status, text) = api.request(Method::Get, &format!("/mcp/projects/{project}/labels"), None)?;
     if access_denied(status, &text) {
-        return Err(CliError::NotFound(format!("this token is not a member of project {project}")));
+        return Err(not_a_member(status, project));
     }
     let labels = Reply::<LabelListResponse>::decode(status, &text)?.data.labels;
     let find = |input: &String| {
@@ -519,7 +519,7 @@ mod tests {
         assert_eq!(result.unwrap()["task"]["link"]["url"], "https://app.hypertask.ai/detail/project-15/77");
         assert_eq!(
             refused(&["create", "--project", "15", "--title", "T"], &[(403, r#"{"error":"Forbidden"}"#)]),
-            (4, 1)
+            (5, 1)
         );
     }
 

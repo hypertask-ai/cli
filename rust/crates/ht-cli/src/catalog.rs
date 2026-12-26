@@ -19,7 +19,7 @@ pub fn check() -> Result<String, CliError> {
     if found.is_empty() {
         return Ok(report);
     }
-    Err(CliError::Config("the command catalogue does not match the commands".to_owned()).with_stdout(&report))
+    Err(CliError::Unexpected("the command catalogue does not match the commands".to_owned()).with_stdout(&report))
 }
 #[must_use]
 pub fn drift(mut root: Command, catalog: &Value) -> Vec<String> {

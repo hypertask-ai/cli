@@ -1,4 +1,6 @@
-use serde_json::json;
+use std::ffi::OsString;
+
+use serde_json::{Map, Value, json};
 
 use crate::config::RECOVERY_HINT;
 
@@ -15,9 +17,10 @@ const MEMBERSHIP_HINT: &str = concat!(
     "Keep the current token; replacing it does not grant access."
 );
 
-/// A command failure with a fixed exit code from 2 to 9; `Rejected` shares 4 with the Zig CLI.
 #[derive(Debug, PartialEq, Eq)]
 pub enum CliError {
+    Unexpected(String),
+    Refused(String),
     Usage(String),
     Auth(String),
     NotFound(String),
@@ -26,7 +29,6 @@ pub enum CliError {
     Server(String),
     Network(String),
     Config(String),
-    Rejected(String),
     Detailed(Box<Detail>),
 }
 
@@ -44,20 +46,11 @@ impl CliError {
         self.parts().0
     }
 
-    /// The process exit code, as in the Zig CLI: 2 for bad input, 4 for a server refusal, 1 for anything else.
-    #[must_use]
-    pub fn process_code(&self) -> u8 {
-        match self.kind() {
-            "usage" => 2,
-            "network" | "config" => 1,
-            _ => 4,
-        }
-    }
-
     #[must_use]
     pub fn with_stdout(self, body: &str) -> Self {
         let stdout = Some(body.to_owned()).filter(|body| !body.trim().is_empty());
-        Self::Detailed(Box::new(Detail { cause: self, stdout, stderr: None }))
+        let stderr = if let Self::Detailed(detail) = &self { detail.stderr.clone() } else { None };
+        Self::Detailed(Box::new(Detail { cause: self, stdout, stderr }))
     }
 
     #[must_use]
@@ -129,12 +122,20 @@ impl CliError {
         }
     }
 
-    /// The Zig CLI's `hypertask: <message>` line, or one JSON object for `--json`.
     #[must_use]
-    pub fn render(&self, json: bool) -> String {
+    pub fn render(&self, json: bool) -> Option<String> {
+        if !json {
+            return self.stdout().map(str::to_owned);
+        }
         let (code, kind, message) = self.parts();
-        let object = json!({"success": false, "error": message, "kind": kind, "exitCode": code});
-        if json { object.to_string() } else { format!("hypertask: {message}") }
+        let mut object = json!({"success": false, "error": message, "kind": kind, "exitCode": code});
+        let reply = self.stdout().and_then(|body| serde_json::from_str::<Map<String, Value>>(body).ok());
+        for (key, value) in reply.into_iter().flatten() {
+            if object.get(&key).is_none() {
+                object[key] = value;
+            }
+        }
+        Some(object.to_string())
     }
 
     /// Maps a failed HTTP status, with the server's own text, to its error.
@@ -153,18 +154,28 @@ impl CliError {
 
     fn parts(&self) -> (u8, &'static str, &str) {
         match self {
+            Self::Unexpected(m) => (1, "unexpected", m),
             Self::Usage(m) => (2, "usage", m),
-            Self::Auth(m) => (3, "auth", m),
+            Self::Refused(m) => (3, "refused", m),
             Self::NotFound(m) => (4, "not_found", m),
             Self::Permission(m) => (5, "permission", m),
             Self::RateLimited(m) => (6, "rate_limited", m),
             Self::Server(m) => (7, "server", m),
             Self::Network(m) => (8, "network", m),
             Self::Config(m) => (9, "config", m),
-            Self::Rejected(m) => (4, "rejected", m),
+            Self::Auth(m) => (10, "auth", m),
             Self::Detailed(detail) => detail.cause.parts(),
         }
     }
+}
+
+#[must_use]
+pub fn json_requested() -> bool {
+    has_json_flag(std::env::args_os().skip(1))
+}
+
+fn has_json_flag(words: impl Iterator<Item = OsString>) -> bool {
+    words.take_while(|word| word.as_os_str() != "--").any(|word| word == "--json")
 }
 
 fn next_step(kind: &str, body: &str) -> String {
@@ -172,8 +183,10 @@ fn next_step(kind: &str, body: &str) -> String {
         "usage" => "run the same command with --help.",
         "auth" if token_ended(body) => RECOVERY_HINT,
         "auth" => LOGIN_HINT,
+        "permission" | "not_found" if body.starts_with("this token is not a member of ") => {
+            "ask the project owner to add it."
+        }
         "permission" => return invite_hint(body).unwrap_or_else(|| MEMBERSHIP_HINT.to_owned()),
-        "not_found" if body.starts_with("this token is not a member of ") => "ask the project owner to add it.",
         "not_found" => "check the requested identifier and retry.",
         "rate_limited" => "wait a minute, then retry the same command once.",
         _ => "retry the same command once.",
@@ -182,32 +195,58 @@ fn next_step(kind: &str, body: &str) -> String {
 }
 
 fn token_ended(body: &str) -> bool {
-    let reply: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let reply: Value = serde_json::from_str(body).unwrap_or_default();
     matches!(reply["reason"].as_str(), Some("token_expired" | "token_revoked"))
 }
 
 fn invite_hint(body: &str) -> Option<String> {
-    let reply: serde_json::Value = serde_json::from_str(body).ok()?;
+    let reply: Value = serde_json::from_str(body).ok()?;
     let error = reply["error"].as_str()?;
     error.find("Ask a member of ").map(|at| error[at..].to_owned()).filter(|hint| hint.contains("project invite"))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::CliError::{self, Auth, Config, Network, NotFound, Permission, RateLimited, Rejected, Server, Usage};
+    use std::ffi::OsString;
+
+    use serde_json::Value;
+
+    use super::CliError::{
+        self, Auth, Config, Network, NotFound, Permission, RateLimited, Refused, Server, Unexpected, Usage,
+    };
 
     #[test]
-    fn exit_codes_are_fixed_and_render_as_text_or_json() {
-        let all: [fn(String) -> CliError; 9] =
-            [Usage, Auth, NotFound, Permission, RateLimited, Server, Network, Config, Rejected];
-        assert_eq!(all.map(|make| make(String::new()).exit_code()), [2, 3, 4, 5, 6, 7, 8, 9, 4]);
-        assert_eq!((Rejected("gone".into()).kind(), Rejected("gone".into()).message()), ("rejected", "gone"));
-        let mapped = [400, 401, 403, 404, 422, 429, 503].map(|status| CliError::from_status(status, "").exit_code());
-        assert_eq!(mapped, [2, 3, 5, 4, 2, 6, 7]);
-        let error = CliError::from_status(401, "revoked");
-        assert_eq!(error.render(false), "hypertask: this token does not have the required access (HTTP 401: revoked)");
-        let json: serde_json::Value = serde_json::from_str(&error.render(true)).unwrap();
-        assert_eq!((json["exitCode"].as_u64(), json["kind"].as_str()), (Some(3), Some("auth")));
+    fn every_kind_has_its_own_exit_code() {
+        let all: [fn(String) -> CliError; 10] =
+            [Unexpected, Usage, Refused, NotFound, Permission, RateLimited, Server, Network, Config, Auth];
+        assert_eq!(all.map(|make| make(String::new()).exit_code()), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        let statuses = [400, 401, 403, 404, 422, 429, 500, 503];
+        assert_eq!(statuses.map(|status| CliError::from_status(status, "").exit_code()), [2, 10, 5, 4, 2, 6, 7, 7]);
+    }
+
+    #[test]
+    fn json_failures_are_one_object_that_keeps_the_servers_other_fields() {
+        let parse = |error: &CliError| serde_json::from_str::<Value>(&error.render(true).unwrap()).unwrap();
+        let plain = Usage("unknown option: --bogus\naccepted flags: --json".into());
+        let want = r#"{"success":false,"error":"unknown option: --bogus\naccepted flags: --json","kind":"usage","exitCode":2}"#;
+        assert_eq!((plain.render(true).as_deref(), plain.render(false)), (Some(want), None));
+        let body = r#"{"success":true,"error":"Unauthorized","reason":"token_expired","kind":"x","exitCode":0}"#;
+        let refused = CliError::from_status(401, "Unauthorized").with_stdout(body);
+        assert_eq!(refused.render(false).as_deref(), Some(body));
+        let object = parse(&refused);
+        assert_eq!((&object["success"], &object["exitCode"]), (&Value::Bool(false), &Value::from(10)));
+        assert_eq!((object["kind"].as_str(), object["reason"].as_str()), (Some("auth"), Some("token_expired")));
+        assert_eq!(object["error"], "this token does not have the required access (HTTP 401: Unauthorized)");
+        for body in ["<html>down</html>", "[1]", ""] {
+            assert_eq!(parse(&CliError::from_status(503, "").with_stdout(body)).as_object().unwrap().len(), 4);
+        }
+    }
+
+    #[test]
+    fn the_json_flag_is_found_anywhere_before_a_double_dash() {
+        let asked = |line: &str| super::has_json_flag(line.split_whitespace().map(OsString::from));
+        assert!(asked("--json task list --bogus") && asked("task list --bogus --json"));
+        assert!(!asked("task list --bogus") && !asked("search -- --json"));
     }
 
     #[test]
@@ -226,19 +265,18 @@ mod tests {
     }
 
     #[test]
-    fn process_codes_and_reports_match_the_zig_cli() {
-        let all: [fn(String) -> CliError; 9] =
-            [Usage, Auth, NotFound, Permission, RateLimited, Server, Network, Config, Rejected];
-        assert_eq!(all.map(|make| make(String::new()).process_code()), [2, 4, 4, 4, 4, 4, 1, 1, 4]);
+    fn reports_name_the_failure_and_the_next_step() {
         let body = r#"{"success":false,"error":"Task not found"}"#;
         let missing = CliError::from_status(404, "Task not found").with_stdout(body);
-        assert_eq!((missing.process_code(), missing.stdout()), (4, Some(body)));
+        assert_eq!((missing.exit_code(), missing.stdout()), (4, Some(body)));
         let want = "hypertask: the requested item was not found\nNext: check the requested identifier and retry.";
         assert_eq!(missing.report(), want);
         let failed = CliError::from_status(500, "boom").with_stdout("boom").report();
         assert!(failed.starts_with("hypertask: the server could not complete the command (HTTP 500: boom)\n"));
         let exact = Usage("a".into()).with_stderr("b\nNext: c".into());
         assert_eq!((exact.report().as_str(), exact.message(), exact.exit_code()), ("b\nNext: c", "a", 2));
+        let kept = Auth("a".into()).with_stderr("b\nNext: c".into()).with_stdout("{}");
+        assert_eq!((kept.report().as_str(), kept.stdout()), ("b\nNext: c", Some("{}")));
         let invite = r#"{"error":"No access. Ask a member of Board to run hypertask project invite 15"}"#;
         let refused = CliError::from_status(403, "No access").with_stdout(invite).report();
         assert!(refused.ends_with("Next: Ask a member of Board to run hypertask project invite 15"), "{refused}");
@@ -247,7 +285,7 @@ mod tests {
     #[test]
     fn a_retry_step_replaces_the_next_line_and_keeps_the_reply() {
         let failed = CliError::from_status(503, "down").with_stdout("down").with_retry_step("retry with k.");
-        assert_eq!((failed.stdout(), failed.process_code(), failed.kind()), (Some("down"), 4, "server"));
+        assert_eq!((failed.stdout(), failed.exit_code(), failed.kind()), (Some("down"), 7, "server"));
         let want = "hypertask: the server could not complete the command (HTTP 503: down)\nNext: retry with k.";
         assert_eq!((failed.report().as_str(), failed.report_name(Some(503))), (want, Some("ApiFailure")));
         let limited = CliError::from_status(429, "").with_retry_step("retry with k.").report();

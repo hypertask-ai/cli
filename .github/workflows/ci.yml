@@ -73,7 +73,7 @@ jobs:
       - name: Smoke test release CLI
         run: |
           "$RUST_CLI" capabilities --json | cmp - src/capabilities.json
-          code=0; HOME="$RUNNER_TEMP" "$RUST_CLI" status || code=$?; test "$code" -eq 2
+          code=0; HOME="$RUNNER_TEMP" "$RUST_CLI" status || code=$?; test "$code" -eq 10
 
       - name: Prove the release CLI end to end with every cli-verify drive
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
