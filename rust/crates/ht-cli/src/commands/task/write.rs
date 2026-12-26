@@ -337,7 +337,7 @@ fn parent(api: &dyn Api, fields: &TaskFields, project: Option<&str>) -> Result<O
     Ok(Some(resolve::task(api, &TaskRef::parse(reference)?, project)?.id))
 }
 
-pub fn priority(value: &str) -> Result<i64, CliError> {
+pub fn priority(value: &str) -> Result<u64, CliError> {
     let levels = [("none", 0), ("urgent", 1), ("high", 2), ("medium", 3), ("low", 4)];
     levels
         .iter()

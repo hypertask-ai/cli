@@ -2,7 +2,8 @@ use std::fmt::Write as _;
 
 use clap::Args;
 use ht_api::Reply;
-use ht_api::tasks::{ListTasksRequest, TaskListResponse, TaskRecord, TaskRow, TaskSummary};
+use ht_api::generated::ListTasksQuery;
+use ht_api::tasks::{TaskListResponse, TaskRecord, TaskRow, TaskSummary};
 use ht_core::ids::TaskId;
 use ht_core::query::encode;
 use ht_core::{Api, CliError, Query};
@@ -77,21 +78,22 @@ pub fn list(api: &dyn Api, args: &TaskListArgs) -> Result<Value, CliError> {
     let list = &args.list;
     let all_updated =
         list.limit.is_none() && list.cursor.is_none() && args.offset.is_none() && list.has_filter("updated_since");
-    let request = ListTasksRequest {
-        project,
+    let query = ListTasksQuery {
+        project_id: project,
         created_by: args.created_by.clone(),
         sort_by: args.sort_by.clone(),
         sort_order: args.sort_order.clone(),
         status: args.status.clone(),
         assigned_to: [option_list(&args.assigned_to), option_list(&args.assignee)].concat(),
         section: args.section.clone(),
-        priorities,
+        priority: priorities,
         labels,
-        has_due_date: args.has_due_date,
-        default_limit: list.limit.is_none().then_some(if all_updated { 100 } else { 10 }),
-        offset: args.offset.clone(),
+        has_due_date: args.has_due_date.then_some(true),
+        limit: list.limit.is_none().then_some(if all_updated { 100 } else { 10 }),
+        offset: Some(args.offset.clone().unwrap_or_else(|| "0".to_owned())),
+        ..ListTasksQuery::default()
     };
-    let mut path = request.path();
+    let mut path = query.path();
     list.apply(&mut path)?;
     if !all_updated {
         let page = api.get(path.as_str())?;

@@ -23,6 +23,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      - name: Check generated API models match the OpenAPI spec
+        run: python3 scripts/gen_openapi_models.py --check
+
       - name: Set up pinned Rust
         working-directory: rust
         run: rustup toolchain install && rustup show active-toolchain

@@ -2,7 +2,8 @@ use ht_core::ids::CommentId;
 use ht_core::{CliError, Query};
 use serde::{Deserialize, Serialize};
 
-use crate::tasks::TaskTarget;
+use crate::generated::{ContentType, CreateCommentRequest};
+use crate::tasks::{TargetFields, TaskTarget};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListCommentsRequest {
@@ -23,19 +24,37 @@ impl ListCommentsRequest {
     }
 }
 
+/// A new comment. It is sent as the generated body, which also keeps the key out of the JSON.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(into = "CreateCommentRequest")]
 pub struct AddCommentRequest {
-    #[serde(flatten)]
     pub target: TaskTarget,
     pub text: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub content_type: Option<crate::tasks::ContentType>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub content_type: Option<ContentType>,
     pub has_attachments: bool,
-    #[serde(skip)]
     pub idempotency_key: String,
+}
+
+impl From<AddCommentRequest> for CreateCommentRequest {
+    fn from(request: AddCommentRequest) -> Self {
+        let target = TargetFields::from(request.target);
+        Self {
+            task_id: target.task_id,
+            ticket_number: target.ticket_number,
+            unique_index: target.unique_index,
+            project_id: target.project_id,
+            text: request.text,
+            content_type: request.content_type,
+            inline_images: None,
+            mentions: None,
+            attachments: None,
+            kind: request.kind,
+            has_attachments: request.has_attachments.then_some(true),
+            reply_to_comment_id: None,
+            reply_to_invocation_id: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

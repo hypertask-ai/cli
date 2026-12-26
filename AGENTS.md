@@ -21,6 +21,8 @@ Builds and tests run on GitHub-hosted CI, never on the shared VPS. `rust/rust-to
 
 `rust/crates/ht-api` holds the request and reply types for the task and comment routes. Send a request with `ht_api::body` and read a reply with `Reply::<T>::parse`: a missing or mistyped required field is then a server error (exit 7). Print `Reply::raw`, never a re-serialized type, so the output keeps the server's exact JSON.
 
+`generated.rs` in that crate comes from `spec/openapi.json`, a copy of Hypertask's OpenAPI spec. Never edit it: change the spec copy or the tables in `scripts/gen_openapi_models.py`, then run `python3 scripts/gen_openapi_models.py`. CI runs it with `--check` and fails when the file is out of date.
+
 ## Shipping a change
 
 Branch off `main`, push, open a PR with base `main`, and enable auto-merge (`gh pr merge --auto --squash`). Auto-merge is on for this repo. There is no branch protection, so a green PR merges itself.
