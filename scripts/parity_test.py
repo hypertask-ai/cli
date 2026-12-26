@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only behavioral parity checks for the Node and Rust Hypertask CLIs."""
+"""Behavioral contract checks for the compiled Hypertask CLI."""
 
 from __future__ import annotations
 
@@ -9,25 +9,29 @@ import difflib
 import json
 import os
 import re
-import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Iterator
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RUST_CLI = ROOT / "rust" / "target" / "release" / "hypertask"
+CAPABILITY_CONTRACT = ROOT / "tests" / "golden" / "capability-contract.json"
+DEFAULT_API_URL = "https://api.hypertask.ai/api"
 PROJECT = os.environ.get("HYPERTASK_PARITY_PROJECT", "15")
 TICKET = os.environ.get("HYPERTASK_PARITY_TICKET", "HTPR-5783")
 WRITE_PROJECT = "15"
 WRITE_SECTION = "In Progress"
 WRITE_ASSIGNEE = "6"
-DERIVED_NODE_FIELDS = frozenset({"has_more", "next_offset", "nextCursor", "link", "uniqueIndex"})
 STABLE_SCALAR_FIELDS = frozenset({"authenticated", "hasToken", "identity", "success"})
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
 LIVE_PARITY_TOKEN_HELP = (
@@ -65,27 +69,50 @@ def require_live_parity_token(token: str | None = None) -> None:
         raise AssertionError(LIVE_PARITY_TOKEN_HELP)
 
 
+def last_reply(replies: list[Any]) -> Any:
+    return replies[-1]
+
+
+def merged_context(replies: list[Any]) -> Any:
+    catalog = json.loads((ROOT / "src" / "capabilities.json").read_text(encoding="utf-8"))
+    return {**replies[0], "projects": replies[1]["projects"], "urlFormats": catalog["urlFormats"]}
+
+
+def shown_project(replies: list[Any]) -> Any:
+    return {"success": True, "project": next(p for p in replies[-1]["projects"] if p["id"] == int(PROJECT))}
+
+
+def inbox_streams(replies: list[Any]) -> Any:
+    reply = dict(replies[-1])
+    legacy = reply.pop("notifications", None)
+    streams = (reply.get("user_notifications"), legacy)
+    reply["user_notifications"] = next((rows for rows in streams if isinstance(rows, list)), [])
+    return {"success": True, **reply}
+
+
 @dataclass(frozen=True)
 class ReadCase:
     args: tuple[str, ...]
-    ignored_fields: frozenset[str] = DERIVED_NODE_FIELDS
+    expected: Callable[[list[Any]], Any] = last_reply
+    ignored_fields: frozenset[str] = frozenset()
 
     @property
     def name(self) -> str:
         return " ".join(self.args)
 
+
 READ_CASES = (
-    ReadCase(("context",), DERIVED_NODE_FIELDS | {"urlFormats"}),
-    ReadCase(("teams", "list")),
+    ReadCase(("context",), merged_context),
+    ReadCase(("teams", "list"), lambda replies: replies[0]["teams"]),
     ReadCase(("project", "list", "--limit", "2")),
-    ReadCase(("project", "show", PROJECT)),
+    ReadCase(("project", "show", PROJECT), shown_project),
     ReadCase(("project", "manifest", PROJECT)),
     ReadCase(("project", "playbook", PROJECT)),
     ReadCase(("project", "instructions", PROJECT)),
     ReadCase(("project", "members", PROJECT)),
     ReadCase(("project", "sections", PROJECT)),
-    ReadCase(("project", "labels", PROJECT), DERIVED_NODE_FIELDS | {"projectId"}),
-    ReadCase(("labels", "list", "--project", PROJECT), DERIVED_NODE_FIELDS | {"projectId"}),
+    ReadCase(("project", "labels", PROJECT)),
+    ReadCase(("labels", "list", "--project", PROJECT)),
     ReadCase(("section", "list", "--project", PROJECT)),
     ReadCase(("fields", "list", "--project", PROJECT)),
     ReadCase(("task", "list", "--project", PROJECT, "--limit", "2")),
@@ -94,17 +121,54 @@ READ_CASES = (
     ReadCase(("task", "tree", "--ticket", TICKET)),
     ReadCase(("task", "relations", TICKET)),
     ReadCase(("task", "related", TICKET)),
-    ReadCase(("search", TICKET, "--project", PROJECT), DERIVED_NODE_FIELDS | {"limit", "offset"}),
-    ReadCase(("comment", "list", TICKET)),
+    ReadCase(("search", TICKET, "--project", PROJECT), lambda replies: replies[0], frozenset({"link", "description"})),
+    ReadCase(("comment", "list", TICKET), lambda replies: {**replies[-1], "has_more": False}),
     ReadCase(("pages", "list", "--project", PROJECT)),
     ReadCase(("skills", "list")),
-    ReadCase(("inbox", "list")),
+    ReadCase(("inbox", "list"), inbox_streams),
     ReadCase(("inbox", "composition", "--project", PROJECT)),
     ReadCase(("report", "list", "--project", PROJECT)),
     ReadCase(("time", "running")),
     ReadCase(("time", "report")),
     ReadCase(("view", "list", "--project", PROJECT)),
 )
+
+
+class RecordingProxy(BaseHTTPRequestHandler):
+    upstream = DEFAULT_API_URL
+    replies: list[Any] = []
+
+    def do_GET(self) -> None:
+        headers = {name: value for name, value in self.headers.items() if name.lower() not in {"host", "connection"}}
+        try:
+            with urlopen(Request(self.upstream + self.path, headers=headers), timeout=60) as reply:
+                status, received, body = reply.status, reply.headers, reply.read()
+        except HTTPError as error:
+            status, received, body = error.code, error.headers, error.read()
+        if status == 200:
+            self.replies.append(json.loads(body))
+        self.send_response(status)
+        for name in ("Content-Type", "Retry-After"):
+            if received.get(name):
+                self.send_header(name, received[name])
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+@contextmanager
+def recording_proxy(upstream: str) -> Iterator[str]:
+    RecordingProxy.upstream = upstream.rstrip("/")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), RecordingProxy)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def run(
@@ -123,37 +187,11 @@ def run(
     )
 
 
-def resolve_node_cli(explicit: str | None) -> list[str]:
-    configured = explicit or os.environ.get("HYPERTASK_NODE_BIN")
-    if configured:
-        return shlex.split(configured)
-
-    installed = shutil.which("hypertask-node")
-    if installed:
-        return [installed]
-
-    cli_root = Path.home() / "projects" / "hypertask-mcp" / "CLI"
-    tsx = cli_root / "node_modules" / ".bin" / "tsx"
-    source = cli_root / "cli_anything" / "hypertask" / "hypertask_cli.ts"
-    if tsx.is_file() and source.is_file():
-        return [str(tsx), str(source)]
-
-    raise AssertionError(
-        "Node CLI not found; set HYPERTASK_NODE_BIN to its executable command"
-    )
-
-
 def resolve_rust_cli(explicit: str | None) -> list[str]:
     cli = Path(explicit).expanduser() if explicit else DEFAULT_RUST_CLI
     if not cli.is_file():
         raise AssertionError(f"Rust CLI not found at {cli}; run `cargo build --release --locked` in rust/ first or pass --rust-cli")
     return [str(cli.resolve())]
-
-
-def reject_same_executable(node_cli: list[str], rust_cli: list[str]) -> None:
-    node_executable = shutil.which(node_cli[0]) or node_cli[0]
-    if Path(node_executable).resolve() == Path(rust_cli[0]).resolve():
-        raise AssertionError("Node and Rust CLI commands resolve to the same executable")
 
 
 def parse_json(process: subprocess.CompletedProcess[str], label: str) -> Any:
@@ -195,9 +233,6 @@ def leaf_catalog(document: dict[str, Any]) -> dict[str, tuple[tuple[tuple[str, b
             for child in children:
                 visit(child, path)
             return
-        # Compare names and variadic only. Rust may loosen required=True to
-        # False when a flag mode (e.g. task unassign --all) makes the
-        # positional optional; that is still a Node-compatible catalog.
         arguments = tuple(
             (arg["name"], bool(arg["variadic"]), bool(arg["required"]))
             for arg in command.get("arguments", [])
@@ -211,46 +246,35 @@ def leaf_catalog(document: dict[str, Any]) -> dict[str, tuple[tuple[tuple[str, b
 
 
 def arguments_compatible(
-    node_arguments: tuple[tuple[str, bool, bool], ...],
+    contract_arguments: tuple[tuple[str, bool, bool], ...],
     rust_arguments: tuple[tuple[str, bool, bool], ...],
 ) -> bool:
-    """Rust may add an optional positional a Node caller simply omits (HTPR-8388)."""
-    if len(rust_arguments) < len(node_arguments):
+    """Rust may add an optional positional an existing caller simply omits (HTPR-8388)."""
+    if len(rust_arguments) < len(contract_arguments):
         return False
-    shared = zip(node_arguments, rust_arguments)
-    if any(node_arg[:2] != rust_arg[:2] for node_arg, rust_arg in shared):
+    shared = zip(contract_arguments, rust_arguments)
+    if any(tuple(contract_arg[:2]) != rust_arg[:2] for contract_arg, rust_arg in shared):
         return False
-    return not any(required for _, _, required in rust_arguments[len(node_arguments) :])
+    return not any(required for _, _, required in rust_arguments[len(contract_arguments) :])
 
 
-def capabilities(node_cli: list[str], rust_cli: list[str]) -> None:
-    node = leaf_catalog(run_json(node_cli, ["capabilities", "--json"], "Node capabilities"))
-    rust = leaf_catalog(run_json(rust_cli, ["capabilities", "--json"], "Rust capabilities"))
-    missing = sorted(node.keys() - rust.keys())
-    # The Node CLI is retired, so the Rust CLI is the living catalog: every
-    # Node option must still exist in Rust, but Rust-only options (added after
-    # the frozen 2.0.6 reference, e.g. task update --add-labels) are progress,
-    # not drift.
-    changed = []
-    supersets = 0
-    for name in node.keys() & rust.keys():
-        node_arguments, node_options = node[name]
-        rust_arguments, rust_options = rust[name]
-        if not arguments_compatible(node_arguments, rust_arguments) or not set(node_options) <= set(rust_options):
-            changed.append(name)
-        elif node_options != rust_options:
-            supersets += 1
+def capabilities(rust_cli: list[str]) -> None:
+    contract = json.loads(CAPABILITY_CONTRACT.read_text(encoding="utf-8"))
+    rust = leaf_catalog(run_json(rust_cli, ["capabilities", "--json"], "capabilities"))
+    missing = sorted(contract.keys() - rust.keys())
+    changed = sorted(
+        name
+        for name in contract.keys() & rust.keys()
+        if not arguments_compatible(contract[name]["arguments"], rust[name][0])
+        or not set(contract[name]["options"]) <= set(rust[name][1])
+    )
     if missing or changed:
         raise AssertionError(
-            "capability catalogs differ\n"
-            f"missing in Rust: {missing}\n"
+            "the CLI broke the capability contract\n"
+            f"missing commands: {missing}\n"
             f"different arguments/options: {changed}"
         )
-    print(
-        f"capability parity passed ({len(node)} Node leaves, "
-        f"{len(rust) - len(node)} additional Rust leaves, "
-        f"{supersets} Rust-option supersets)"
-    )
+    print(f"capability contract passed ({len(contract)} commands, {len(rust) - len(contract)} added since)")
 
 
 def architecture() -> None:
@@ -338,28 +362,33 @@ def normalize(value: Any, ignored_fields: frozenset[str], key: str = "") -> Any:
     return f"<{json_type(value)}>"
 
 
-def json_diff(node: Any, rust: Any) -> str:
-    node_lines = json.dumps(node, indent=2, sort_keys=True).splitlines()
-    rust_lines = json.dumps(rust, indent=2, sort_keys=True).splitlines()
-    lines = list(difflib.unified_diff(node_lines, rust_lines, fromfile="Node", tofile="Rust", lineterm=""))
+def json_diff(expected: Any, actual: Any) -> str:
+    expected_lines = json.dumps(expected, indent=2, sort_keys=True).splitlines()
+    actual_lines = json.dumps(actual, indent=2, sort_keys=True).splitlines()
+    lines = list(difflib.unified_diff(expected_lines, actual_lines, fromfile="server", tofile="CLI", lineterm=""))
     if len(lines) > 120:
         lines = [*lines[:120], f"... diff truncated ({len(lines) - 120} more lines)"]
     return "\n".join(lines)
 
 
-def read_only_parity(node_cli: list[str], rust_cli: list[str]) -> None:
+def live_reads(rust_cli: list[str], upstream: str) -> None:
     failures: list[str] = []
-    for case in READ_CASES:
-        try:
-            node = normalize(run_json(node_cli, [*case.args, "--json"], f"Node {case.name}"), case.ignored_fields)
-            rust = normalize(run_json(rust_cli, [*case.args, "--json"], f"Rust {case.name}"), case.ignored_fields)
-            if node != rust:
-                failures.append(f"{case.name}: JSON differs\n{json_diff(node, rust)}")
-        except AssertionError as error:
-            failures.append(f"{case.name}: {error}")
+    with recording_proxy(upstream) as api_url:
+        env = {**os.environ, "HYPERTASKS_API_URL": api_url}
+        for case in READ_CASES:
+            RecordingProxy.replies.clear()
+            try:
+                actual = normalize(run_json(rust_cli, [*case.args, "--json"], case.name, env=env), case.ignored_fields)
+                if not RecordingProxy.replies:
+                    raise AssertionError("the CLI sent no request")
+                expected = normalize(case.expected(RecordingProxy.replies), case.ignored_fields)
+                if actual != expected:
+                    failures.append(f"{case.name}: JSON differs from the server reply\n{json_diff(expected, actual)}")
+            except AssertionError as error:
+                failures.append(f"{case.name}: {error}")
     if failures:
-        raise AssertionError("read-only parity failures:\n\n" + "\n\n".join(failures))
-    print(f"read-only JSON parity passed ({len(READ_CASES)} commands)")
+        raise AssertionError("live read failures:\n\n" + "\n\n".join(failures))
+    print(f"live read contract passed ({len(READ_CASES)} commands)")
 
 
 def write_environment(token: str) -> dict[str, str]:
@@ -432,23 +461,16 @@ def write_round_trip(
                 print(f"cleanup failed for {ticket}: {cleanup_error}", file=sys.stderr)
 
 
-def write_parity(node_cli: list[str], rust_cli: list[str], token: str) -> None:
+def write_contract(rust_cli: list[str], token: str) -> None:
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-    node = write_round_trip(
-        node_cli, token, f"hypertask parity write {stamp} control", "Node"
-    )
-    rust = write_round_trip(
-        rust_cli, token, f"hypertask parity write {stamp} rust", "Rust"
-    )
-    failures: list[str] = []
-    for operation in node:
-        node_shape = normalize(node[operation], frozenset())
-        rust_shape = normalize(rust[operation], frozenset())
-        if node_shape != rust_shape:
-            failures.append(f"{operation}: JSON shape differs\n{json_diff(node_shape, rust_shape)}")
-    if failures:
-        raise AssertionError("write parity failures:\n\n" + "\n\n".join(failures))
-    print(f"write parity passed ({len(node)} commands)")
+    results = write_round_trip(rust_cli, token, f"hypertask contract write {stamp}", "CLI")
+    failed = [operation for operation, reply in results.items() if reply.get("success") is not True]
+    if failed:
+        raise AssertionError(f"writes without a success reply: {failed}")
+    task = results["create"]["task"]
+    if not (task.get("id") and task.get("ticketNumber") and task.get("link", {}).get("url")):
+        raise AssertionError(f"create reply lacks id, ticketNumber or link.url: {task}")
+    print(f"write contract passed ({len(results)} commands)")
 
 
 def jwt(agent_id: str) -> str:
@@ -478,10 +500,8 @@ def assert_status(
 ) -> None:
     process = run(cli, [*args, "status", "--json"], env=isolated_env(home, **(env_overrides or {})))
     status = json.loads(process.stdout)
-    if process.returncode != 0:
-        # The native CLI verifies fake .test credentials; the frozen Node reference does not.
-        if process.returncode != 8 or status.get("status") != "unverified" or status.get("authenticated") is not False:
-            raise AssertionError(f"status failed unexpectedly: {process.stderr}")
+    if process.returncode != 8 or status.get("status") != "unverified" or status.get("authenticated") is not False:
+        raise AssertionError(f"status did not report an unreachable API as unverified: {process}")
     if status.get("agentId") != expected_agent or status.get("apiUrl") != expected_api:
         raise AssertionError(
             f"status selected agent/api {status.get('agentId')!r}/{status.get('apiUrl')!r}; "
@@ -497,11 +517,11 @@ def write_config(home: Path, agent_id: str, api_url: str) -> None:
     )
 
 
-def auth_matrix(node_cli: list[str], rust_cli: list[str]) -> None:
+def auth_matrix(rust_cli: list[str]) -> None:
     saved_api = "https://saved.example.test/api"
     argument_api = "https://argument.example.test/api"
     environment_api = "https://environment.example.test/api"
-    shared_cases = (
+    cases = (
         ("saved", saved_api, (), {}),
         (
             "argument",
@@ -512,20 +532,18 @@ def auth_matrix(node_cli: list[str], rust_cli: list[str]) -> None:
         ("jwt-environment", saved_api, (), {"HYPERTASKS_JWT_TOKEN": jwt("jwt-environment")}),
         ("saved", saved_api, (), {"HT_TOKEN": "", "HYPERTASKS_API_URL": ""}),
         ("saved", environment_api, (), {"HYPERTASKS_API_URL": environment_api}),
+        (
+            "ht-environment",
+            saved_api,
+            (),
+            {"HT_TOKEN": jwt("ht-environment"), "HYPERTASKS_JWT_TOKEN": jwt("jwt-environment")},
+        ),
     )
     with tempfile.TemporaryDirectory(prefix="hypertask-parity-") as directory:
         home = Path(directory)
         write_config(home, "saved", saved_api)
-        for cli in (node_cli, rust_cli):
-            for agent_id, api_url, args, environment in shared_cases:
-                assert_status(cli, home, agent_id, api_url, args=args, env_overrides=environment)
-        assert_status(
-            rust_cli,
-            home,
-            "ht-environment",
-            saved_api,
-            env_overrides={"HT_TOKEN": jwt("ht-environment"), "HYPERTASKS_JWT_TOKEN": jwt("jwt-environment")},
-        )
+        for agent_id, api_url, args, environment in cases:
+            assert_status(rust_cli, home, agent_id, api_url, args=args, env_overrides=environment)
     print("authentication source matrix passed")
 
 
@@ -568,36 +586,28 @@ def error_shape(stderr: str) -> str:
     return "unclassified"
 
 
-def negative_cases(node_cli: list[str], rust_cli: list[str]) -> None:
+def negative_cases(rust_cli: list[str]) -> None:
     cases = (
-        (("task", "get"), 2),
-        (("project", "show"), 2),
-        (("comment", "list"), 2),
-        (("task", "does-not-exist"), 2),
+        (("task", "get"), "missing-required-argument:ticket-or-task-id"),
+        (("project", "show"), "missing-required-argument:project-id"),
+        (("comment", "list"), "missing-required-argument:ticket-or-task-id"),
+        (("task", "does-not-exist"), "unknown-command"),
     )
     with tempfile.TemporaryDirectory(prefix="hypertask-parity-") as directory:
         home = Path(directory)
         write_config(home, "negative", "https://saved.example.test/api")
         env = isolated_env(home)
         failures: list[str] = []
-        for case, expected_rust_code in cases:
-            node = run(node_cli, [*case, "--json"], env=env)
-            rust = run(rust_cli, [*case, "--json"], env=env)
-            node_shape = error_shape(node.stderr)
-            rust_shape = error_shape(rust.stderr)
-            if (
-                rust.returncode != expected_rust_code
-                or node_shape != rust_shape
-                or node_shape == "unclassified"
-                or "Next:" not in rust.stderr
-            ):
+        for case, expected_shape in cases:
+            result = run(rust_cli, [*case, "--json"], env=env)
+            shape = error_shape(result.stderr)
+            if result.returncode != 2 or shape != expected_shape or "Next:" not in result.stderr:
                 failures.append(
-                    f"{' '.join(case)}: Node={node.returncode}/{node_shape}, "
-                    f"Rust={rust.returncode}/{rust_shape}, expected Rust={expected_rust_code} with Next"
+                    f"{' '.join(case)}: {result.returncode}/{shape}, expected 2/{expected_shape} with Next"
                 )
         if failures:
-            raise AssertionError("negative parity failures:\n" + "\n".join(failures))
-    print(f"negative parity passed ({len(cases)} cases)")
+            raise AssertionError("negative case failures:\n" + "\n".join(failures))
+    print(f"negative cases passed ({len(cases)} cases)")
 
 
 def main() -> int:
@@ -607,7 +617,6 @@ def main() -> int:
     modes.add_argument("--architecture-only", action="store_true")
     modes.add_argument("--write", action="store_true")
     parser.add_argument("--token", help="JWT for --write; defaults to HT_TOKEN or HYPERTASKS_JWT_TOKEN")
-    parser.add_argument("--node-cli", help="Node CLI executable command")
     parser.add_argument("--rust-cli", help="Rust CLI executable path")
     options = parser.parse_args()
     try:
@@ -619,19 +628,17 @@ def main() -> int:
             write_token = options.token or os.environ.get("HT_TOKEN") or os.environ.get("HYPERTASKS_JWT_TOKEN")
             if not write_token:
                 parser.error("--write requires --token, HT_TOKEN, or HYPERTASKS_JWT_TOKEN")
-        node_cli = resolve_node_cli(options.node_cli)
         rust_cli = resolve_rust_cli(options.rust_cli)
-        reject_same_executable(node_cli, rust_cli)
-        capabilities(node_cli, rust_cli)
+        capabilities(rust_cli)
         if options.write:
             assert write_token is not None
-            write_parity(node_cli, rust_cli, write_token)
+            write_contract(rust_cli, write_token)
         elif not options.capabilities_only:
-            require_live_parity_token()
-            read_only_parity(node_cli, rust_cli)
-            auth_matrix(node_cli, rust_cli)
+            auth_matrix(rust_cli)
             human_output(rust_cli)
-            negative_cases(node_cli, rust_cli)
+            negative_cases(rust_cli)
+            require_live_parity_token()
+            live_reads(rust_cli, os.environ.get("HYPERTASKS_API_URL") or DEFAULT_API_URL)
     except (AssertionError, json.JSONDecodeError, OSError) as error:
         print(error, file=sys.stderr)
         return 1

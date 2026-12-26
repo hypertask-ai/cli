@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Drive any compiled hypertask binary (Rust, or an older Zig release) in a throwaway HOME and save redacted proof."""
-import argparse, hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile, threading
+import argparse, hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,6 +24,8 @@ STUB = {  # path -> body; any other path is 404 and any write is 405, so a pass 
 QUERY = {"/mcp/view": ("projectId=4242",), "/mcp/comments": ("ticket_number=VRFY-7",),
          "/mcp/tasks": ("project_id=4242", "ticket_number=VRFY-7")}  # a wrong query key is a 400
 WRONG_BOARD = "999999999"
+SANDBOX_BOARD = 7049
+PRODUCTION_BOARDS = {15, 4060}
 REQUIRED_COMMANDS = {"capabilities", "login", "status", "project", "task", "comment", "view"}
 
 class Stub(BaseHTTPRequestHandler):
@@ -140,6 +142,46 @@ class FaultStub(BaseHTTPRequestHandler):
 
     log_message = lambda self, *args: None
 
+class WriteStub(FaultStub):
+    """Keeps created tasks until they are deleted, and replays a repeated Idempotency-Key and body."""
+
+    tasks, replays = {}, {}
+
+    def do_GET(self):
+        url = urlsplit(self.path)
+        path, query = url.path.removeprefix("/api"), parse_qs(url.query)
+        project = query.get("project_id", [""])[0]
+        if self.refused(f"{path}?{url.query}".rstrip("?"), project):
+            return None
+        if path != "/mcp/tasks":
+            return self.reply(404, {"success": False, "error": f"cli-verify stub has no route {path}"})
+        wanted = query.get("task_id", [""])[0]
+        with self.lock:
+            rows = [task for task in self.tasks.values() if wanted == str(task["id"]) or project == str(task["projectId"])]
+        if wanted and not rows:
+            return self.reply(404, {"success": False, "error": "Task not found"})
+        return self.reply(200, {"success": True, "tasks": rows, "total": len(rows)})
+
+    def do_POST(self):
+        path = urlsplit(self.path).path.removeprefix("/api")
+        raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        body, key = json.loads(raw), self.headers.get("Idempotency-Key")
+        if self.refused(path, body.get("project_id")):
+            return None
+        with self.lock:
+            if path == "/mcp/tasks/delete":
+                found = self.tasks.pop(body.get("task_id"), None)
+                return self.reply(200 if found else 404, {"success": bool(found), "error": None if found else "Task not found"})
+            if path != "/mcp/tasks/create":
+                return self.reply(404, {"success": False, "error": f"cli-verify stub has no route {path}"})
+            task = self.replays.get((key, raw)) if key else None
+            replayed = task is not None
+            if not replayed:
+                number = 9001 + len(self.tasks)
+                task = {"id": number, "ticketNumber": f"VRFY-{number}", "title": body["title"], "projectId": body["project_id"]}
+                self.tasks[number] = self.replays[(key, raw)] = task
+        return self.reply(200, {"success": True, "task": task, "idempotent_replayed": replayed})
+
 class LoopbackServer(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 128
@@ -152,12 +194,14 @@ def redact(text):
 class Run:
     extra_env = {}
 
-    def __init__(self, binary, home, api_url, token):
-        self.binary, self.home, self.api_url, self.token, self.steps = binary, home, api_url, token, []
+    def __init__(self, binary, home, api_url, token, board):
+        self.binary, self.home, self.api_url, self.token, self.board = binary, home, api_url, token, board
+        self.steps = []
 
     def spawn(self, argv, token=True):
         env = {"HOME": self.home, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HYPERTASK_NO_ERROR_REPORTS": "1",
                "HYPERTASKS_API_URL": self.api_url, **self.extra_env}
+        env.update({name: os.environ[name] for name in ("SYSTEMROOT",) if name in os.environ})
         if token:
             env.update(HYPERTASKS_JWT_TOKEN=token if isinstance(token, str) else self.token or "")
         try:
@@ -334,8 +378,11 @@ def skill_from_file(run):
     sent = [(skill.get("name"), skill.get("markdown")) for skill in FaultStub.skills]
     run.expect(sent == [("verify-skill", text)], "the server did not receive the file's exact text once")
 
+def loopback_write_env(run):
+    return {"VCC_HELPER": "0", "VCC_HELPER_PROC_ROOT": os.path.join(run.home, "no-proc")}
+
 def fault_and_stress(run):
-    run.extra_env = {"VCC_HELPER": "0", "VCC_HELPER_PROC_ROOT": os.path.join(run.home, "no-proc")}
+    run.extra_env = loopback_write_env(run)
     burst = rate_limit_burst(run)
     idempotent_creates(run)
     wrong_board_guidance(run)
@@ -343,17 +390,64 @@ def fault_and_stress(run):
     skill_from_file(run)
     return {"burst": burst}
 
+def titled_ids(run, name, title):
+    doc, _ = run.cli(name, ["task", "list", "--project", str(run.board), "--limit", "100",
+                            "--sort-by", "createdAt", "--sort-order", "desc", "--json"])
+    rows = doc.get("tasks") if isinstance(doc, dict) else None
+    if not run.expect(isinstance(rows, list), "task list has no tasks array"):
+        return None
+    return [row["id"] for row in rows if row.get("title") == title]
+
+def remove_task(run, task_id):
+    doc, _ = run.cli(f"delete-{task_id}", ["raw", "POST", "/mcp/tasks/delete", json.dumps({"task_id": task_id}), "--json"])
+    run.expect(doc and doc.get("success") is True, f"task {task_id} was not deleted")
+    argv = ["raw", "GET", f"/mcp/tasks?task_id={task_id}", "--json"]
+    proc = run.spawn(argv)
+    missing = getattr(proc, "returncode", None) == 4
+    doc, _ = run.judge(f"gone-{task_id}", argv, proc, code=4 if missing else 0)
+    rows = (doc.get("tasks") or [doc.get("task")]) if isinstance(doc, dict) else []
+    deleted = any(isinstance(row, dict) and row.get("id") == task_id and row.get("status") == "Deleted" for row in rows)
+    run.expect(missing or deleted, f"task {task_id} still exists; delete it by hand")
+
+def write_idempotency(run):
+    if run.token == STUB_TOKEN:
+        run.extra_env = loopback_write_env(run)
+    key = f"cli-verify-{uuid.uuid4()}"
+    title = f"Idempotency check {key}"
+    argv = ["task", "create", "--project", str(run.board), "--title", title, "--idempotency-key", key, "--json"]
+    created = []
+    try:
+        for name in ("first-create", "repeated-create"):
+            doc, _ = run.cli(name, argv)
+            task = doc.get("task") if isinstance(doc, dict) else None
+            task_id = task.get("id") if isinstance(task, dict) else None
+            if run.expect(isinstance(task_id, int), "the create returned no task id"):
+                created.append(task_id)
+        run.expect(len(created) == 2 and created[0] == created[1], f"the repeat returned another task: {created}")
+        run.expect(doc and doc.get("idempotent_replayed") is True, "the repeat was not marked idempotent_replayed")
+    finally:
+        listed = titled_ids(run, "board-holds-one-task", title)
+        run.expect(listed is not None and len(listed) == 1 and set(listed) == set(created),
+                   f"the board lists {listed}, the creates returned {created}")
+        for task_id in sorted({*created, *(listed or [])}):
+            remove_task(run, task_id)
+        run.expect(titled_ids(run, "board-holds-no-task", title) == [], "the board still lists the temporary task")
+    return {"board": run.board, "taskIds": sorted(set(created))}
+
 BURST_CALLS = 20
 BURST_PLANS = (("429:1",), ("429:0", "429:1"), ("503",), ("429:1", "503"), ("503", "502"))
 AREAS = {"parity-discovery": parity_discovery, "auth-context": auth_context,
-         "tasks-comments": tasks_comments, "boards-views": boards_views, "fault-and-stress": fault_and_stress}
+         "tasks-comments": tasks_comments, "boards-views": boards_views, "fault-and-stress": fault_and_stress,
+         "write-idempotency": write_idempotency}
 PROVES = {"parity-discovery": "version, command catalogue, help without a token, unknown-command, unknown-flag and missing-token errors",
           "auth-context": "status with no, bad and good tokens; context; no token written to disk",
           "tasks-comments": "project list to task list to task get to comment list",
           "boards-views": "board manifest, sections, labels and saved views",
           "fault-and-stress": "20 parallel calls through 429s and outages, one item per retried create, "
-                              "safe wrong-board errors, one exit code per HTTP failure, skills create --markdown"}
+                              "safe wrong-board errors, one exit code per HTTP failure, skills create --markdown",
+          "write-idempotency": "two creates with one --idempotency-key give one task, which is then deleted and gone"}
 STUB_ONLY = {"fault-and-stress"}
+STUBS = {"fault-and-stress": FaultStub, "write-idempotency": WriteStub}
 
 def main():
     ap = argparse.ArgumentParser(prog="cli-verify", description=__doc__)
@@ -363,12 +457,15 @@ def main():
     target = ap.add_mutually_exclusive_group()
     target.add_argument("--api-url", help="live API; token from HYPERTASK_QA_TOKEN or HYPERTASKS_JWT_TOKEN")
     target.add_argument("--stub", action="store_true", help="loopback stub on 127.0.0.1 (default)")
+    ap.add_argument("--board", type=int, default=SANDBOX_BOARD, help="sandbox board for write-idempotency (default %(default)s)")
     ap.add_argument("--out", help="evidence directory; survives cleanup")
     args = ap.parse_args()
     if (args.command == "drive") != bool(args.area):
         ap.error("drive takes exactly one area; doctor takes none")
     if args.api_url and args.area in STUB_ONLY:
         ap.error(f"{args.area} creates items and injects faults, so it only runs against the loopback stub")
+    if args.board <= 0 or args.board in PRODUCTION_BOARDS:
+        ap.error(f"board {args.board} is not a sandbox board")
     binary, name = os.path.abspath(args.bin), args.area or "doctor"
     result = {"command": f"{args.command} {args.area or ''}".strip(), "ok": False, "binary": binary,
               "target": args.api_url or "stub", "data": None, "evidence": None, "error": None}
@@ -379,12 +476,12 @@ def main():
             SECRETS.append(token or STUB_TOKEN)
             url = args.api_url
         else:
-            server = LoopbackServer(("127.0.0.1", 0), FaultStub if args.area in STUB_ONLY else Stub)
+            server = LoopbackServer(("127.0.0.1", 0), STUBS.get(args.area, Stub))
             threading.Thread(target=server.serve_forever, daemon=True).start()
             url, token = f"http://127.0.0.1:{server.server_port}/api", STUB_TOKEN
         if not (os.path.isfile(binary) and os.access(binary, os.X_OK)):
             raise RuntimeError(f"not an executable file: {binary}")
-        run = Run(binary, home, url, token)
+        run = Run(binary, home, url, token, args.board)
         extra = doctor(run) if args.command == "doctor" else AREAS[args.area](run)
         with open(binary, "rb") as handle:
             sha = hashlib.sha256(handle.read()).hexdigest()

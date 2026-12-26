@@ -1,6 +1,6 @@
 ---
 name: verify
-description: "Drive any compiled Hypertask CLI binary (Rust since 0.2.72, Zig before) the way an agent or a person does and capture proof: parity and discovery, auth and context, tasks and comments, boards and views, rate-limit and outage stress with safe retried creates, and the fleet installer. Use before shipping a change to hypertask-ai/cli, when a ticket needs live proof, or when a CLI behaviour looks wrong."
+description: "Drive any compiled Hypertask CLI binary (Rust since 0.2.72, Zig before) the way an agent or a person does and capture proof: parity and discovery, auth and context, tasks and comments, boards and views, rate-limit and outage stress with safe retried creates, a sandbox-board write round trip, and the fleet installer. Use before shipping a change to hypertask-ai/cli, when a ticket needs live proof, or when a CLI behaviour looks wrong."
 ---
 
 # Verify the Hypertask CLI
@@ -124,15 +124,17 @@ V="$REPO/.claude/skills/verify/bin/cli-verify"
 "$V" drive fault-and-stress --bin "$HYPERTASK_BIN" --out "$EVIDENCE_DIR"
 "$V" drive tasks-comments --bin target/release/hypertask --stub --out "$EVIDENCE_DIR/rust"
 HYPERTASK_QA_TOKEN=... "$V" drive boards-views --bin "$HYPERTASK_BIN" --api-url https://api.hypertask.ai/api --out "$EVIDENCE_DIR"
+HYPERTASK_QA_TOKEN=... "$V" drive write-idempotency --bin "$HYPERTASK_BIN" --api-url https://api.hypertask.ai/api --out "$EVIDENCE_DIR"
 ```
 
 - `--bin` (or `--binary`) is the only thing that changes between builds. Every area asserts the same exit codes, JSON keys and stub routes, so a pass on two builds is a parity proof. `parity-discovery`, `auth-context` and `fault-and-stress` need a release after 0.2.74, which gave each failure its own exit code.
-- Areas: `parity-discovery`, `auth-context`, `tasks-comments`, `boards-views`, `fault-and-stress`, one per feature file. `doctor` lists them under `data.drives` with what each proves and whether it can run live.
+- Areas: `parity-discovery`, `auth-context`, `tasks-comments`, `boards-views`, `fault-and-stress`, `write-idempotency`, one per feature file. `doctor` lists them under `data.drives` with what each proves and whether it can run live.
 - `fault-and-stress` swaps the read-only stub for a loopback server that rate-limits, fails and drops requests, and accepts creates. It refuses `--api-url`, so it can never write to a real board.
+- `write-idempotency` creates one temporary task on `--board` (default QA Sandbox 7049) and deletes it. Boards 15 and 4060 exit 2 before any request.
 - The `test` job in `.github/workflows/ci.yml` runs every drive `doctor` lists against the release binary. Auto-merge waits for that job, so a failing drive blocks the merge and a new area is covered without editing CI.
 - Each run gets a fresh `tempfile.mkdtemp` `HOME` and an allowlisted environment, so `~/.hypertask/config.json`, `HT_TOKEN` and `HYPERTASKS_JWT_TOKEN` from the host never reach the binary. The temp `HOME` is removed in `finally`; `<out>/<area>.json` (or `doctor.json`) is written after that and survives.
-- `--stub` is the default: outside `fault-and-stress`, a read-only HTTP server on `127.0.0.1:0` with fixed boards, tickets, comments and views. It answers 401 to any other token, 404 to an unknown route, 400 to a wrong query key and 405 to a write, and each read must echo a stub value, so a pass proves the CLI called the right route. `stub_requests` in the evidence lists them.
-- `--api-url` drives a live API with `HYPERTASK_QA_TOKEN`, or else `HYPERTASKS_JWT_TOKEN`, passed by environment only. Every command it runs is a read.
+- `--stub` is the default: outside `fault-and-stress` and `write-idempotency`, a read-only HTTP server on `127.0.0.1:0` with fixed boards, tickets, comments and views. It answers 401 to any other token, 404 to an unknown route, 400 to a wrong query key and 405 to a write, and each read must echo a stub value, so a pass proves the CLI called the right route. `stub_requests` in the evidence lists them.
+- `--api-url` drives a live API with `HYPERTASK_QA_TOKEN`, or else `HYPERTASKS_JWT_TOKEN`, passed by environment only. Every command it runs is a read, except in `write-idempotency`.
 - Stdout and evidence are redacted: known tokens, `Bearer ...` and `eyJ...` become `[REDACTED]`. Never paste a token elsewhere in `$EVIDENCE_DIR`.
 - `python3 scripts/verify_skill_test.py [binary]` checks this skill's layout and runs the helper offline against the binary, `rust/target/release/hypertask`, or a mock CLI.
 
@@ -143,6 +145,7 @@ HYPERTASK_QA_TOKEN=... "$V" drive boards-views --bin "$HYPERTASK_BIN" --api-url 
 - [Tasks and comments](./features/tasks-comments.md)
 - [Boards and views](./features/boards-views.md)
 - [Faults and stress](./features/fault-and-stress.md)
+- [Write idempotency](./features/write-idempotency.md)
 - [Fleet install](./features/fleet-install.md)
 
 After a merge that changes CLI behaviour, run `/maintain-verification-skill` to bring this map back in line.

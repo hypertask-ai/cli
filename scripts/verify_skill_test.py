@@ -5,7 +5,7 @@ from pathlib import Path
 
 SKILL = Path(__file__).resolve().parents[1] / ".claude" / "skills" / "verify"
 HELPER = SKILL / "bin" / "cli-verify"
-AREAS = ["parity-discovery", "auth-context", "tasks-comments", "boards-views", "fault-and-stress"]
+AREAS = ["parity-discovery", "auth-context", "tasks-comments", "boards-views", "fault-and-stress", "write-idempotency"]
 FEATURE_H2 = ["Sub-features", "How to get to it (user POV)", "Driving it with cli-verify", "Gotchas"]
 SENTINEL = "e30.ambient.sentinel-secret"
 MOCK = r'''#!/usr/bin/env python3
@@ -82,10 +82,14 @@ def main():
         live = subprocess.run([str(HELPER), "drive", "fault-and-stress", "--bin", binary, "--api-url", "http://127.0.0.1:1"],
                               capture_output=True, text=True, timeout=30)
         assert live.returncode == 2 and "only runs against the loopback stub" in live.stderr, live
+        for board in ("15", "4060"):
+            refused = subprocess.run([sys.executable, str(HELPER), "drive", "write-idempotency", "--bin", binary, "--board", board,
+                                      "--api-url", "http://127.0.0.1:1"], capture_output=True, text=True, timeout=30)
+            assert refused.returncode == 2 and not refused.stdout and "not a sandbox board" in refused.stderr, refused
         assert config.read_text() == '{"token":"%s"}' % SENTINEL, "ambient config changed"
         proc, result, _ = verify(os.path.join(tmp, "missing"), home, out, "doctor")
         assert proc.returncode == 1 and not result["ok"] and "not an executable" in result["error"]
-    print(f"verify skill passed: {len(runs) + 3} checks against {'the binary' if real else 'a mock CLI'}")
+    print(f"verify skill passed: {len(runs) + 5} checks against {'the binary' if real else 'a mock CLI'}")
 
 
 main()

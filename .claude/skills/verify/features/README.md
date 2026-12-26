@@ -22,7 +22,7 @@ This directory is the maintained source for proving the shipped `hypertask` bina
 
 - Proof is the four pieces: command, stdout, stderr, exit code, plus any file the call changed.
 - Login proof reads the token file back under `$VERIFY_HOME/.hypertask/config.json`. The CLI's own success message is not proof.
-- Board reads are proven read-only by using a token without write scope, and by never calling a mutating command in a run.
+- Board reads are proven read-only by using a token without write scope, and by never calling a mutating command in a run. Only `write-idempotency` writes, and only to a sandbox board.
 - Installer proof compares the installed bytes with the artifact, and shows the units the dry run did not write.
 - Report an unreachable path with the command attempted and the unmet precondition. Never report one entry point as proven through another.
 
@@ -37,4 +37,5 @@ Each feature file opens with an H1 and one paragraph of user-visible behaviour, 
 - [Tasks and comments](./tasks-comments.md) covers read-only ticket reads: task list, task get, task search, comment list.
 - [Boards and views](./boards-views.md) covers board reads: manifest, sections, labels, saved views.
 - [Faults and stress](./fault-and-stress.md) covers rate-limit bursts, outages, retried creates that must save one item, wrong-board errors, and `skills create --markdown`.
+- [Write idempotency](./write-idempotency.md) covers one task created twice with the same key on a sandbox board, then deleted.
 - [Fleet install](./fleet-install.md) covers the fleet installer, the release pull timer, and dry-run safety.
