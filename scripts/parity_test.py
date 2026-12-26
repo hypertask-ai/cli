@@ -573,7 +573,7 @@ def negative_cases(node_cli: list[str], rust_cli: list[str]) -> None:
         (("task", "get"), 2),
         (("project", "show"), 2),
         (("comment", "list"), 2),
-        (("task", "does-not-exist"), 1),
+        (("task", "does-not-exist"), 2),
     )
     with tempfile.TemporaryDirectory(prefix="hypertask-parity-") as directory:
         home = Path(directory)
