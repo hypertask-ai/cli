@@ -59,6 +59,8 @@ class Handler(BaseHTTPRequestHandler):
         encoded = body.encode()
         try:
             self.send_response(status)
+            if status == 429:
+                self.send_header("Retry-After", "0")
             self.send_header("Content-Length", str(len(encoded)))
             self.end_headers()
             self.wfile.write(encoded)
@@ -96,7 +98,7 @@ def main():
                     command += ["--token", token]
                 command += list(args or default_args)
                 start = time.monotonic()
-                result = subprocess.run(command, env=current, capture_output=True, text=True, timeout=6)
+                result = subprocess.run(command, env=current, capture_output=True, text=True, timeout=15)
                 elapsed = time.monotonic() - start
                 reports = [entry for entry in Handler.requests if entry[1] == REPORT]
                 return result, reports, elapsed

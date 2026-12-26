@@ -363,7 +363,7 @@ def distinct_exit_codes(run):
     for status, kind, code, token in (("401", "auth", 10, BAD_TOKEN), ("403", "permission", 5, True),
                                       ("404", "not_found", 4, True), ("429", "rate_limited", 6, True),
                                       ("500", "server", 7, True)):
-        FaultStub.script_creates(*([status] if status in ("429", "500") else []))
+        FaultStub.script_creates(*{"429": ["429:0"] * 4, "500": ["500"]}.get(status, []))
         path = "/mcp/no-such-route" if status == "404" else "/mcp/tasks/create"
         body = json.dumps({"project_id": WRONG_BOARD} if status == "403" else {})
         doc, _ = run.cli(f"http-{status}", ["--json", "raw", "POST", path, body], code=code, token=token)

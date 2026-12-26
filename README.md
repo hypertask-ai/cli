@@ -74,6 +74,10 @@ When the server sent a JSON object, its other fields, such as `reason`, stay in 
 
 A crash prints only the command name and the CLI version, never arguments, tokens or ticket text, and exits `1`.
 
+### Rate limits
+
+The CLI repeats any command the server answers with `429`, up to three times. It waits as long as `Retry-After` asks, at most 65 seconds, or 5 seconds when the header is missing. It adds up to one second at random so parallel commands do not all return together. A command that stays limited can take over three minutes before it exits `6`.
+
 ### Retrying a create
 
 Commands that create a ticket or a comment (`task create`, `comment add`, `activity add`, `agent say`, `ai write`) send an `Idempotency-Key` header, and so do `project create-board`, `pages create` and `report create`. Other creates do not: skills, views, labels, sections, custom fields, drafts, decisions and webhooks. The server answers a repeated key with the first result for 24 hours. The CLI repeats a create that has a key on its own after a dropped connection, a `429`, or a `502` to `504`, always with the same key. If `task create`, `comment add` or `activity add` still fails that way, the `Next:` line names the key: run the same command again with `--idempotency-key <key>`. The input must be unchanged, because the server matches the key and the content together. `comment add --improve` writes new text on each run, so check `hypertask comment list <ticket>` before you repeat it.

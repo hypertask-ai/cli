@@ -27,6 +27,8 @@ class Handler(BaseHTTPRequestHandler):
         self.requests.append((self.path, self.headers.get("Authorization"), self.headers.get("Content-Type"), body))
         encoded = json.dumps(self.response).encode()
         self.send_response(self.status)
+        if self.status == 429:
+            self.send_header("Retry-After", "0")
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(encoded)))
         self.end_headers()

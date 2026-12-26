@@ -441,11 +441,36 @@ mod tests {
         String::from_utf8(seen).unwrap()
     }
 
-    fn serve_once(listener: &TcpListener) -> String {
+    fn serve_reply(listener: &TcpListener, head: &str) -> String {
         let (mut stream, _) = listener.accept().unwrap();
         let request = read_request(&mut stream);
-        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
+        let reply = format!("HTTP/1.1 {head}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
+        stream.write_all(reply.as_bytes()).unwrap();
         request
+    }
+
+    fn serve_once(listener: &TcpListener) -> String {
+        serve_reply(listener, "200 OK")
+    }
+
+    #[test]
+    fn a_rate_limited_write_without_a_key_is_repeated_and_a_failed_one_is_not() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let heads = ["429 Too Many Requests\r\nRetry-After: 0", "200 OK", "500 Internal Server Error"];
+            heads.map(|head| serve_reply(&listener, head))
+        });
+        let config = Config::resolve(&Value::Null, &|_| None, Some("e30.e30.sig".into()), Some(url));
+        let client = ApiClient::new(&config.api_url, config.token.unwrap());
+        let body = json!({"title": "T"});
+        assert_eq!(client.patch("/mcp/tasks/1", &body).unwrap(), json!({}));
+        assert_eq!(client.patch("/mcp/tasks/1", &body).unwrap_err().exit_code(), 7);
+        for request in server.join().unwrap() {
+            assert!(request.starts_with("PATCH /mcp/tasks/1 HTTP/1.1"), "{request}");
+            assert!(!request.to_ascii_lowercase().contains("idempotency-key"), "{request}");
+            assert!(request.ends_with(r#"{"title":"T"}"#), "{request}");
+        }
     }
 
     #[test]

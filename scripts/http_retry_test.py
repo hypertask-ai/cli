@@ -152,11 +152,14 @@ def main():
                     failures.append(f"GET {mode}: {error}")
             for method, mode, attempts, succeeds in (("GET", "limited-once", 2, True),
                                                      ("DELETE", "limited-once", 2, True),
+                                                     ("POST", "limited-once", 2, True),
+                                                     ("PUT", "limited-once", 2, True),
+                                                     ("PATCH", "limited-once", 2, True),
                                                      ("GET", "limited-always", 4, False),
                                                      ("DELETE", "limited-always", 4, False),
-                                                     ("POST", "limited-always", 1, False),
-                                                     ("PUT", "limited-always", 1, False),
-                                                     ("PATCH", "limited-always", 1, False)):
+                                                     ("POST", "limited-always", 4, False),
+                                                     ("PUT", "limited-always", 4, False),
+                                                     ("PATCH", "limited-always", 4, False)):
                 Handler.requests = []
                 args = [str(CLI), "--token", "offline-fixture", "--api-url", base,
                         "--json", "raw", method, f"/{mode}"]
