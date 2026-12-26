@@ -3,9 +3,11 @@ use std::num::NonZeroU64;
 
 use ht_core::ids::{BoardId, TaskId, TicketKey};
 use ht_core::{CliError, Query};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
+use crate::generated;
+pub use crate::generated::ContentType;
 use crate::reply::{Reply, read};
 
 /// The one task a request is about, in the three ways the server accepts.
@@ -45,57 +47,27 @@ impl TaskTarget {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ListTasksRequest {
-    pub project: Option<BoardId>,
-    pub created_by: Option<String>,
-    pub sort_by: Option<String>,
-    pub sort_order: Option<String>,
-    pub status: Option<String>,
-    pub assigned_to: Vec<String>,
-    pub section: Option<String>,
-    pub priorities: Vec<String>,
-    pub labels: Vec<String>,
-    pub has_due_date: bool,
-    pub default_limit: Option<u32>,
-    pub offset: Option<String>,
+/// A `TaskTarget` as the separate optional fields of a request body.
+#[derive(Default)]
+pub(crate) struct TargetFields {
+    pub task_id: Option<TaskId>,
+    pub ticket_number: Option<TicketKey>,
+    pub unique_index: Option<u64>,
+    pub project_id: Option<BoardId>,
 }
 
-impl ListTasksRequest {
-    #[must_use]
-    pub fn path(&self) -> Query {
-        let project = self.project.as_ref().map(ToString::to_string);
-        let mut path = Query::new("/mcp/tasks");
-        path.add_opt("project_id", project.as_deref())
-            .add_opt("created_by", self.created_by.as_deref())
-            .add_opt("sort_by", self.sort_by.as_deref())
-            .add_opt("sort_order", self.sort_order.as_deref())
-            .add_opt("status", self.status.as_deref());
-        for assignee in &self.assigned_to {
-            path.add("assigned_to", assignee);
+impl From<TaskTarget> for TargetFields {
+    fn from(target: TaskTarget) -> Self {
+        match target {
+            TaskTarget::Id { task_id } => Self { task_id: Some(task_id), ..Self::default() },
+            TaskTarget::Ticket { ticket_number, project_id } => {
+                Self { ticket_number: Some(ticket_number), project_id, ..Self::default() }
+            }
+            TaskTarget::Index { unique_index, project_id } => {
+                Self { unique_index: Some(unique_index.get()), project_id: Some(project_id), ..Self::default() }
+            }
         }
-        path.add_opt("section", self.section.as_deref());
-        for level in &self.priorities {
-            path.add("priority", level);
-        }
-        for label in &self.labels {
-            path.add("labels", label);
-        }
-        if self.has_due_date {
-            path.add("has_due_date", "true");
-        }
-        if let Some(limit) = self.default_limit {
-            path.add("limit", &limit.to_string());
-        }
-        path.add("offset", self.offset.as_deref().unwrap_or("0"));
-        path
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ContentType {
-    Markdown,
 }
 
 /// An update to a field that can also be cleared: untouched, sent as `null`, or set.
@@ -108,7 +80,18 @@ pub enum Patch<T> {
     Set(T),
 }
 
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Patch<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Option::<T>::deserialize(deserializer)?.map_or(Self::Clear, Self::Set))
+    }
+}
+
 impl<T> Patch<T> {
+    #[must_use]
+    pub fn keep() -> Self {
+        Self::Keep
+    }
+
     #[must_use]
     pub fn is_keep(&self) -> bool {
         matches!(self, Self::Keep)
@@ -146,70 +129,75 @@ impl fmt::Display for LabelId {
 }
 
 /// The fields a new task and a task update share.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TaskDetails {
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub content_type: Option<ContentType>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub priority: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u64>,
     pub estimate: Option<i64>,
 }
 
+/// A new task. It is sent as the generated body, which also keeps the key out of the JSON.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(into = "generated::CreateTaskRequest")]
 pub struct CreateTaskRequest {
     pub project_id: BoardId,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub compose: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_instructions: Option<String>,
-    #[serde(flatten)]
     pub details: TaskDetails,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub due_date: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub section_id: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_task_id: Option<TaskId>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<LabelId>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub assignee: Vec<i64>,
-    #[serde(skip)]
     pub idempotency_key: String,
 }
 
+impl From<CreateTaskRequest> for generated::CreateTaskRequest {
+    fn from(request: CreateTaskRequest) -> Self {
+        let details = request.details;
+        Self {
+            project_id: request.project_id,
+            title: request.title,
+            description: details.description,
+            content_type: details.content_type,
+            inline_images: None,
+            section_id: request.section_id,
+            priority: details.priority,
+            estimate: details.estimate,
+            labels: non_empty(request.labels),
+            due_date: request.due_date,
+            parent_task_id: request.parent_task_id,
+            assignee: non_empty(request.assignee),
+            compose: request.compose.then_some(true),
+            prompt: request.prompt,
+            custom_instructions: request.custom_instructions,
+        }
+    }
+}
+
+/// `None` for an empty list, which the server would read as "remove them all".
+fn non_empty<T>(values: Vec<T>) -> Option<Vec<T>> {
+    (!values.is_empty()).then_some(values)
+}
+
+/// Changes to one task, sent as the generated body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(into = "generated::UpdateTaskRequest")]
 pub struct UpdateTaskRequest {
-    #[serde(flatten)]
     pub target: TaskTarget,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    #[serde(flatten)]
     pub details: TaskDetails,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub pull_request_url: Option<String>,
-    #[serde(skip_serializing_if = "Patch::is_keep")]
     pub due_date: Patch<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
-    #[serde(rename = "sectionId", skip_serializing_if = "Option::is_none")]
     pub section_id: Option<u64>,
-    #[serde(skip_serializing_if = "Patch::is_keep")]
     pub parent_task_id: Patch<TaskId>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub labels: Option<Vec<LabelId>>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub add_labels: Vec<LabelId>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub remove_labels: Vec<LabelId>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub assignee: Vec<i64>,
 }
 
@@ -230,6 +218,34 @@ impl UpdateTaskRequest {
             add_labels: Vec::new(),
             remove_labels: Vec::new(),
             assignee: Vec::new(),
+        }
+    }
+}
+
+impl From<UpdateTaskRequest> for generated::UpdateTaskRequest {
+    fn from(request: UpdateTaskRequest) -> Self {
+        let (target, details) = (TargetFields::from(request.target), request.details);
+        Self {
+            task_id: target.task_id,
+            ticket_number: target.ticket_number,
+            unique_index: target.unique_index,
+            project_id: target.project_id,
+            title: request.title,
+            description: details.description,
+            content_type: details.content_type,
+            inline_images: None,
+            priority: details.priority,
+            estimate: details.estimate,
+            status: request.status,
+            section_id: request.section_id,
+            labels: request.labels,
+            due_date: request.due_date,
+            assignee: non_empty(request.assignee),
+            remove_agents: None,
+            parent_task_id: request.parent_task_id,
+            pull_request_url: request.pull_request_url,
+            add_labels: non_empty(request.add_labels),
+            remove_labels: non_empty(request.remove_labels),
         }
     }
 }
@@ -368,8 +384,10 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        LabelId, Patch, TaskIdentity, TaskListResponse, TaskRecord, TaskRow, TaskSummary, TaskTarget, UpdateTaskRequest,
+        ContentType, CreateTaskRequest, LabelId, Patch, TaskDetails, TaskIdentity, TaskListResponse, TaskRecord,
+        TaskRow, TaskSummary, TaskTarget, UpdateTaskRequest,
     };
+    use crate::generated;
     use crate::reply::{Reply, body, read};
 
     fn wire() -> Value {
@@ -470,6 +488,36 @@ mod tests {
         update.add_labels = vec![LabelId::parse("9"), LabelId::parse("cli-id")];
         let want =
             json!({"task_id": 7, "due_date": null, "parent_task_id": 9, "labels": [], "add_labels": [9, "cli-id"]});
-        assert_eq!(body(&update).unwrap(), want);
+        let sent = body(&update).unwrap();
+        assert_eq!(sent, want);
+        assert_eq!(read::<generated::UpdateTaskRequest>(&sent).unwrap(), generated::UpdateTaskRequest::from(update));
+    }
+
+    #[test]
+    fn a_new_task_sends_only_what_was_set() {
+        let mut request = CreateTaskRequest {
+            project_id: BoardId::parse("15").unwrap(),
+            title: Some("Fix it".into()),
+            compose: false,
+            prompt: None,
+            custom_instructions: None,
+            details: TaskDetails::default(),
+            due_date: None,
+            section_id: None,
+            parent_task_id: None,
+            labels: Vec::new(),
+            assignee: Vec::new(),
+            idempotency_key: "key-1".into(),
+        };
+        assert_eq!(body(&request).unwrap(), json!({"project_id": 15, "title": "Fix it"}));
+        request.compose = true;
+        request.details.content_type = Some(ContentType::Markdown);
+        request.details.priority = Some(0);
+        request.assignee = vec![6];
+        let want = json!({
+            "project_id": 15, "title": "Fix it", "content_type": "markdown",
+            "priority": 0, "assignee": [6], "compose": true
+        });
+        assert_eq!(body(&request).unwrap(), want);
     }
 }

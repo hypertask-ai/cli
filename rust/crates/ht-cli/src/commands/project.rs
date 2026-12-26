@@ -2,8 +2,9 @@
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
+use ht_api::generated::ListProjectsQuery;
 use ht_core::query::encode;
-use ht_core::{Api, CliError, Query};
+use ht_core::{Api, CliError};
 use serde_json::{Map, Value, json};
 
 use super::labels::{self, LabelCreateArgs, LabelListArgs};
@@ -217,11 +218,12 @@ fn resource(board: &BoardArg, resource: &str) -> Result<String, CliError> {
 
 /// `limit=10` leads only when `--limit` is absent; a given limit comes later with the other list flags.
 fn list_path(offset: Option<&str>, list: &ListArgs) -> Result<String, CliError> {
-    let mut path = Query::new("/mcp/projects");
-    if list.limit.is_none() {
-        path.add("limit", "10");
-    }
-    path.add("offset", offset.unwrap_or("0"));
+    let query = ListProjectsQuery {
+        limit: list.limit.is_none().then_some(10),
+        offset: Some(offset.unwrap_or("0").to_owned()),
+        ..ListProjectsQuery::default()
+    };
+    let mut path = query.path();
     list.apply(&mut path)?;
     Ok(path.as_str().to_owned())
 }
@@ -232,9 +234,13 @@ fn show(api: &dyn Api, id: &str) -> Result<Value, CliError> {
     for status in ["Normal", "Archive", "Deleted"] {
         let mut offset: u64 = 0;
         loop {
-            let mut path = Query::new("/mcp/projects");
-            path.add("status", status).add("limit", "100").add("offset", &offset.to_string());
-            let mut page = api.get(path.as_str())?;
+            let query = ListProjectsQuery {
+                status: Some(status.to_owned()),
+                limit: Some(100),
+                offset: Some(offset.to_string()),
+                ..ListProjectsQuery::default()
+            };
+            let mut page = api.get(query.path().as_str())?;
             let Some(projects) = page["projects"].as_array_mut() else {
                 return Err(CliError::Server("the server reply has no projects".into()));
             };

@@ -1,4 +1,5 @@
 use clap::{Args, Subcommand};
+use ht_api::generated::ListProjectsQuery;
 use ht_core::http::decode;
 use ht_core::{Api, CliError, Method, Query};
 use serde_json::Value;
@@ -7,7 +8,6 @@ use super::task::read::ticket_context;
 use super::{render, usage};
 use crate::CAPABILITIES;
 
-const PROJECTS: &str = "/mcp/projects?status=Normal&limit=100";
 const NO_FEATURES: &str =
     "live features are unavailable on this server (GET /api/mcp/features returned 404); update the server";
 const UNUSABLE: &str = "the server returned a response the CLI could not use";
@@ -90,7 +90,7 @@ pub fn context(api: &dyn Api, args: &ContextArgs) -> Result<Value, CliError> {
         return Err(usage("a ticket is required with --project or --summary: hypertask context <ticket>"));
     }
     let mut context = api.get("/mcp/user/context")?;
-    let mut boards = api.get(PROJECTS)?;
+    let mut boards = active_boards(api)?;
     let Some(fields) = context.as_object_mut() else { return Err(CliError::Server(UNUSABLE.into())) };
     let boards = boards.get_mut("projects").map(Value::take).ok_or_else(|| CliError::Server(UNUSABLE.into()))?;
     fields.insert("projects".into(), boards);
@@ -99,9 +99,15 @@ pub fn context(api: &dyn Api, args: &ContextArgs) -> Result<Value, CliError> {
     Ok(context)
 }
 
+fn active_boards(api: &dyn Api) -> Result<Value, CliError> {
+    let query =
+        ListProjectsQuery { status: Some("Normal".to_owned()), limit: Some(100), ..ListProjectsQuery::default() };
+    api.get(query.path().as_str())
+}
+
 pub fn teams(api: &dyn Api) -> Result<Value, CliError> {
     let mut context = api.get("/mcp/user/context")?;
-    api.get(PROJECTS)?;
+    active_boards(api)?;
     context.get_mut("teams").map(Value::take).ok_or_else(|| CliError::Server(UNUSABLE.into()))
 }
 
