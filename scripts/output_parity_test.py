@@ -52,7 +52,7 @@ def run(
     for name in names:
         env.pop(name, None)
     return subprocess.run(
-        [binary, "--token", token, "--api-url", api_url, *args, "--json"],
+        [binary, "--token", token, "--api-url", api_url, *args, *([] if "--human" in args else ["--json"])],
         check=False,
         capture_output=True,
         text=True,
