@@ -145,7 +145,7 @@
     "/api/mcp/admin/agents": {
       "get": {
         "operationId": "get_admin_agents",
-        "summary": "GET /api/mcp/admin/agents",
+        "summary": "List admin agents",
         "description": "Create, revoke, and rotate managed agents or keys",
         "tags": [
           "agents.manage"
@@ -271,6 +271,7 @@
           {
             "name": "limit",
             "in": "query",
+            "description": "Maximum number of items to return",
             "schema": {
               "type": "integer"
             }
@@ -368,17 +369,44 @@
       },
       "post": {
         "operationId": "post_admin_agents",
-        "summary": "POST /api/mcp/admin/agents",
+        "summary": "Create admin agent",
         "description": "Create, revoke, and rotate managed agents or keys",
         "tags": [
           "agents.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "display_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "project_ids": {
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "read",
+                      "write",
+                      "admin"
+                    ]
+                  }
+                },
+                "required": [
+                  "display_name"
+                ]
               }
             }
           }
@@ -453,7 +481,7 @@
       },
       "delete": {
         "operationId": "delete_admin_agents",
-        "summary": "DELETE /api/mcp/admin/agents",
+        "summary": "Delete admin agent",
         "description": "Create, revoke, and rotate managed agents or keys",
         "tags": [
           "agents.manage"
@@ -532,21 +560,11 @@
       ],
       "post": {
         "operationId": "post_admin_agents_agentId_token",
-        "summary": "POST /api/mcp/admin/agents/{agentId}/token",
+        "summary": "Rotate admin agent token",
         "description": "Create, revoke, and rotate managed agents or keys",
         "tags": [
           "agents.manage"
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful response",
@@ -615,7 +633,7 @@
     "/api/mcp/admin/connections": {
       "get": {
         "operationId": "get_admin_connections",
-        "summary": "GET /api/mcp/admin/connections",
+        "summary": "List admin connections",
         "description": "Create, revoke, and rotate managed agents or keys",
         "tags": [
           "agents.manage"
@@ -687,7 +705,7 @@
     "/api/mcp/admin/keys": {
       "get": {
         "operationId": "get_admin_keys",
-        "summary": "GET /api/mcp/admin/keys",
+        "summary": "List admin keys",
         "description": "Create, revoke, and rotate managed agents or keys",
         "tags": [
           "agents.manage"
@@ -764,7 +782,7 @@
       },
       "post": {
         "operationId": "post_admin_keys",
-        "summary": "POST /api/mcp/admin/keys",
+        "summary": "Create admin key",
         "description": "Create, revoke, and rotate managed agents or keys",
         "tags": [
           "agents.manage"
@@ -878,7 +896,7 @@
       },
       "delete": {
         "operationId": "delete_admin_keys",
-        "summary": "DELETE /api/mcp/admin/keys",
+        "summary": "Delete admin key",
         "description": "Create, revoke, and rotate managed agents or keys",
         "tags": [
           "agents.manage"
@@ -954,7 +972,7 @@
     "/api/mcp/admin/team-gateway-keys": {
       "get": {
         "operationId": "get_admin_team_gateway_keys",
-        "summary": "GET /api/mcp/admin/team-gateway-keys",
+        "summary": "List admin team gateway keys",
         "description": "Create, revoke, and rotate managed agents or keys",
         "tags": [
           "agents.manage"
@@ -1024,7 +1042,7 @@
       },
       "post": {
         "operationId": "post_admin_team_gateway_keys",
-        "summary": "POST /api/mcp/admin/team-gateway-keys",
+        "summary": "Create admin team gateway key",
         "description": "Create, revoke, and rotate managed agents or keys",
         "tags": [
           "agents.manage"
@@ -1148,7 +1166,7 @@
     "/api/mcp/admin/tokens": {
       "post": {
         "operationId": "post_admin_tokens",
-        "summary": "POST /api/mcp/admin/tokens",
+        "summary": "Create admin token",
         "description": "Create, revoke, and rotate managed agents or keys",
         "tags": [
           "agents.manage"
@@ -1250,7 +1268,7 @@
       },
       "delete": {
         "operationId": "delete_admin_tokens",
-        "summary": "DELETE /api/mcp/admin/tokens",
+        "summary": "Delete admin token",
         "description": "Create, revoke, and rotate managed agents or keys",
         "tags": [
           "agents.manage"
@@ -1343,7 +1361,7 @@
     "/api/mcp/agents": {
       "get": {
         "operationId": "get_agents",
-        "summary": "GET /api/mcp/agents",
+        "summary": "List agents",
         "description": "List, inspect, and contact board agents",
         "tags": [
           "agents.observe"
@@ -1469,6 +1487,7 @@
           {
             "name": "limit",
             "in": "query",
+            "description": "Maximum number of items to return",
             "schema": {
               "type": "integer"
             }
@@ -1568,7 +1587,7 @@
     "/api/mcp/agents/analytics": {
       "get": {
         "operationId": "get_agents_analytics",
-        "summary": "GET /api/mcp/agents/analytics",
+        "summary": "Get agent analytics",
         "description": "List, inspect, and contact board agents",
         "tags": [
           "agents.observe"
@@ -1577,6 +1596,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -1586,6 +1606,7 @@
           {
             "name": "since",
             "in": "query",
+            "description": "Return only activity from this time on",
             "schema": {
               "type": "string"
             }
@@ -1666,7 +1687,7 @@
     "/api/mcp/agents/board-access-requests": {
       "post": {
         "operationId": "post_agents_board_access_requests",
-        "summary": "POST /api/mcp/agents/board-access-requests",
+        "summary": "Create agent board access request",
         "description": "Create, revoke, and rotate managed agents or keys",
         "tags": [
           "agents.manage"
@@ -1825,7 +1846,7 @@
       ],
       "get": {
         "operationId": "get_agents_board_access_requests_requestId",
-        "summary": "GET /api/mcp/agents/board-access-requests/{requestId}",
+        "summary": "Get agent board access request",
         "description": "Create, revoke, and rotate managed agents or keys",
         "tags": [
           "agents.manage"
@@ -1894,10 +1915,15 @@
     "/api/mcp/agents/create": {
       "post": {
         "operationId": "post_agents_create",
-        "summary": "POST /api/mcp/agents/create",
+        "summary": "Create agent",
         "description": "Create, revoke, and rotate managed agents or keys",
         "tags": [
           "agents.manage"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
         ],
         "requestBody": {
           "required": true,
@@ -2001,6 +2027,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         }
       }
@@ -2008,7 +2037,7 @@
     "/api/mcp/agents/presence": {
       "get": {
         "operationId": "get_agents_presence",
-        "summary": "GET /api/mcp/agents/presence",
+        "summary": "Get agent presence",
         "description": "List, inspect, and contact board agents",
         "tags": [
           "agents.observe"
@@ -2017,6 +2046,7 @@
           {
             "name": "team_id",
             "in": "query",
+            "description": "ID of the team",
             "schema": {
               "type": "string"
             }
@@ -2089,7 +2119,7 @@
     "/api/mcp/agents/revoke": {
       "post": {
         "operationId": "post_agents_revoke",
-        "summary": "POST /api/mcp/agents/revoke",
+        "summary": "Revoke agent",
         "description": "Create, revoke, and rotate managed agents or keys",
         "tags": [
           "agents.manage"
@@ -2177,7 +2207,7 @@
     "/api/mcp/agents/rotate-token": {
       "post": {
         "operationId": "post_agents_rotate_token",
-        "summary": "POST /api/mcp/agents/rotate-token",
+        "summary": "Rotate agent token",
         "description": "Create, revoke, and rotate managed agents or keys",
         "tags": [
           "agents.manage"
@@ -2279,7 +2309,7 @@
       ],
       "get": {
         "operationId": "get_agents_runs_id",
-        "summary": "GET /api/mcp/agents/runs/{id}",
+        "summary": "Get agent run",
         "description": "List, inspect, and contact board agents",
         "tags": [
           "agents.observe"
@@ -2358,7 +2388,7 @@
       ],
       "get": {
         "operationId": "get_agents_runs_id_activities",
-        "summary": "GET /api/mcp/agents/runs/{id}/activities",
+        "summary": "List agent run activities",
         "description": "List, inspect, and contact board agents",
         "tags": [
           "agents.observe"
@@ -2428,7 +2458,7 @@
       },
       "post": {
         "operationId": "post_agents_runs_id_activities",
-        "summary": "POST /api/mcp/agents/runs/{id}/activities",
+        "summary": "Create agent run activity",
         "description": "Agent Chat: an agent runtime reads and answers its owner's chat",
         "tags": [
           "agents.chat"
@@ -2545,7 +2575,7 @@
       ],
       "post": {
         "operationId": "post_agents_runs_id_activities_activityId_select",
-        "summary": "POST /api/mcp/agents/runs/{id}/activities/{activityId}/select",
+        "summary": "Select agent run activity option",
         "description": "Agent Chat: an agent runtime reads and answers its owner's chat",
         "tags": [
           "agents.chat"
@@ -2647,7 +2677,7 @@
       ],
       "post": {
         "operationId": "post_agents_runs_id_stop",
-        "summary": "POST /api/mcp/agents/runs/{id}/stop",
+        "summary": "Stop agent run",
         "description": "Create, revoke, and rotate managed agents or keys",
         "tags": [
           "agents.manage"
@@ -2657,7 +2687,18 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "description": "Final status of the run. Defaults to stopped.",
+                    "type": "string",
+                    "enum": [
+                      "done",
+                      "stopped"
+                    ]
+                  }
+                },
+                "additionalProperties": false
               }
             }
           }
@@ -2726,7 +2767,7 @@
     "/api/mcp/agents/runtime-heartbeat": {
       "post": {
         "operationId": "post_agents_runtime_heartbeat",
-        "summary": "POST /api/mcp/agents/runtime-heartbeat",
+        "summary": "Send agent runtime heartbeat",
         "description": "List, inspect, and contact board agents",
         "tags": [
           "agents.observe"
@@ -2829,17 +2870,69 @@
       ],
       "post": {
         "operationId": "post_agents_agentId",
-        "summary": "POST /api/mcp/agents/{agentId}",
+        "summary": "Open agent run",
         "description": "Create, revoke, and rotate managed agents or keys",
         "tags": [
           "agents.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "taskId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "source": {
+                    "type": "string",
+                    "const": "runtime"
+                  },
+                  "title": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 250
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "projectId": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "boardNumber": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "taskId",
+                  "source"
+                ],
+                "additionalProperties": false
               }
             }
           }
@@ -2906,7 +2999,7 @@
       },
       "patch": {
         "operationId": "patch_agents_agentId",
-        "summary": "PATCH /api/mcp/agents/{agentId}",
+        "summary": "Update agent",
         "description": "Create, revoke, and rotate managed agents or keys",
         "tags": [
           "agents.manage"
@@ -2916,7 +3009,68 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "display_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "picture": {
+                    "type": "object",
+                    "properties": {
+                      "content_type": {
+                        "type": "string",
+                        "enum": [
+                          "image/png",
+                          "image/jpeg",
+                          "image/gif",
+                          "image/webp"
+                        ]
+                      },
+                      "data": {
+                        "type": "string",
+                        "description": "Raw base64 image data"
+                      }
+                    },
+                    "required": [
+                      "content_type",
+                      "data"
+                    ]
+                  },
+                  "archived": {
+                    "type": "boolean"
+                  },
+                  "revoked": {
+                    "description": "Send false to switch the agent back on",
+                    "type": "boolean",
+                    "const": false
+                  },
+                  "visibility": {
+                    "description": "Must be the only field in the body",
+                    "type": "string",
+                    "enum": [
+                      "PRIVATE",
+                      "TEAM"
+                    ]
+                  },
+                  "add_project_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "remove_project_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  }
+                }
               }
             }
           }
@@ -2998,7 +3152,7 @@
       },
       "delete": {
         "operationId": "delete_agents_agentId",
-        "summary": "DELETE /api/mcp/agents/{agentId}",
+        "summary": "Delete agent",
         "description": "Create, revoke, and rotate managed agents or keys",
         "tags": [
           "agents.manage"
@@ -3081,21 +3235,11 @@
       ],
       "post": {
         "operationId": "post_agents_agentId_archive",
-        "summary": "POST /api/mcp/agents/{agentId}/archive",
+        "summary": "Archive agent",
         "description": "Create, revoke, and rotate managed agents or keys",
         "tags": [
           "agents.manage"
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful response",
@@ -3160,7 +3304,7 @@
     "/api/mcp/ai/improve": {
       "post": {
         "operationId": "post_ai_improve",
-        "summary": "POST /api/mcp/ai/improve",
+        "summary": "Improve text with AI",
         "description": "Draft, improve, and inspect AI usage",
         "tags": [
           "ai.write"
@@ -3289,7 +3433,7 @@
     "/api/mcp/ai/models/status": {
       "get": {
         "operationId": "get_ai_models_status",
-        "summary": "GET /api/mcp/ai/models/status",
+        "summary": "Get AI model status",
         "description": "Draft, improve, and inspect AI usage",
         "tags": [
           "ai.write"
@@ -3298,6 +3442,7 @@
           {
             "name": "team_id",
             "in": "query",
+            "description": "ID of the team",
             "schema": {
               "type": "string"
             }
@@ -3374,7 +3519,7 @@
     "/api/mcp/ai/sessions": {
       "get": {
         "operationId": "get_ai_sessions",
-        "summary": "GET /api/mcp/ai/sessions",
+        "summary": "List AI sessions",
         "description": "Draft, improve, and inspect AI usage",
         "tags": [
           "ai.write"
@@ -3383,6 +3528,7 @@
           {
             "name": "limit",
             "in": "query",
+            "description": "Maximum number of items to return",
             "schema": {
               "type": "integer"
             }
@@ -3390,6 +3536,7 @@
           {
             "name": "offset",
             "in": "query",
+            "description": "Number of items to skip before the first result",
             "schema": {
               "type": "integer"
             }
@@ -3397,6 +3544,7 @@
           {
             "name": "session_id",
             "in": "query",
+            "description": "ID of the session to return",
             "schema": {
               "type": "string"
             }
@@ -3487,17 +3635,44 @@
       },
       "post": {
         "operationId": "post_ai_sessions",
-        "summary": "POST /api/mcp/ai/sessions",
+        "summary": "Create AI session",
         "description": "Draft, improve, and inspect AI usage",
         "tags": [
           "ai.write"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "project_id": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "id"
+                ]
               }
             }
           }
@@ -3576,17 +3751,27 @@
       ],
       "patch": {
         "operationId": "patch_ai_sessions_sessionId",
-        "summary": "PATCH /api/mcp/ai/sessions/{sessionId}",
+        "summary": "Update AI session",
         "description": "Draft, improve, and inspect AI usage",
         "tags": [
           "ai.write"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  }
+                },
+                "required": [
+                  "title"
+                ]
               }
             }
           }
@@ -3653,7 +3838,7 @@
       },
       "delete": {
         "operationId": "delete_ai_sessions_sessionId",
-        "summary": "DELETE /api/mcp/ai/sessions/{sessionId}",
+        "summary": "Delete AI session",
         "description": "Draft, improve, and inspect AI usage",
         "tags": [
           "ai.write"
@@ -3726,7 +3911,7 @@
     "/api/mcp/ai/task-writer": {
       "post": {
         "operationId": "post_ai_task_writer",
-        "summary": "POST /api/mcp/ai/task-writer",
+        "summary": "Write task content with AI",
         "description": "Draft, improve, and inspect AI usage",
         "tags": [
           "ai.write"
@@ -3889,7 +4074,7 @@
     "/api/mcp/ai/usage": {
       "get": {
         "operationId": "get_ai_usage",
-        "summary": "GET /api/mcp/ai/usage",
+        "summary": "Get AI usage",
         "description": "Draft, improve, and inspect AI usage",
         "tags": [
           "ai.write"
@@ -3898,6 +4083,7 @@
           {
             "name": "group_by",
             "in": "query",
+            "description": "Dimension used to group the results",
             "schema": {
               "type": "string"
             }
@@ -3905,6 +4091,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -3914,6 +4101,7 @@
           {
             "name": "since",
             "in": "query",
+            "description": "Return only activity from this time on",
             "schema": {
               "type": "string"
             }
@@ -3921,6 +4109,7 @@
           {
             "name": "team_id",
             "in": "query",
+            "description": "ID of the team",
             "schema": {
               "type": "string"
             }
@@ -4029,7 +4218,7 @@
     "/api/mcp/assignees/assign": {
       "post": {
         "operationId": "post_assignees_assign",
-        "summary": "POST /api/mcp/assignees/assign",
+        "summary": "Assign or unassign task",
         "description": "Assign people and attach files",
         "tags": [
           "tasks.assignment"
@@ -4168,7 +4357,7 @@
     "/api/mcp/chat/activity": {
       "post": {
         "operationId": "post_chat_activity",
-        "summary": "POST /api/mcp/chat/activity",
+        "summary": "Report chat activity",
         "description": "Agent Chat: an agent runtime reads and answers its owner's chat",
         "tags": [
           "agents.chat"
@@ -4260,7 +4449,7 @@
     "/api/mcp/chat/heartbeat": {
       "post": {
         "operationId": "post_chat_heartbeat",
-        "summary": "POST /api/mcp/chat/heartbeat",
+        "summary": "Send chat heartbeat",
         "description": "Agent Chat: an agent runtime reads and answers its owner's chat",
         "tags": [
           "agents.chat"
@@ -4342,7 +4531,7 @@
     "/api/mcp/chat/pending": {
       "get": {
         "operationId": "get_chat_pending",
-        "summary": "GET /api/mcp/chat/pending",
+        "summary": "List pending chat messages",
         "description": "Agent Chat: an agent runtime reads and answers its owner's chat",
         "tags": [
           "agents.chat"
@@ -4351,6 +4540,7 @@
           {
             "name": "unanswered",
             "in": "query",
+            "description": "Set to true to return only unanswered items",
             "schema": {
               "type": "string"
             }
@@ -4433,21 +4623,11 @@
       ],
       "post": {
         "operationId": "post_chat_rooms_messages_messageId_handled",
-        "summary": "POST /api/mcp/chat/rooms/messages/{messageId}/handled",
+        "summary": "Mark chat room message as handled",
         "description": "Agent Chat: an agent runtime reads and answers its owner's chat",
         "tags": [
           "agents.chat"
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful response",
@@ -4500,7 +4680,7 @@
     "/api/mcp/chat/rooms/pending": {
       "get": {
         "operationId": "get_chat_rooms_pending",
-        "summary": "GET /api/mcp/chat/rooms/pending",
+        "summary": "List pending chat room messages",
         "description": "Agent Chat: an agent runtime reads and answers its owner's chat",
         "tags": [
           "agents.chat"
@@ -4582,7 +4762,7 @@
       ],
       "get": {
         "operationId": "get_chat_rooms_roomId_messages",
-        "summary": "GET /api/mcp/chat/rooms/{roomId}/messages",
+        "summary": "List chat room messages",
         "description": "Agent Chat: an agent runtime reads and answers its owner's chat",
         "tags": [
           "agents.chat"
@@ -4667,10 +4847,15 @@
       },
       "post": {
         "operationId": "post_chat_rooms_roomId_messages",
-        "summary": "POST /api/mcp/chat/rooms/{roomId}/messages",
+        "summary": "Create chat room message",
         "description": "Agent Chat: an agent runtime reads and answers its owner's chat",
         "tags": [
           "agents.chat"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
         ],
         "requestBody": {
           "required": false,
@@ -4757,6 +4942,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         }
       }
@@ -4774,7 +4962,7 @@
       ],
       "get": {
         "operationId": "get_chat_sessions_sessionId_messages",
-        "summary": "GET /api/mcp/chat/sessions/{sessionId}/messages",
+        "summary": "List chat session messages",
         "description": "Agent Chat: an agent runtime reads and answers its owner's chat",
         "tags": [
           "agents.chat"
@@ -4848,10 +5036,15 @@
       },
       "post": {
         "operationId": "post_chat_sessions_sessionId_messages",
-        "summary": "POST /api/mcp/chat/sessions/{sessionId}/messages",
+        "summary": "Create chat session message",
         "description": "Agent Chat: an agent runtime reads and answers its owner's chat",
         "tags": [
           "agents.chat"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
         ],
         "requestBody": {
           "required": true,
@@ -4937,93 +5130,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalServerError"
-          }
-        }
-      }
-    },
-    "/api/mcp/cli-error": {
-      "post": {
-        "operationId": "post_cli_error",
-        "summary": "POST /api/mcp/cli-error",
-        "description": "The CLI reports its own unexpected failures (command and error type only)",
-        "tags": [
-          "cli.error-report"
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "command": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 60,
-                    "pattern": "^[a-z0-9-]+(?: [a-z0-9-]+){0,2}(?![\\s\\S])"
-                  },
-                  "error": {
-                    "type": "string",
-                    "pattern": "^[A-Za-z][A-Za-z0-9]{0,63}(?![\\s\\S])"
-                  },
-                  "status": {
-                    "type": "integer",
-                    "minimum": 100,
-                    "maximum": 599
-                  },
-                  "version": {
-                    "type": "string",
-                    "maxLength": 32,
-                    "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?(?![\\s\\S])"
-                  },
-                  "os": {
-                    "type": "string",
-                    "enum": [
-                      "linux",
-                      "macos",
-                      "windows",
-                      "other"
-                    ]
-                  }
-                },
-                "required": [
-                  "command",
-                  "error",
-                  "version",
-                  "os"
-                ],
-                "additionalProperties": false
-              }
-            }
-          }
-        },
-        "responses": {
-          "204": {
-            "description": "No Content"
           },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          },
-          "422": {
-            "$ref": "#/components/responses/UnprocessableContent"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalServerError"
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         }
       }
@@ -5031,7 +5140,7 @@
     "/api/mcp/comments": {
       "get": {
         "operationId": "get_comments",
-        "summary": "GET /api/mcp/comments",
+        "summary": "List comments",
         "description": "Read, add, edit, and delete task comments",
         "tags": [
           "comments.manage"
@@ -5165,6 +5274,7 @@
           {
             "name": "limit",
             "in": "query",
+            "description": "Maximum number of items to return",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -5174,6 +5284,7 @@
           {
             "name": "offset",
             "in": "query",
+            "description": "Number of items to skip before the first result",
             "schema": {
               "type": "integer",
               "minimum": 0,
@@ -5183,6 +5294,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -5210,6 +5322,7 @@
           {
             "name": "sort_order",
             "in": "query",
+            "description": "Sort direction",
             "schema": {
               "type": "string",
               "enum": [
@@ -5221,6 +5334,7 @@
           {
             "name": "task_id",
             "in": "query",
+            "description": "ID of the task",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -5230,6 +5344,7 @@
           {
             "name": "ticket_number",
             "in": "query",
+            "description": "Ticket number such as DEMO-42",
             "schema": {
               "type": "string",
               "minLength": 1,
@@ -5240,6 +5355,7 @@
           {
             "name": "unique_index",
             "in": "query",
+            "description": "Number of the task within its board, used with project_id",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -5339,7 +5455,7 @@
       },
       "post": {
         "operationId": "post_comments",
-        "summary": "POST /api/mcp/comments",
+        "summary": "Create comment",
         "description": "Read, add, edit, and delete task comments",
         "tags": [
           "comments.manage"
@@ -5492,6 +5608,10 @@
                 "required": [
                   "text"
                 ]
+              },
+              "example": {
+                "task_id": 4201,
+                "text": "<p>Ready for review.</p>"
               }
             }
           }
@@ -5707,7 +5827,7 @@
       ],
       "patch": {
         "operationId": "patch_comments_comment_id",
-        "summary": "PATCH /api/mcp/comments/{comment_id}",
+        "summary": "Update comment",
         "description": "Read, add, edit, and delete task comments",
         "tags": [
           "comments.manage"
@@ -5836,7 +5956,7 @@
       },
       "delete": {
         "operationId": "delete_comments_comment_id",
-        "summary": "DELETE /api/mcp/comments/{comment_id}",
+        "summary": "Delete comment",
         "description": "Read, add, edit, and delete task comments",
         "tags": [
           "comments.manage"
@@ -5903,17 +6023,32 @@
       ],
       "post": {
         "operationId": "post_comments_comment_id_reactions",
-        "summary": "POST /api/mcp/comments/{comment_id}/reactions",
+        "summary": "Add or remove comment reaction",
         "description": "Read, add, edit, and delete task comments",
         "tags": [
           "comments.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "emoji": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "1 to 8 non-alphanumeric Unicode characters"
+                  },
+                  "active": {
+                    "type": "boolean",
+                    "description": "True adds the reaction, false removes it"
+                  }
+                },
+                "required": [
+                  "emoji",
+                  "active"
+                ]
               }
             }
           }
@@ -6004,7 +6139,7 @@
     "/api/mcp/custom-fields": {
       "get": {
         "operationId": "get_custom_fields",
-        "summary": "GET /api/mcp/custom-fields",
+        "summary": "List custom fields",
         "description": "Manage labels, columns, and custom fields",
         "tags": [
           "boards.structure"
@@ -6013,6 +6148,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -6090,10 +6226,15 @@
       },
       "post": {
         "operationId": "post_custom_fields",
-        "summary": "POST /api/mcp/custom-fields",
+        "summary": "Create custom field",
         "description": "Manage labels, columns, and custom fields",
         "tags": [
           "boards.structure"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
         ],
         "requestBody": {
           "required": true,
@@ -6214,6 +6355,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         }
       }
@@ -6221,7 +6365,7 @@
     "/api/mcp/custom-fields/value": {
       "post": {
         "operationId": "post_custom_fields_value",
-        "summary": "POST /api/mcp/custom-fields/value",
+        "summary": "Set custom field value",
         "description": "Manage labels, columns, and custom fields",
         "tags": [
           "boards.structure"
@@ -6379,7 +6523,7 @@
       ],
       "delete": {
         "operationId": "delete_custom_fields_fieldId",
-        "summary": "DELETE /api/mcp/custom-fields/{fieldId}",
+        "summary": "Delete custom field",
         "description": "Manage labels, columns, and custom fields",
         "tags": [
           "boards.structure"
@@ -6452,7 +6596,7 @@
     "/api/mcp/decisions": {
       "get": {
         "operationId": "get_decisions",
-        "summary": "GET /api/mcp/decisions",
+        "summary": "List decisions",
         "description": "Create, read, answer, and cancel decision requests",
         "tags": [
           "decisions.manage"
@@ -6461,6 +6605,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -6483,6 +6628,7 @@
           {
             "name": "task_id",
             "in": "query",
+            "description": "ID of the task",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -6492,6 +6638,7 @@
           {
             "name": "ticket_number",
             "in": "query",
+            "description": "Ticket number such as DEMO-42",
             "schema": {
               "type": "string",
               "minLength": 1,
@@ -6502,6 +6649,7 @@
           {
             "name": "unique_index",
             "in": "query",
+            "description": "Number of the task within its board, used with project_id",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -6575,7 +6723,7 @@
       },
       "post": {
         "operationId": "post_decisions",
-        "summary": "POST /api/mcp/decisions",
+        "summary": "Create decision",
         "description": "Create, read, answer, and cancel decision requests",
         "tags": [
           "decisions.manage"
@@ -6745,7 +6893,7 @@
       ],
       "get": {
         "operationId": "get_decisions_id",
-        "summary": "GET /api/mcp/decisions/{id}",
+        "summary": "Get decision",
         "description": "Create, read, answer, and cancel decision requests",
         "tags": [
           "decisions.manage"
@@ -6813,7 +6961,7 @@
       },
       "patch": {
         "operationId": "patch_decisions_id",
-        "summary": "PATCH /api/mcp/decisions/{id}",
+        "summary": "Answer or cancel decision",
         "description": "Create, read, answer, and cancel decision requests",
         "tags": [
           "decisions.manage"
@@ -6915,7 +7063,7 @@
     "/api/mcp/drafts": {
       "get": {
         "operationId": "get_drafts",
-        "summary": "GET /api/mcp/drafts",
+        "summary": "List drafts",
         "description": "Create, read, update, publish, and delete drafts",
         "tags": [
           "drafts.manage"
@@ -6924,6 +7072,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -6933,6 +7082,7 @@
           {
             "name": "task_id",
             "in": "query",
+            "description": "ID of the task",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -6942,6 +7092,7 @@
           {
             "name": "ticket_number",
             "in": "query",
+            "description": "Ticket number such as DEMO-42",
             "schema": {
               "type": "string",
               "minLength": 1,
@@ -6952,6 +7103,7 @@
           {
             "name": "unique_index",
             "in": "query",
+            "description": "Number of the task within its board, used with project_id",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -7025,7 +7177,7 @@
       },
       "post": {
         "operationId": "post_drafts",
-        "summary": "POST /api/mcp/drafts",
+        "summary": "Create draft",
         "description": "Create, read, update, publish, and delete drafts",
         "tags": [
           "drafts.manage"
@@ -7202,7 +7354,7 @@
       ],
       "patch": {
         "operationId": "patch_drafts_draft_id",
-        "summary": "PATCH /api/mcp/drafts/{draft_id}",
+        "summary": "Update draft",
         "description": "Create, read, update, publish, and delete drafts",
         "tags": [
           "drafts.manage"
@@ -7292,7 +7444,7 @@
       },
       "delete": {
         "operationId": "delete_drafts_draft_id",
-        "summary": "DELETE /api/mcp/drafts/{draft_id}",
+        "summary": "Delete draft",
         "description": "Create, read, update, publish, and delete drafts",
         "tags": [
           "drafts.manage"
@@ -7372,21 +7524,11 @@
       ],
       "post": {
         "operationId": "post_drafts_draft_id_publish",
-        "summary": "POST /api/mcp/drafts/{draft_id}/publish",
+        "summary": "Publish draft",
         "description": "Create, read, update, publish, and delete drafts",
         "tags": [
           "drafts.manage"
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful response",
@@ -7449,100 +7591,10 @@
         }
       }
     },
-    "/api/mcp/factory/{operation}": {
-      "parameters": [
-        {
-          "name": "operation",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ],
-      "get": {
-        "operationId": "get_factory_operation",
-        "summary": "GET /api/mcp/factory/{operation}",
-        "description": "Review and authorize factory acceptance transitions",
-        "tags": [
-          "factory.acceptance"
-        ],
-        "responses": {
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          },
-          "422": {
-            "$ref": "#/components/responses/UnprocessableContent"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalServerError"
-          }
-        }
-      },
-      "post": {
-        "operationId": "post_factory_operation",
-        "summary": "POST /api/mcp/factory/{operation}",
-        "description": "Review and authorize factory acceptance transitions",
-        "tags": [
-          "factory.acceptance"
-        ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
-          }
-        },
-        "responses": {
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          },
-          "422": {
-            "$ref": "#/components/responses/UnprocessableContent"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalServerError"
-          }
-        }
-      }
-    },
     "/api/mcp/features": {
       "get": {
         "operationId": "get_features",
-        "summary": "GET /api/mcp/features",
+        "summary": "List features",
         "description": "Discover identity and accessible workspace context",
         "tags": [
           "identity.context"
@@ -7618,7 +7670,7 @@
     "/api/mcp/feedback": {
       "post": {
         "operationId": "post_feedback",
-        "summary": "POST /api/mcp/feedback",
+        "summary": "Send feedback",
         "description": "Report anonymous, deduplicated AI feedback",
         "tags": [
           "feedback.report"
@@ -7780,243 +7832,10 @@
         }
       }
     },
-    "/api/mcp/flags": {
-      "get": {
-        "operationId": "get_flags",
-        "summary": "GET /api/mcp/flags",
-        "description": "Owner-approved feature flag changes by agent sessions",
-        "tags": [
-          "flags.manage"
-        ],
-        "parameters": [
-          {
-            "name": "key",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "headers": {
-              "X-RateLimit-Limit": {
-                "$ref": "#/components/headers/X-RateLimit-Limit"
-              },
-              "X-RateLimit-Remaining": {
-                "$ref": "#/components/headers/X-RateLimit-Remaining"
-              },
-              "X-RateLimit-Reset": {
-                "$ref": "#/components/headers/X-RateLimit-Reset"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "flags": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/FeatureFlag"
-                      }
-                    },
-                    "flag": {
-                      "$ref": "#/components/schemas/FeatureFlag"
-                    }
-                  },
-                  "required": []
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          },
-          "422": {
-            "$ref": "#/components/responses/UnprocessableContent"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalServerError"
-          }
-        }
-      },
-      "patch": {
-        "operationId": "patch_flags",
-        "summary": "PATCH /api/mcp/flags",
-        "description": "Owner-approved feature flag changes by agent sessions",
-        "tags": [
-          "flags.manage"
-        ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "headers": {
-              "X-RateLimit-Limit": {
-                "$ref": "#/components/headers/X-RateLimit-Limit"
-              },
-              "X-RateLimit-Remaining": {
-                "$ref": "#/components/headers/X-RateLimit-Remaining"
-              },
-              "X-RateLimit-Reset": {
-                "$ref": "#/components/headers/X-RateLimit-Reset"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "flag": {
-                      "$ref": "#/components/schemas/FeatureFlag"
-                    },
-                    "previousMode": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "flag",
-                    "previousMode"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          },
-          "422": {
-            "$ref": "#/components/responses/UnprocessableContent"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalServerError"
-          }
-        }
-      }
-    },
-    "/api/mcp/flags/reviews": {
-      "post": {
-        "operationId": "post_flags_reviews",
-        "summary": "POST /api/mcp/flags/reviews",
-        "description": "Owner-approved feature flag changes by agent sessions",
-        "tags": [
-          "flags.manage"
-        ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Created",
-            "headers": {
-              "X-RateLimit-Limit": {
-                "$ref": "#/components/headers/X-RateLimit-Limit"
-              },
-              "X-RateLimit-Remaining": {
-                "$ref": "#/components/headers/X-RateLimit-Remaining"
-              },
-              "X-RateLimit-Reset": {
-                "$ref": "#/components/headers/X-RateLimit-Reset"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "review": {
-                      "$ref": "#/components/schemas/FeatureFlagReview"
-                    }
-                  },
-                  "required": [
-                    "review"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          },
-          "422": {
-            "$ref": "#/components/responses/UnprocessableContent"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalServerError"
-          }
-        }
-      }
-    },
     "/api/mcp/hello": {
       "get": {
         "operationId": "get_hello",
-        "summary": "GET /api/mcp/hello",
+        "summary": "Get agent welcome guide",
         "description": "Discover identity and accessible workspace context",
         "tags": [
           "identity.context"
@@ -8117,21 +7936,11 @@
       },
       "post": {
         "operationId": "post_hello",
-        "summary": "POST /api/mcp/hello",
+        "summary": "Get agent welcome guide with POST",
         "description": "Discover identity and accessible workspace context",
         "tags": [
           "identity.context"
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful response",
@@ -8230,7 +8039,7 @@
     "/api/mcp/inbox/archive": {
       "post": {
         "operationId": "post_inbox_archive",
-        "summary": "POST /api/mcp/inbox/archive",
+        "summary": "Archive inbox item",
         "description": "Read and triage inbox notifications",
         "tags": [
           "inbox.manage"
@@ -8360,7 +8169,7 @@
     "/api/mcp/inbox/composition": {
       "get": {
         "operationId": "get_inbox_composition",
-        "summary": "GET /api/mcp/inbox/composition",
+        "summary": "Get inbox composition",
         "description": "Read and triage inbox notifications",
         "tags": [
           "inbox.manage"
@@ -8369,6 +8178,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -8447,7 +8257,7 @@
     "/api/mcp/inbox/list": {
       "get": {
         "operationId": "get_inbox_list",
-        "summary": "GET /api/mcp/inbox/list",
+        "summary": "List inbox items",
         "description": "Read and triage inbox notifications",
         "tags": [
           "inbox.manage"
@@ -8456,6 +8266,7 @@
           {
             "name": "agent_invocations",
             "in": "query",
+            "description": "Set to true to return agent invocations instead of notifications",
             "schema": {
               "type": "string",
               "const": "true"
@@ -8464,6 +8275,7 @@
           {
             "name": "project",
             "in": "query",
+            "description": "ID of the board to match",
             "schema": {
               "type": "string"
             }
@@ -8471,6 +8283,7 @@
           {
             "name": "projectId",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "string"
             }
@@ -8478,6 +8291,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -8487,6 +8301,7 @@
           {
             "name": "state",
             "in": "query",
+            "description": "Match items in this state",
             "schema": {
               "type": "string"
             }
@@ -8494,6 +8309,7 @@
           {
             "name": "task_id",
             "in": "query",
+            "description": "ID of the task",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -8503,6 +8319,7 @@
           {
             "name": "waiting_on",
             "in": "query",
+            "description": "Return open questions waiting on this user or agent ID, or me",
             "schema": {
               "type": "string"
             }
@@ -8659,7 +8476,7 @@
     "/api/mcp/inbox/move": {
       "post": {
         "operationId": "post_inbox_move",
-        "summary": "POST /api/mcp/inbox/move",
+        "summary": "Move task to inbox",
         "description": "Read and triage inbox notifications",
         "tags": [
           "inbox.manage"
@@ -8778,7 +8595,7 @@
     "/api/mcp/inbox/seen": {
       "post": {
         "operationId": "post_inbox_seen",
-        "summary": "POST /api/mcp/inbox/seen",
+        "summary": "Mark inbox items as seen",
         "description": "Read and triage inbox notifications",
         "tags": [
           "inbox.manage"
@@ -8872,7 +8689,7 @@
     "/api/mcp/inbox/unarchive": {
       "post": {
         "operationId": "post_inbox_unarchive",
-        "summary": "POST /api/mcp/inbox/unarchive",
+        "summary": "Unarchive inbox item",
         "description": "Read and triage inbox notifications",
         "tags": [
           "inbox.manage"
@@ -8963,97 +8780,10 @@
         }
       }
     },
-    "/api/mcp/manager-leases": {
-      "post": {
-        "operationId": "post_manager_leases",
-        "summary": "POST /api/mcp/manager-leases",
-        "description": "Owner-approved feature flag changes by agent sessions",
-        "tags": [
-          "flags.manage"
-        ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "headers": {
-              "X-RateLimit-Limit": {
-                "$ref": "#/components/headers/X-RateLimit-Limit"
-              },
-              "X-RateLimit-Remaining": {
-                "$ref": "#/components/headers/X-RateLimit-Remaining"
-              },
-              "X-RateLimit-Reset": {
-                "$ref": "#/components/headers/X-RateLimit-Reset"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "ok": {
-                      "type": "boolean"
-                    },
-                    "action": {
-                      "type": "string"
-                    },
-                    "expiresAt": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "format": "date-time"
-                    }
-                  },
-                  "required": [
-                    "ok",
-                    "action",
-                    "expiresAt"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          },
-          "422": {
-            "$ref": "#/components/responses/UnprocessableContent"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalServerError"
-          }
-        }
-      }
-    },
     "/api/mcp/pages/archive": {
       "post": {
         "operationId": "post_pages_archive",
-        "summary": "POST /api/mcp/pages/archive",
+        "summary": "Archive page",
         "description": "Create, read, search, update, archive, and restore pages",
         "tags": [
           "pages.manage"
@@ -9158,7 +8888,7 @@
     "/api/mcp/pages/create": {
       "post": {
         "operationId": "post_pages_create",
-        "summary": "POST /api/mcp/pages/create",
+        "summary": "Create page",
         "description": "Create, read, search, update, archive, and restore pages",
         "tags": [
           "pages.manage"
@@ -9293,7 +9023,7 @@
     "/api/mcp/pages/get": {
       "get": {
         "operationId": "get_pages_get",
-        "summary": "GET /api/mcp/pages/get",
+        "summary": "Get page",
         "description": "Create, read, search, update, archive, and restore pages",
         "tags": [
           "pages.manage"
@@ -9302,6 +9032,7 @@
           {
             "name": "format",
             "in": "query",
+            "description": "Format of the returned content",
             "schema": {
               "type": "string",
               "enum": [
@@ -9313,6 +9044,7 @@
           {
             "name": "id",
             "in": "query",
+            "description": "ID of the item to act on",
             "schema": {
               "anyOf": [
                 {
@@ -9331,6 +9063,7 @@
           {
             "name": "page_id",
             "in": "query",
+            "description": "ID of the page",
             "schema": {
               "anyOf": [
                 {
@@ -9407,7 +9140,7 @@
     "/api/mcp/pages/list": {
       "get": {
         "operationId": "get_pages_list",
-        "summary": "GET /api/mcp/pages/list",
+        "summary": "List pages",
         "description": "Create, read, search, update, archive, and restore pages",
         "tags": [
           "pages.manage"
@@ -9416,6 +9149,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -9425,6 +9159,7 @@
           {
             "name": "task_id",
             "in": "query",
+            "description": "ID of the task",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -9434,6 +9169,7 @@
           {
             "name": "ticket_number",
             "in": "query",
+            "description": "Ticket number such as DEMO-42",
             "schema": {
               "type": "string",
               "minLength": 1,
@@ -9444,6 +9180,7 @@
           {
             "name": "unique_index",
             "in": "query",
+            "description": "Number of the task within its board, used with project_id",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -9514,7 +9251,7 @@
     "/api/mcp/pages/restore": {
       "post": {
         "operationId": "post_pages_restore",
-        "summary": "POST /api/mcp/pages/restore",
+        "summary": "Restore page",
         "description": "Create, read, search, update, archive, and restore pages",
         "tags": [
           "pages.manage"
@@ -9644,7 +9381,7 @@
     "/api/mcp/pages/search": {
       "get": {
         "operationId": "get_pages_search",
-        "summary": "GET /api/mcp/pages/search",
+        "summary": "Search pages",
         "description": "Create, read, search, update, archive, and restore pages",
         "tags": [
           "pages.manage"
@@ -9653,6 +9390,7 @@
           {
             "name": "q",
             "in": "query",
+            "description": "Text to search for",
             "schema": {
               "type": "string",
               "minLength": 1,
@@ -9733,7 +9471,7 @@
     "/api/mcp/pages/update": {
       "post": {
         "operationId": "post_pages_update",
-        "summary": "POST /api/mcp/pages/update",
+        "summary": "Update page",
         "description": "Create, read, search, update, archive, and restore pages",
         "tags": [
           "pages.manage"
@@ -9857,7 +9595,7 @@
     "/api/mcp/pages/versions": {
       "get": {
         "operationId": "get_pages_versions",
-        "summary": "GET /api/mcp/pages/versions",
+        "summary": "List page versions",
         "description": "Create, read, search, update, archive, and restore pages",
         "tags": [
           "pages.manage"
@@ -9866,6 +9604,7 @@
           {
             "name": "id",
             "in": "query",
+            "description": "ID of the item to act on",
             "schema": {
               "anyOf": [
                 {
@@ -9884,6 +9623,7 @@
           {
             "name": "page_id",
             "in": "query",
+            "description": "ID of the page",
             "schema": {
               "anyOf": [
                 {
@@ -9963,7 +9703,7 @@
     "/api/mcp/projects": {
       "get": {
         "operationId": "get_projects",
-        "summary": "GET /api/mcp/projects",
+        "summary": "List boards",
         "description": "List boards, teams, members, manifests, and playbooks",
         "tags": [
           "boards.read"
@@ -10001,6 +9741,7 @@
           {
             "name": "filter",
             "in": "query",
+            "description": "Structured filter as a JSON object",
             "content": {
               "application/json": {
                 "schema": {
@@ -10084,6 +9825,7 @@
           {
             "name": "limit",
             "in": "query",
+            "description": "Maximum number of items to return",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -10093,6 +9835,7 @@
           {
             "name": "offset",
             "in": "query",
+            "description": "Number of items to skip before the first result",
             "schema": {
               "type": "integer",
               "minimum": 0,
@@ -10111,6 +9854,7 @@
           {
             "name": "search",
             "in": "query",
+            "description": "Text to search for",
             "schema": {
               "type": "string",
               "minLength": 1
@@ -10128,6 +9872,7 @@
           {
             "name": "sort_by",
             "in": "query",
+            "description": "Field used to order the results",
             "schema": {
               "type": "string",
               "enum": [
@@ -10139,6 +9884,7 @@
           {
             "name": "sort_order",
             "in": "query",
+            "description": "Sort direction",
             "schema": {
               "type": "string",
               "enum": [
@@ -10150,6 +9896,7 @@
           {
             "name": "status",
             "in": "query",
+            "description": "Match items with this status",
             "schema": {
               "type": "string",
               "enum": [
@@ -10245,7 +9992,7 @@
     "/api/mcp/projects/archive": {
       "post": {
         "operationId": "post_projects_archive",
-        "summary": "POST /api/mcp/projects/archive",
+        "summary": "Archive board",
         "description": "Create, archive, invite to, and configure boards",
         "tags": [
           "boards.manage"
@@ -10351,7 +10098,7 @@
       ],
       "patch": {
         "operationId": "patch_projects_projectId",
-        "summary": "PATCH /api/mcp/projects/{projectId}",
+        "summary": "Update board",
         "description": "Create, archive, invite to, and configure boards",
         "tags": [
           "boards.manage"
@@ -10450,7 +10197,7 @@
       ],
       "get": {
         "operationId": "get_projects_projectId_github",
-        "summary": "GET /api/mcp/projects/{projectId}/github",
+        "summary": "Get board GitHub repositories",
         "description": "List boards, teams, members, manifests, and playbooks",
         "tags": [
           "boards.read"
@@ -10546,17 +10293,37 @@
       },
       "put": {
         "operationId": "put_projects_projectId_github",
-        "summary": "PUT /api/mcp/projects/{projectId}/github",
+        "summary": "Replace board GitHub repositories",
         "description": "Create, archive, invite to, and configure boards",
         "tags": [
           "boards.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "repositoryIds": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]{0,19}$"
+                    }
+                  },
+                  "version": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "description": "The version returned by the matching GET"
+                  }
+                },
+                "required": [
+                  "repositoryIds",
+                  "version"
+                ]
               }
             }
           }
@@ -10664,7 +10431,7 @@
       ],
       "get": {
         "operationId": "get_projects_projectId_instructions",
-        "summary": "GET /api/mcp/projects/{projectId}/instructions",
+        "summary": "Get board instructions",
         "description": "Create, archive, invite to, and configure boards",
         "tags": [
           "boards.manage"
@@ -10738,7 +10505,7 @@
       },
       "put": {
         "operationId": "put_projects_projectId_instructions",
-        "summary": "PUT /api/mcp/projects/{projectId}/instructions",
+        "summary": "Replace board instructions",
         "description": "Create, archive, invite to, and configure boards",
         "tags": [
           "boards.manage"
@@ -10845,7 +10612,7 @@
       ],
       "get": {
         "operationId": "get_projects_projectId_labels",
-        "summary": "GET /api/mcp/projects/{projectId}/labels",
+        "summary": "List board labels",
         "description": "Manage labels, columns, and custom fields",
         "tags": [
           "boards.structure"
@@ -10971,6 +10738,7 @@
           {
             "name": "limit",
             "in": "query",
+            "description": "Maximum number of items to return",
             "schema": {
               "type": "integer"
             }
@@ -11071,7 +10839,7 @@
       },
       "post": {
         "operationId": "post_projects_projectId_labels",
-        "summary": "POST /api/mcp/projects/{projectId}/labels",
+        "summary": "Create board label",
         "description": "Manage labels, columns, and custom fields",
         "tags": [
           "boards.structure"
@@ -11193,7 +10961,7 @@
       ],
       "get": {
         "operationId": "get_projects_projectId_manifest",
-        "summary": "GET /api/mcp/projects/{projectId}/manifest",
+        "summary": "Get board manifest",
         "description": "List boards, teams, members, manifests, and playbooks",
         "tags": [
           "boards.read"
@@ -11202,6 +10970,7 @@
           {
             "name": "include",
             "in": "query",
+            "description": "Extra data to include, such as hygiene",
             "schema": {
               "type": "string"
             }
@@ -11299,7 +11068,7 @@
       ],
       "get": {
         "operationId": "get_projects_projectId_members",
-        "summary": "GET /api/mcp/projects/{projectId}/members",
+        "summary": "List board members",
         "description": "List boards, teams, members, manifests, and playbooks",
         "tags": [
           "boards.read"
@@ -11373,7 +11142,7 @@
       },
       "post": {
         "operationId": "post_projects_projectId_members",
-        "summary": "POST /api/mcp/projects/{projectId}/members",
+        "summary": "Add board member",
         "description": "Create, archive, invite to, and configure boards",
         "tags": [
           "boards.manage"
@@ -11497,7 +11266,7 @@
       ],
       "get": {
         "operationId": "get_projects_projectId_playbook",
-        "summary": "GET /api/mcp/projects/{projectId}/playbook",
+        "summary": "Get board playbook",
         "description": "List boards, teams, members, manifests, and playbooks",
         "tags": [
           "boards.read"
@@ -11571,7 +11340,7 @@
       },
       "put": {
         "operationId": "put_projects_projectId_playbook",
-        "summary": "PUT /api/mcp/projects/{projectId}/playbook",
+        "summary": "Replace board playbook",
         "description": "Create, archive, invite to, and configure boards",
         "tags": [
           "boards.manage"
@@ -11685,7 +11454,7 @@
       ],
       "get": {
         "operationId": "get_projects_projectId_sections",
-        "summary": "GET /api/mcp/projects/{projectId}/sections",
+        "summary": "List board sections",
         "description": "Manage labels, columns, and custom fields",
         "tags": [
           "boards.structure"
@@ -11811,6 +11580,7 @@
           {
             "name": "include_hidden",
             "in": "query",
+            "description": "Set to true to include hidden items",
             "schema": {
               "type": "boolean"
             }
@@ -11818,6 +11588,7 @@
           {
             "name": "limit",
             "in": "query",
+            "description": "Maximum number of items to return",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -11918,7 +11689,7 @@
       },
       "post": {
         "operationId": "post_projects_projectId_sections",
-        "summary": "POST /api/mcp/projects/{projectId}/sections",
+        "summary": "Create board section",
         "description": "Manage labels, columns, and custom fields",
         "tags": [
           "boards.structure"
@@ -12040,7 +11811,7 @@
       ],
       "patch": {
         "operationId": "patch_projects_projectId_sections_sectionId",
-        "summary": "PATCH /api/mcp/projects/{projectId}/sections/{sectionId}",
+        "summary": "Update board section",
         "description": "Manage labels, columns, and custom fields",
         "tags": [
           "boards.structure"
@@ -12163,7 +11934,7 @@
       },
       "delete": {
         "operationId": "delete_projects_projectId_sections_sectionId",
-        "summary": "DELETE /api/mcp/projects/{projectId}/sections/{sectionId}",
+        "summary": "Delete board section",
         "description": "Manage labels, columns, and custom fields",
         "tags": [
           "boards.structure"
@@ -12220,7 +11991,7 @@
     "/api/mcp/reports/create": {
       "post": {
         "operationId": "post_reports_create",
-        "summary": "POST /api/mcp/reports/create",
+        "summary": "Create report",
         "description": "Create, read, update, and delete saved reports",
         "tags": [
           "reports.manage"
@@ -12340,7 +12111,7 @@
     "/api/mcp/reports/delete": {
       "post": {
         "operationId": "post_reports_delete",
-        "summary": "POST /api/mcp/reports/delete",
+        "summary": "Delete report",
         "description": "Create, read, update, and delete saved reports",
         "tags": [
           "reports.manage"
@@ -12458,7 +12229,7 @@
     "/api/mcp/reports/get": {
       "get": {
         "operationId": "get_reports_get",
-        "summary": "GET /api/mcp/reports/get",
+        "summary": "Get report",
         "description": "Create, read, update, and delete saved reports",
         "tags": [
           "reports.manage"
@@ -12467,6 +12238,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -12476,6 +12248,7 @@
           {
             "name": "slug",
             "in": "query",
+            "description": "URL slug of the report",
             "schema": {
               "type": "string"
             }
@@ -12589,7 +12362,7 @@
     "/api/mcp/reports/list": {
       "get": {
         "operationId": "get_reports_list",
-        "summary": "GET /api/mcp/reports/list",
+        "summary": "List reports",
         "description": "Create, read, update, and delete saved reports",
         "tags": [
           "reports.manage"
@@ -12598,6 +12371,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -12712,7 +12486,7 @@
     "/api/mcp/reports/status-update": {
       "post": {
         "operationId": "post_reports_status_update",
-        "summary": "POST /api/mcp/reports/status-update",
+        "summary": "Create status update report",
         "description": "Create, read, update, and delete saved reports",
         "tags": [
           "reports.manage"
@@ -12817,7 +12591,7 @@
     "/api/mcp/reports/update": {
       "post": {
         "operationId": "post_reports_update",
-        "summary": "POST /api/mcp/reports/update",
+        "summary": "Update report",
         "description": "Create, read, update, and delete saved reports",
         "tags": [
           "reports.manage"
@@ -12927,7 +12701,7 @@
     "/api/mcp/reports/velocity": {
       "get": {
         "operationId": "get_reports_velocity",
-        "summary": "GET /api/mcp/reports/velocity",
+        "summary": "Get report velocity",
         "description": "Create, read, update, and delete saved reports",
         "tags": [
           "reports.manage"
@@ -12936,6 +12710,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -12945,6 +12720,7 @@
           {
             "name": "range",
             "in": "query",
+            "description": "Time range covered by the report",
             "schema": {
               "type": [
                 "string",
@@ -13018,7 +12794,7 @@
     "/api/mcp/skills": {
       "get": {
         "operationId": "get_skills",
-        "summary": "GET /api/mcp/skills",
+        "summary": "List skills",
         "description": "Create, read, update, delete, and import skills",
         "tags": [
           "skills.manage"
@@ -13027,6 +12803,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -13104,10 +12881,15 @@
       },
       "post": {
         "operationId": "post_skills",
-        "summary": "POST /api/mcp/skills",
+        "summary": "Create skill",
         "description": "Create, read, update, delete, and import skills",
         "tags": [
           "skills.manage"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
         ],
         "requestBody": {
           "required": false,
@@ -13225,6 +13007,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         }
       }
@@ -13232,7 +13017,7 @@
     "/api/mcp/skills/import": {
       "post": {
         "operationId": "post_skills_import",
-        "summary": "POST /api/mcp/skills/import",
+        "summary": "Import skill",
         "description": "Create, read, update, delete, and import skills",
         "tags": [
           "skills.manage"
@@ -13361,7 +13146,7 @@
       ],
       "get": {
         "operationId": "get_skills_skill_id",
-        "summary": "GET /api/mcp/skills/{skill_id}",
+        "summary": "Get skill",
         "description": "Create, read, update, delete, and import skills",
         "tags": [
           "skills.manage"
@@ -13429,7 +13214,7 @@
       },
       "patch": {
         "operationId": "patch_skills_skill_id",
-        "summary": "PATCH /api/mcp/skills/{skill_id}",
+        "summary": "Update skill",
         "description": "Create, read, update, delete, and import skills",
         "tags": [
           "skills.manage"
@@ -13540,7 +13325,7 @@
       },
       "delete": {
         "operationId": "delete_skills_skill_id",
-        "summary": "DELETE /api/mcp/skills/{skill_id}",
+        "summary": "Delete skill",
         "description": "Create, read, update, delete, and import skills",
         "tags": [
           "skills.manage"
@@ -13606,7 +13391,7 @@
     "/api/mcp/tasks": {
       "get": {
         "operationId": "get_tasks",
-        "summary": "GET /api/mcp/tasks",
+        "summary": "List tasks",
         "description": "List, inspect, and filter tasks",
         "tags": [
           "tasks.read"
@@ -13615,6 +13400,7 @@
           {
             "name": "assigned_to",
             "in": "query",
+            "description": "Match tasks assigned to this user or agent",
             "schema": {
               "anyOf": [
                 {
@@ -13644,6 +13430,7 @@
           {
             "name": "boardId",
             "in": "query",
+            "description": "ID of the board to match",
             "schema": {
               "type": "string"
             }
@@ -13651,6 +13438,7 @@
           {
             "name": "board_id",
             "in": "query",
+            "description": "ID of the board to match",
             "schema": {
               "type": "string"
             }
@@ -13658,6 +13446,7 @@
           {
             "name": "created_by",
             "in": "query",
+            "description": "Match items created by this user",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -13667,6 +13456,7 @@
           {
             "name": "created_since",
             "in": "query",
+            "description": "Match items created since this date",
             "schema": {
               "type": "string",
               "format": "date-time",
@@ -13685,6 +13475,7 @@
           {
             "name": "due_date_after",
             "in": "query",
+            "description": "Match tasks due after this date",
             "schema": {
               "type": "string",
               "format": "date-time",
@@ -13694,6 +13485,7 @@
           {
             "name": "due_date_before",
             "in": "query",
+            "description": "Match tasks due before this date",
             "schema": {
               "type": "string",
               "format": "date-time",
@@ -13811,6 +13603,7 @@
           {
             "name": "has_attachments",
             "in": "query",
+            "description": "Filter on attachments: true for tasks with, false for tasks without",
             "schema": {
               "type": "boolean"
             }
@@ -13818,6 +13611,7 @@
           {
             "name": "has_comments",
             "in": "query",
+            "description": "Filter on comments: true for tasks with, false for tasks without",
             "schema": {
               "type": "boolean"
             }
@@ -13825,6 +13619,7 @@
           {
             "name": "has_due_date",
             "in": "query",
+            "description": "Filter on due date: true for tasks with, false for tasks without",
             "schema": {
               "type": "boolean"
             }
@@ -13832,6 +13627,7 @@
           {
             "name": "labels",
             "in": "query",
+            "description": "Comma-separated labels to match",
             "schema": {
               "anyOf": [
                 {
@@ -13863,6 +13659,7 @@
           {
             "name": "limit",
             "in": "query",
+            "description": "Maximum number of items to return",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -13872,6 +13669,7 @@
           {
             "name": "offset",
             "in": "query",
+            "description": "Number of items to skip before the first result",
             "schema": {
               "type": "integer",
               "minimum": 0,
@@ -13881,6 +13679,7 @@
           {
             "name": "priority",
             "in": "query",
+            "description": "Match tasks with this priority",
             "schema": {
               "anyOf": [
                 {
@@ -13910,6 +13709,7 @@
           {
             "name": "project",
             "in": "query",
+            "description": "ID of the board to match",
             "schema": {
               "type": "string"
             }
@@ -13917,6 +13717,7 @@
           {
             "name": "projectId",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "string"
             }
@@ -13924,6 +13725,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -13942,6 +13744,7 @@
           {
             "name": "search",
             "in": "query",
+            "description": "Text to search for",
             "schema": {
               "type": "string",
               "minLength": 1
@@ -13950,6 +13753,7 @@
           {
             "name": "section",
             "in": "query",
+            "description": "Match tasks in this board section",
             "schema": {
               "type": "string",
               "minLength": 1
@@ -13958,6 +13762,7 @@
           {
             "name": "section_id",
             "in": "query",
+            "description": "ID of the board section to match",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -13976,6 +13781,7 @@
           {
             "name": "sort_by",
             "in": "query",
+            "description": "Field used to order the results",
             "schema": {
               "type": "string",
               "enum": [
@@ -13991,6 +13797,7 @@
           {
             "name": "sort_order",
             "in": "query",
+            "description": "Sort direction",
             "schema": {
               "type": "string",
               "enum": [
@@ -14002,6 +13809,7 @@
           {
             "name": "status",
             "in": "query",
+            "description": "Match items with this status",
             "schema": {
               "type": "string",
               "enum": [
@@ -14014,6 +13822,7 @@
           {
             "name": "task_id",
             "in": "query",
+            "description": "ID of the task",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -14023,6 +13832,7 @@
           {
             "name": "ticket_number",
             "in": "query",
+            "description": "Ticket number such as DEMO-42",
             "schema": {
               "type": "string",
               "minLength": 1,
@@ -14033,6 +13843,7 @@
           {
             "name": "unique_index",
             "in": "query",
+            "description": "Number of the task within its board, used with project_id",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -14042,6 +13853,7 @@
           {
             "name": "updated_since",
             "in": "query",
+            "description": "Match items updated since this date",
             "schema": {
               "type": "string",
               "format": "date-time",
@@ -14170,7 +13982,7 @@
     "/api/mcp/tasks/archive": {
       "post": {
         "operationId": "post_tasks_archive",
-        "summary": "POST /api/mcp/tasks/archive",
+        "summary": "Archive task",
         "description": "Create, update, move, batch, or escalate tasks",
         "tags": [
           "tasks.mutate"
@@ -14279,7 +14091,7 @@
     "/api/mcp/tasks/attachments": {
       "get": {
         "operationId": "get_tasks_attachments",
-        "summary": "GET /api/mcp/tasks/attachments",
+        "summary": "List task attachments",
         "description": "Assign people and attach files",
         "tags": [
           "tasks.assignment"
@@ -14288,6 +14100,7 @@
           {
             "name": "attachment_id",
             "in": "query",
+            "description": "ID of the attachment to download",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -14297,6 +14110,7 @@
           {
             "name": "task_id",
             "in": "query",
+            "description": "ID of the task",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -14350,10 +14164,15 @@
       },
       "post": {
         "operationId": "post_tasks_attachments",
-        "summary": "POST /api/mcp/tasks/attachments",
+        "summary": "Create task attachment",
         "description": "Assign people and attach files",
         "tags": [
           "tasks.assignment"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
         ],
         "requestBody": {
           "required": true,
@@ -14529,6 +14348,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         }
       }
@@ -14536,29 +14358,144 @@
     "/api/mcp/tasks/batch": {
       "post": {
         "operationId": "post_tasks_batch",
-        "summary": "POST /api/mcp/tasks/batch",
+        "summary": "Get or update tasks in a batch",
         "description": "Create, update, move, batch, or escalate tasks",
         "tags": [
           "tasks.mutate"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
                 "properties": {
-                  "op": {},
-                  "task_ids": {},
-                  "ticket_numbers": {},
-                  "identifiers": {},
+                  "op": {
+                    "type": "string",
+                    "enum": [
+                      "get",
+                      "update"
+                    ]
+                  },
+                  "task_ids": {
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "ticket_numbers": {
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "identifiers": {
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "task_id": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "ticket_number": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "unique_index": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "project_id": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "additionalProperties": {}
+                    }
+                  },
                   "project_id": {
                     "type": "integer",
                     "exclusiveMinimum": 0,
                     "maximum": 9007199254740991
                   },
-                  "updates": {}
+                  "updates": {
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "task_id": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "content_type": {
+                          "type": "string",
+                          "enum": [
+                            "html",
+                            "markdown"
+                          ]
+                        },
+                        "priority": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 4
+                        },
+                        "sectionId": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "labels": {
+                          "type": "array",
+                          "items": {
+                            "type": [
+                              "string",
+                              "number"
+                            ]
+                          }
+                        },
+                        "due_date": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "assignee": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        }
+                      },
+                      "required": [
+                        "task_id"
+                      ],
+                      "additionalProperties": {}
+                    }
+                  }
                 },
+                "required": [
+                  "op"
+                ],
                 "additionalProperties": {}
               }
             }
@@ -14648,17 +14585,45 @@
     "/api/mcp/tasks/card-actions": {
       "post": {
         "operationId": "post_tasks_card_actions",
-        "summary": "POST /api/mcp/tasks/card-actions",
+        "summary": "Star task or move it to inbox",
         "description": "Create, update, move, batch, or escalate tasks",
         "tags": [
           "tasks.mutate"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "task_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "project_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "star",
+                      "inbox"
+                    ]
+                  },
+                  "active": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "task_id",
+                  "project_id",
+                  "action",
+                  "active"
+                ]
               }
             }
           }
@@ -14737,7 +14702,7 @@
     "/api/mcp/tasks/context": {
       "get": {
         "operationId": "get_tasks_context",
-        "summary": "GET /api/mcp/tasks/context",
+        "summary": "Get task context",
         "description": "Read task context, hierarchy, and description history",
         "tags": [
           "tasks.context"
@@ -14746,6 +14711,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -14755,6 +14721,7 @@
           {
             "name": "summary",
             "in": "query",
+            "description": "Set to true to return a shorter summary",
             "schema": {
               "type": "boolean"
             }
@@ -14762,6 +14729,7 @@
           {
             "name": "task_id",
             "in": "query",
+            "description": "ID of the task",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -14771,6 +14739,7 @@
           {
             "name": "ticket_number",
             "in": "query",
+            "description": "Ticket number such as DEMO-42",
             "schema": {
               "type": "string",
               "minLength": 1,
@@ -14781,6 +14750,7 @@
           {
             "name": "unique_index",
             "in": "query",
+            "description": "Number of the task within its board, used with project_id",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -14925,7 +14895,7 @@
     "/api/mcp/tasks/create": {
       "post": {
         "operationId": "post_tasks_create",
-        "summary": "POST /api/mcp/tasks/create",
+        "summary": "Create task",
         "description": "Create, update, move, batch, or escalate tasks",
         "tags": [
           "tasks.mutate"
@@ -15031,6 +15001,11 @@
                 "required": [
                   "project_id"
                 ]
+              },
+              "example": {
+                "project_id": 101,
+                "title": "Publish release notes",
+                "description": "<p>Cover every change since the last release.</p>"
               }
             }
           }
@@ -15168,7 +15143,7 @@
     "/api/mcp/tasks/delete": {
       "post": {
         "operationId": "post_tasks_delete",
-        "summary": "POST /api/mcp/tasks/delete",
+        "summary": "Delete task",
         "description": "Create, update, move, batch, or escalate tasks",
         "tags": [
           "tasks.mutate"
@@ -15277,7 +15252,7 @@
     "/api/mcp/tasks/description-restore": {
       "post": {
         "operationId": "post_tasks_description_restore",
-        "summary": "POST /api/mcp/tasks/description-restore",
+        "summary": "Restore task description version",
         "description": "Read task context, hierarchy, and description history",
         "tags": [
           "tasks.context"
@@ -15386,7 +15361,7 @@
     "/api/mcp/tasks/description-versions": {
       "get": {
         "operationId": "get_tasks_description_versions",
-        "summary": "GET /api/mcp/tasks/description-versions",
+        "summary": "List task description versions",
         "description": "Read task context, hierarchy, and description history",
         "tags": [
           "tasks.context"
@@ -15395,6 +15370,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -15404,6 +15380,7 @@
           {
             "name": "task_id",
             "in": "query",
+            "description": "ID of the task",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -15413,6 +15390,7 @@
           {
             "name": "ticket_number",
             "in": "query",
+            "description": "Ticket number such as DEMO-42",
             "schema": {
               "type": "string",
               "minLength": 1,
@@ -15423,6 +15401,7 @@
           {
             "name": "unique_index",
             "in": "query",
+            "description": "Number of the task within its board, used with project_id",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -15493,10 +15472,15 @@
     "/api/mcp/tasks/escalate": {
       "post": {
         "operationId": "post_tasks_escalate",
-        "summary": "POST /api/mcp/tasks/escalate",
+        "summary": "Escalate task",
         "description": "Create, update, move, batch, or escalate tasks",
         "tags": [
           "tasks.mutate"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
         ],
         "requestBody": {
           "required": false,
@@ -15591,6 +15575,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         }
       }
@@ -15598,7 +15585,7 @@
     "/api/mcp/tasks/evidence": {
       "get": {
         "operationId": "get_tasks_evidence",
-        "summary": "GET /api/mcp/tasks/evidence",
+        "summary": "List task evidence",
         "description": "Read task context, hierarchy, and description history",
         "tags": [
           "tasks.context"
@@ -15607,6 +15594,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -15616,6 +15604,7 @@
           {
             "name": "task_id",
             "in": "query",
+            "description": "ID of the task",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -15625,6 +15614,7 @@
           {
             "name": "ticket_number",
             "in": "query",
+            "description": "Ticket number such as DEMO-42",
             "schema": {
               "type": "string",
               "minLength": 1,
@@ -15635,6 +15625,7 @@
           {
             "name": "unique_index",
             "in": "query",
+            "description": "Number of the task within its board, used with project_id",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -15711,7 +15702,7 @@
       },
       "post": {
         "operationId": "post_tasks_evidence",
-        "summary": "POST /api/mcp/tasks/evidence",
+        "summary": "Add task evidence",
         "description": "Read task context, hierarchy, and description history",
         "tags": [
           "tasks.context"
@@ -15801,7 +15792,7 @@
     "/api/mcp/tasks/follow": {
       "post": {
         "operationId": "post_tasks_follow",
-        "summary": "POST /api/mcp/tasks/follow",
+        "summary": "Follow task",
         "description": "Read and triage inbox notifications",
         "tags": [
           "inbox.manage"
@@ -15935,7 +15926,7 @@
     "/api/mcp/tasks/lease/claim": {
       "post": {
         "operationId": "post_tasks_lease_claim",
-        "summary": "POST /api/mcp/tasks/lease/claim",
+        "summary": "Claim task lease",
         "description": "Pull, lease, and coordinate the next task",
         "tags": [
           "tasks.queue"
@@ -16037,7 +16028,7 @@
     "/api/mcp/tasks/lease/heartbeat": {
       "post": {
         "operationId": "post_tasks_lease_heartbeat",
-        "summary": "POST /api/mcp/tasks/lease/heartbeat",
+        "summary": "Renew task lease",
         "description": "Pull, lease, and coordinate the next task",
         "tags": [
           "tasks.queue"
@@ -16130,7 +16121,7 @@
     "/api/mcp/tasks/lease/release": {
       "post": {
         "operationId": "post_tasks_lease_release",
-        "summary": "POST /api/mcp/tasks/lease/release",
+        "summary": "Release task lease",
         "description": "Pull, lease, and coordinate the next task",
         "tags": [
           "tasks.queue"
@@ -16224,7 +16215,7 @@
     "/api/mcp/tasks/mine": {
       "get": {
         "operationId": "get_tasks_mine",
-        "summary": "GET /api/mcp/tasks/mine",
+        "summary": "List my tasks",
         "description": "List, inspect, and filter tasks",
         "tags": [
           "tasks.read"
@@ -16233,6 +16224,7 @@
           {
             "name": "include_tasks",
             "in": "query",
+            "description": "Set to true to include tasks in the response",
             "schema": {
               "type": "string"
             }
@@ -16240,6 +16232,7 @@
           {
             "name": "limit",
             "in": "query",
+            "description": "Maximum number of items to return",
             "schema": {
               "type": "integer"
             }
@@ -16247,6 +16240,7 @@
           {
             "name": "overdue_only",
             "in": "query",
+            "description": "Set to true to return only overdue tasks",
             "schema": {
               "type": "string"
             }
@@ -16254,6 +16248,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -16348,7 +16343,7 @@
     "/api/mcp/tasks/move": {
       "post": {
         "operationId": "post_tasks_move",
-        "summary": "POST /api/mcp/tasks/move",
+        "summary": "Move task",
         "description": "Create, update, move, batch, or escalate tasks",
         "tags": [
           "tasks.mutate"
@@ -16480,7 +16475,7 @@
     "/api/mcp/tasks/next": {
       "get": {
         "operationId": "get_tasks_next",
-        "summary": "GET /api/mcp/tasks/next",
+        "summary": "List next tasks to work on",
         "description": "Pull, lease, and coordinate the next task",
         "tags": [
           "tasks.queue"
@@ -16489,6 +16484,7 @@
           {
             "name": "exclude_blocked",
             "in": "query",
+            "description": "Set to true to leave out blocked tasks",
             "schema": {
               "type": "boolean"
             }
@@ -16496,6 +16492,7 @@
           {
             "name": "labels",
             "in": "query",
+            "description": "Comma-separated labels to match",
             "schema": {
               "type": "string",
               "minLength": 1
@@ -16504,6 +16501,7 @@
           {
             "name": "limit",
             "in": "query",
+            "description": "Maximum number of items to return",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -16513,6 +16511,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -16522,6 +16521,7 @@
           {
             "name": "section",
             "in": "query",
+            "description": "Match tasks in this board section",
             "schema": {
               "type": "string",
               "minLength": 1
@@ -16599,7 +16599,7 @@
     "/api/mcp/tasks/related": {
       "get": {
         "operationId": "get_tasks_related",
-        "summary": "GET /api/mcp/tasks/related",
+        "summary": "Find related tasks",
         "description": "Search, retrieve, and find related tasks",
         "tags": [
           "tasks.discover"
@@ -16608,6 +16608,7 @@
           {
             "name": "limit",
             "in": "query",
+            "description": "Maximum number of items to return",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -16617,6 +16618,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -16626,6 +16628,7 @@
           {
             "name": "task_id",
             "in": "query",
+            "description": "ID of the task",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -16635,6 +16638,7 @@
           {
             "name": "ticket_number",
             "in": "query",
+            "description": "Ticket number such as DEMO-42",
             "schema": {
               "type": "string",
               "minLength": 1,
@@ -16645,6 +16649,7 @@
           {
             "name": "unique_index",
             "in": "query",
+            "description": "Number of the task within its board, used with project_id",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -16717,7 +16722,7 @@
       },
       "post": {
         "operationId": "post_tasks_related",
-        "summary": "POST /api/mcp/tasks/related",
+        "summary": "Find tasks related to text or a task",
         "description": "Search, retrieve, and find related tasks",
         "tags": [
           "tasks.discover"
@@ -16832,7 +16837,7 @@
     "/api/mcp/tasks/relations": {
       "get": {
         "operationId": "get_tasks_relations",
-        "summary": "GET /api/mcp/tasks/relations",
+        "summary": "List task relations",
         "description": "Link, unlink, and inspect task relations",
         "tags": [
           "tasks.relations"
@@ -16841,6 +16846,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -16850,6 +16856,7 @@
           {
             "name": "task_id",
             "in": "query",
+            "description": "ID of the task",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -16859,6 +16866,7 @@
           {
             "name": "ticket_number",
             "in": "query",
+            "description": "Ticket number such as DEMO-42",
             "schema": {
               "type": "string",
               "minLength": 1,
@@ -16869,6 +16877,7 @@
           {
             "name": "unique_index",
             "in": "query",
+            "description": "Number of the task within its board, used with project_id",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -16941,7 +16950,7 @@
       },
       "post": {
         "operationId": "post_tasks_relations",
-        "summary": "POST /api/mcp/tasks/relations",
+        "summary": "Create task relation",
         "description": "Link, unlink, and inspect task relations",
         "tags": [
           "tasks.relations"
@@ -17075,7 +17084,7 @@
       },
       "delete": {
         "operationId": "delete_tasks_relations",
-        "summary": "DELETE /api/mcp/tasks/relations",
+        "summary": "Delete task relation",
         "description": "Link, unlink, and inspect task relations",
         "tags": [
           "tasks.relations"
@@ -17085,7 +17094,52 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "source_task_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "source_ticket_number": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "source_unique_index": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "source_project_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "target_task_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "target_ticket_number": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "target_unique_index": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "target_project_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "project_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                }
               }
             }
           }
@@ -17154,7 +17208,7 @@
     "/api/mcp/tasks/search": {
       "get": {
         "operationId": "get_tasks_search",
-        "summary": "GET /api/mcp/tasks/search",
+        "summary": "Search tasks",
         "description": "Search, retrieve, and find related tasks",
         "tags": [
           "tasks.discover"
@@ -17163,6 +17217,7 @@
           {
             "name": "assigned_to",
             "in": "query",
+            "description": "Match tasks assigned to this user or agent",
             "schema": {
               "anyOf": [
                 {
@@ -17184,6 +17239,7 @@
           {
             "name": "board_id",
             "in": "query",
+            "description": "ID of the board to match",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -17310,6 +17366,7 @@
           {
             "name": "has_due_date",
             "in": "query",
+            "description": "Filter on due date: true for tasks with, false for tasks without",
             "schema": {
               "type": "boolean"
             }
@@ -17317,6 +17374,7 @@
           {
             "name": "limit",
             "in": "query",
+            "description": "Maximum number of items to return",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -17326,6 +17384,7 @@
           {
             "name": "priority",
             "in": "query",
+            "description": "Match tasks with this priority",
             "schema": {
               "anyOf": [
                 {
@@ -17357,6 +17416,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -17366,6 +17426,7 @@
           {
             "name": "q",
             "in": "query",
+            "description": "Text to search for",
             "schema": {
               "type": "string"
             }
@@ -17373,6 +17434,7 @@
           {
             "name": "query",
             "in": "query",
+            "description": "Text to search for",
             "schema": {
               "type": "string",
               "maxLength": 200
@@ -17381,6 +17443,7 @@
           {
             "name": "section",
             "in": "query",
+            "description": "Match tasks in this board section",
             "schema": {
               "type": "string",
               "minLength": 1
@@ -17389,6 +17452,7 @@
           {
             "name": "section_id",
             "in": "query",
+            "description": "ID of the board section to match",
             "schema": {
               "type": "string"
             }
@@ -17405,6 +17469,7 @@
           {
             "name": "status",
             "in": "query",
+            "description": "Match items with this status",
             "schema": {
               "type": "string",
               "enum": [
@@ -17504,7 +17569,7 @@
     "/api/mcp/tasks/session": {
       "get": {
         "operationId": "get_tasks_session",
-        "summary": "GET /api/mcp/tasks/session",
+        "summary": "List task sessions",
         "description": "Pull, lease, and coordinate the next task",
         "tags": [
           "tasks.queue"
@@ -17513,6 +17578,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -17522,6 +17588,7 @@
           {
             "name": "task_id",
             "in": "query",
+            "description": "ID of the task",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -17531,6 +17598,7 @@
           {
             "name": "ticket_number",
             "in": "query",
+            "description": "Ticket number such as DEMO-42",
             "schema": {
               "type": "string",
               "minLength": 1,
@@ -17608,7 +17676,7 @@
       },
       "post": {
         "operationId": "post_tasks_session",
-        "summary": "POST /api/mcp/tasks/session",
+        "summary": "Record task session",
         "description": "Pull, lease, and coordinate the next task",
         "tags": [
           "tasks.queue"
@@ -17696,7 +17764,7 @@
     "/api/mcp/tasks/share": {
       "get": {
         "operationId": "get_tasks_share",
-        "summary": "GET /api/mcp/tasks/share",
+        "summary": "Get task share settings",
         "description": "Create, update, move, batch, or escalate tasks",
         "tags": [
           "tasks.mutate"
@@ -17775,7 +17843,7 @@
       },
       "post": {
         "operationId": "post_tasks_share",
-        "summary": "POST /api/mcp/tasks/share",
+        "summary": "Change task share settings",
         "description": "Create, update, move, batch, or escalate tasks",
         "tags": [
           "tasks.mutate"
@@ -17865,7 +17933,7 @@
     "/api/mcp/tasks/tree": {
       "get": {
         "operationId": "get_tasks_tree",
-        "summary": "GET /api/mcp/tasks/tree",
+        "summary": "Get task tree",
         "description": "Read task context, hierarchy, and description history",
         "tags": [
           "tasks.context"
@@ -17965,7 +18033,7 @@
     "/api/mcp/tasks/update": {
       "post": {
         "operationId": "post_tasks_update",
-        "summary": "POST /api/mcp/tasks/update",
+        "summary": "Update task",
         "description": "Create, update, move, batch, or escalate tasks",
         "tags": [
           "tasks.mutate"
@@ -18087,6 +18155,11 @@
                     "type": "number"
                   }
                 }
+              },
+              "example": {
+                "task_id": 4201,
+                "title": "Publish January release notes",
+                "priority": 2
               }
             }
           }
@@ -18222,7 +18295,7 @@
     "/api/mcp/tasks/waiting-on": {
       "post": {
         "operationId": "post_tasks_waiting_on",
-        "summary": "POST /api/mcp/tasks/waiting-on",
+        "summary": "Set who a task is waiting on",
         "description": "Create, update, move, batch, or escalate tasks",
         "tags": [
           "tasks.mutate"
@@ -18367,7 +18440,7 @@
       ],
       "get": {
         "operationId": "get_tasks_taskId_agent_activity",
-        "summary": "GET /api/mcp/tasks/{taskId}/agent-activity",
+        "summary": "List task agent activity",
         "description": "List, inspect, and contact board agents",
         "tags": [
           "agents.observe"
@@ -18376,6 +18449,7 @@
           {
             "name": "agent_id",
             "in": "query",
+            "description": "ID of the agent to match",
             "schema": {
               "type": "string"
             }
@@ -18383,6 +18457,7 @@
           {
             "name": "limit",
             "in": "query",
+            "description": "Maximum number of items to return",
             "schema": {
               "type": "integer"
             }
@@ -18390,6 +18465,7 @@
           {
             "name": "offset",
             "in": "query",
+            "description": "Number of items to skip before the first result",
             "schema": {
               "type": "integer"
             }
@@ -18472,7 +18548,7 @@
       ],
       "post": {
         "operationId": "post_teams_teamId_boards",
-        "summary": "POST /api/mcp/teams/{teamId}/boards",
+        "summary": "Create team board",
         "description": "Create, archive, invite to, and configure boards",
         "tags": [
           "boards.manage"
@@ -18706,17 +18782,27 @@
     "/api/mcp/time/delete": {
       "post": {
         "operationId": "post_time_delete",
-        "summary": "POST /api/mcp/time/delete",
+        "summary": "Delete time entry",
         "description": "Start, stop, pause, resume, log, and report time",
         "tags": [
           "time.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "entry_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "entry_id"
+                ]
               }
             }
           }
@@ -18792,7 +18878,7 @@
     "/api/mcp/time/log": {
       "post": {
         "operationId": "post_time_log",
-        "summary": "POST /api/mcp/time/log",
+        "summary": "Log time entry",
         "description": "Start, stop, pause, resume, log, and report time",
         "tags": [
           "time.manage"
@@ -18914,7 +19000,7 @@
     "/api/mcp/time/pause": {
       "post": {
         "operationId": "post_time_pause",
-        "summary": "POST /api/mcp/time/pause",
+        "summary": "Pause time entry",
         "description": "Start, stop, pause, resume, log, and report time",
         "tags": [
           "time.manage"
@@ -19005,7 +19091,7 @@
     "/api/mcp/time/report": {
       "get": {
         "operationId": "get_time_report",
-        "summary": "GET /api/mcp/time/report",
+        "summary": "Get time report",
         "description": "Start, stop, pause, resume, log, and report time",
         "tags": [
           "time.manage"
@@ -19014,6 +19100,7 @@
           {
             "name": "board",
             "in": "query",
+            "description": "ID of the board to report on",
             "schema": {
               "type": "string"
             }
@@ -19021,6 +19108,7 @@
           {
             "name": "from",
             "in": "query",
+            "description": "Start of the date range, inclusive",
             "schema": {
               "type": "string"
             }
@@ -19028,6 +19116,7 @@
           {
             "name": "running",
             "in": "query",
+            "description": "Set to true to return only running timers",
             "schema": {
               "type": "string"
             }
@@ -19035,6 +19124,7 @@
           {
             "name": "task",
             "in": "query",
+            "description": "Task ID or ticket number to report on",
             "schema": {
               "type": "string"
             }
@@ -19042,6 +19132,7 @@
           {
             "name": "team",
             "in": "query",
+            "description": "ID of the team to report on",
             "schema": {
               "type": "string"
             }
@@ -19049,6 +19140,7 @@
           {
             "name": "to",
             "in": "query",
+            "description": "End of the date range, inclusive",
             "schema": {
               "type": "string"
             }
@@ -19056,6 +19148,7 @@
           {
             "name": "user",
             "in": "query",
+            "description": "User ID to report on, or me",
             "schema": {
               "type": "string"
             }
@@ -19234,7 +19327,7 @@
     "/api/mcp/time/resume": {
       "post": {
         "operationId": "post_time_resume",
-        "summary": "POST /api/mcp/time/resume",
+        "summary": "Resume time entry",
         "description": "Start, stop, pause, resume, log, and report time",
         "tags": [
           "time.manage"
@@ -19325,7 +19418,7 @@
     "/api/mcp/time/running": {
       "get": {
         "operationId": "get_time_running",
-        "summary": "GET /api/mcp/time/running",
+        "summary": "List running timers",
         "description": "Start, stop, pause, resume, log, and report time",
         "tags": [
           "time.manage"
@@ -19457,7 +19550,7 @@
     "/api/mcp/time/start": {
       "post": {
         "operationId": "post_time_start",
-        "summary": "POST /api/mcp/time/start",
+        "summary": "Start time entry",
         "description": "Start, stop, pause, resume, log, and report time",
         "tags": [
           "time.manage"
@@ -19556,7 +19649,7 @@
     "/api/mcp/time/status": {
       "post": {
         "operationId": "post_time_status",
-        "summary": "POST /api/mcp/time/status",
+        "summary": "Get timer status",
         "description": "Start, stop, pause, resume, log, and report time",
         "tags": [
           "time.manage"
@@ -19738,7 +19831,7 @@
     "/api/mcp/time/stop": {
       "post": {
         "operationId": "post_time_stop",
-        "summary": "POST /api/mcp/time/stop",
+        "summary": "Stop time entry",
         "description": "Start, stop, pause, resume, log, and report time",
         "tags": [
           "time.manage"
@@ -19836,17 +19929,43 @@
     "/api/mcp/time/update": {
       "post": {
         "operationId": "post_time_update",
-        "summary": "POST /api/mcp/time/update",
+        "summary": "Update time entry",
         "description": "Start, stop, pause, resume, log, and report time",
         "tags": [
           "time.manage"
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "entry_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "minutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1440
+                  },
+                  "date": {
+                    "type": "string",
+                    "format": "date",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                  },
+                  "note": {
+                    "type": "string"
+                  },
+                  "timezone_offset_minutes": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "entry_id"
+                ]
               }
             }
           }
@@ -19915,7 +20034,7 @@
     "/api/mcp/token": {
       "get": {
         "operationId": "get_token",
-        "summary": "GET /api/mcp/token",
+        "summary": "Get token status",
         "description": "Create, refresh, inspect, or clear a CLI/API session",
         "tags": [
           "auth.session"
@@ -19990,21 +20109,11 @@
       },
       "post": {
         "operationId": "post_token",
-        "summary": "POST /api/mcp/token",
+        "summary": "Create token",
         "description": "Create, refresh, inspect, or clear a CLI/API session",
         "tags": [
           "auth.session"
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful response",
@@ -20075,7 +20184,7 @@
       },
       "delete": {
         "operationId": "delete_token",
-        "summary": "DELETE /api/mcp/token",
+        "summary": "Revoke token",
         "description": "Create, refresh, inspect, or clear a CLI/API session",
         "tags": [
           "auth.session"
@@ -20132,21 +20241,11 @@
     "/api/mcp/token/refresh": {
       "post": {
         "operationId": "post_token_refresh",
-        "summary": "POST /api/mcp/token/refresh",
+        "summary": "Refresh token",
         "description": "Create, refresh, inspect, or clear a CLI/API session",
         "tags": [
           "auth.session"
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful response",
@@ -20216,7 +20315,7 @@
     "/api/mcp/user/context": {
       "get": {
         "operationId": "get_user_context",
-        "summary": "GET /api/mcp/user/context",
+        "summary": "Get user context",
         "description": "Discover identity and accessible workspace context",
         "tags": [
           "identity.context"
@@ -20364,7 +20463,7 @@
     "/api/mcp/user/profile": {
       "patch": {
         "operationId": "patch_user_profile",
-        "summary": "PATCH /api/mcp/user/profile",
+        "summary": "Update user profile",
         "description": "Update the human profile",
         "tags": [
           "identity.profile"
@@ -20479,7 +20578,7 @@
     "/api/mcp/view": {
       "get": {
         "operationId": "get_view",
-        "summary": "GET /api/mcp/view",
+        "summary": "List views",
         "description": "Create, read, update, delete, and switch saved views",
         "tags": [
           "views.manage"
@@ -20488,6 +20587,7 @@
           {
             "name": "include_settings",
             "in": "query",
+            "description": "Set to true to include settings in the response",
             "schema": {
               "type": "string"
             }
@@ -20495,6 +20595,7 @@
           {
             "name": "limit",
             "in": "query",
+            "description": "Maximum number of items to return",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -20504,6 +20605,7 @@
           {
             "name": "offset",
             "in": "query",
+            "description": "Number of items to skip before the first result",
             "schema": {
               "type": "integer",
               "minimum": 0,
@@ -20513,6 +20615,7 @@
           {
             "name": "projectId",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "string",
               "pattern": "^\\d+$"
@@ -20521,6 +20624,7 @@
           {
             "name": "sort_by",
             "in": "query",
+            "description": "Field used to order the results",
             "schema": {
               "type": "string",
               "enum": [
@@ -20533,6 +20637,7 @@
           {
             "name": "sort_order",
             "in": "query",
+            "description": "Sort direction",
             "schema": {
               "type": "string",
               "enum": [
@@ -20544,6 +20649,7 @@
           {
             "name": "visibility",
             "in": "query",
+            "description": "Match items with this visibility",
             "schema": {
               "type": "string",
               "enum": [
@@ -20630,7 +20736,7 @@
       },
       "post": {
         "operationId": "post_view",
-        "summary": "POST /api/mcp/view",
+        "summary": "Create view",
         "description": "Create, read, update, delete, and switch saved views",
         "tags": [
           "views.manage"
@@ -20888,7 +20994,7 @@
       ],
       "get": {
         "operationId": "get_view_viewId",
-        "summary": "GET /api/mcp/view/{viewId}",
+        "summary": "Get view",
         "description": "Create, read, update, delete, and switch saved views",
         "tags": [
           "views.manage"
@@ -20955,7 +21061,7 @@
       },
       "patch": {
         "operationId": "patch_view_viewId",
-        "summary": "PATCH /api/mcp/view/{viewId}",
+        "summary": "Update view",
         "description": "Create, read, update, delete, and switch saved views",
         "tags": [
           "views.manage"
@@ -21178,7 +21284,7 @@
       },
       "delete": {
         "operationId": "delete_view_viewId",
-        "summary": "DELETE /api/mcp/view/{viewId}",
+        "summary": "Delete view",
         "description": "Create, read, update, delete, and switch saved views",
         "tags": [
           "views.manage"
@@ -21257,21 +21363,11 @@
       ],
       "post": {
         "operationId": "post_view_viewId_apply",
-        "summary": "POST /api/mcp/view/{viewId}/apply",
+        "summary": "Apply view",
         "description": "Create, read, update, delete, and switch saved views",
         "tags": [
           "views.manage"
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful response",
@@ -21347,7 +21443,7 @@
     "/api/mcp/webhooks": {
       "get": {
         "operationId": "get_webhooks",
-        "summary": "GET /api/mcp/webhooks",
+        "summary": "List webhooks",
         "description": "Create, inspect, test, and delete webhooks",
         "tags": [
           "webhooks.manage"
@@ -21356,6 +21452,7 @@
           {
             "name": "agent_id",
             "in": "query",
+            "description": "ID of the agent to match",
             "schema": {
               "type": "string"
             }
@@ -21363,6 +21460,7 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "ID of the board",
             "schema": {
               "type": "integer",
               "exclusiveMinimum": 0,
@@ -21451,7 +21549,7 @@
       },
       "post": {
         "operationId": "post_webhooks",
-        "summary": "POST /api/mcp/webhooks",
+        "summary": "Create webhook",
         "description": "Create, inspect, test, and delete webhooks",
         "tags": [
           "webhooks.manage"
@@ -21679,7 +21777,7 @@
       },
       "delete": {
         "operationId": "delete_webhooks",
-        "summary": "DELETE /api/mcp/webhooks",
+        "summary": "Delete webhook",
         "description": "Create, inspect, test, and delete webhooks",
         "tags": [
           "webhooks.manage"
@@ -21688,6 +21786,7 @@
           {
             "name": "agent_id",
             "in": "query",
+            "description": "ID of the agent to match",
             "schema": {
               "type": "string"
             }
@@ -21695,6 +21794,7 @@
           {
             "name": "id",
             "in": "query",
+            "description": "ID of the item to act on",
             "schema": {
               "type": "string",
               "minLength": 1
@@ -21776,21 +21876,11 @@
       ],
       "post": {
         "operationId": "post_webhooks_id_test",
-        "summary": "POST /api/mcp/webhooks/{id}/test",
+        "summary": "Test webhook",
         "description": "Create, inspect, test, and delete webhooks",
         "tags": [
           "webhooks.manage"
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful response",
@@ -21957,7 +22047,18 @@
           "title",
           "status",
           "detail"
-        ]
+        ],
+        "example": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "Unknown query parameter \"zzbogus\".",
+          "instance": "/api/mcp/projects",
+          "success": false,
+          "error": "Unknown query parameter \"zzbogus\".",
+          "code": "unknown_query_parameter",
+          "field": "zzbogus"
+        }
       },
       "AgentInvocation": {
         "type": "object",
@@ -22454,6 +22555,13 @@
               "null"
             ]
           }
+        },
+        "example": {
+          "id": 501,
+          "text": "<p>Ready for review.</p>",
+          "type": "Comment",
+          "creatorId": 7,
+          "createdAt": "2026-01-15T09:30:00.000Z"
         }
       },
       "CustomFieldSummary": {
@@ -23081,6 +23189,17 @@
             "type": "string",
             "format": "date-time"
           }
+        },
+        "example": {
+          "id": 101,
+          "title": "Demo board",
+          "name": "Demo board",
+          "uniqueIdentifier": "DEMO",
+          "ownerId": 7,
+          "memberCount": 3,
+          "taskCount": 42,
+          "status": "Normal",
+          "createdAt": "2026-01-15T09:30:00.000Z"
         }
       },
       "ReportSummary": {
@@ -23746,6 +23865,17 @@
           "url": {
             "type": "string"
           }
+        },
+        "example": {
+          "id": 4201,
+          "ticketNumber": "DEMO-42",
+          "uniqueIndex": 42,
+          "title": "Publish release notes",
+          "section": "In progress",
+          "projectId": 101,
+          "status": "Normal",
+          "priority": "High",
+          "createdAt": "2026-01-15T09:30:00.000Z"
         }
       },
       "TaskTreeNode": {
