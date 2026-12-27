@@ -66,7 +66,9 @@ def check(run, base, home):
                            (("--json", "task", "list", "--project"), "missing value for --project"),
                            (("--json", "task", "waiting-on", "HTPR-1"), "--user"),
                            (("--json", "--human", "version"), "--json and --human cannot be used together"),
-                           (("status", "--human", "--json"), "--json and --human cannot be used together")):
+                           (("status", "--human", "--json"), "--json and --human cannot be used together"),
+                           (("--help", "--json", "--human"), "--json and --human cannot be used together"),
+                           (("task", "list", "--help", "--json", "--human"), "--json and --human cannot be used together")):
         failure = envelope(run(*words), 2, "usage")
         assert message in failure["error"], failure
     offline = ("--api-url", "http://127.0.0.1:1", "raw", "GET", "/mcp/x")
