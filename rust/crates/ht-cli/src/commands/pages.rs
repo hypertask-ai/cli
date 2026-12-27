@@ -1,14 +1,53 @@
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
+use ht_core::http::serde::Serialize;
 use ht_core::{Api, CliError, Query};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use super::resolve::is_numeric;
-use super::task::{insert_text, positive_id};
+use super::task::positive_id;
 use super::{idempotency, missing, read_file, usage};
 
 const CONTENT_LIMIT: usize = 10 * 1024 * 1024;
+
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+struct CreatePageRequest<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ticket_number: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<&'a str>,
+    content: String,
+    content_type: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent_page_id: Option<i64>,
+}
+
+/// A change to one saved page: update, archive or restore.
+#[derive(Default, Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+struct PageRequest<'a> {
+    id: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content_type: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mode: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    if_version: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version_id: Option<i64>,
+}
 
 #[derive(Subcommand, Debug)]
 pub enum PagesCommand {
@@ -174,16 +213,16 @@ pub fn run(api: &dyn Api, command: &PagesCommand) -> Result<Value, CliError> {
         PagesCommand::Append(args) => update(api, &args.page, &args.edit, "append"),
         PagesCommand::Update(args) => update(api, &args.page, &args.edit, args.mode.as_deref().unwrap_or("replace")),
         PagesCommand::List(args) => list(api, args),
-        PagesCommand::Archive(args) => api.post("/mcp/pages/archive", Some(&page_body(&args.id)?.into())),
+        PagesCommand::Archive(args) => api.post("/mcp/pages/archive", Some(&ht_api::body(&page_request(&args.id)?)?)),
         PagesCommand::History(args) => {
             let mut path = Query::new("/mcp/pages/versions");
             path.add("id", &args.id);
             api.get(path.as_str())
         }
         PagesCommand::Restore(args) => {
-            let mut body = page_body(&args.page.id)?;
-            body.insert("version_id".into(), positive_id(&args.version, "version")?.into());
-            api.post("/mcp/pages/restore", Some(&body.into()))
+            let mut request = page_request(&args.page.id)?;
+            request.version_id = Some(positive_id(&args.version, "version")?);
+            api.post("/mcp/pages/restore", Some(&ht_api::body(&request)?))
         }
         PagesCommand::Search(args) => {
             let mut path = Query::new("/mcp/pages/search");
@@ -193,47 +232,39 @@ pub fn run(api: &dyn Api, command: &PagesCommand) -> Result<Value, CliError> {
     }
 }
 
-fn page_body(id: &str) -> Result<Map<String, Value>, CliError> {
-    let mut body = Map::new();
+fn page_request(id: &str) -> Result<PageRequest<'_>, CliError> {
     let id = if is_numeric(id) { Value::from(positive_id(id, "id")?) } else { Value::from(id) };
-    body.insert("id".into(), id);
-    Ok(body)
+    Ok(PageRequest { id, ..PageRequest::default() })
 }
 
 fn create_body(args: &PageCreate) -> Result<Value, CliError> {
-    let mut body = Map::new();
-    if is_numeric(&args.task) {
-        body.insert("task_id".into(), positive_id(&args.task, "task")?.into());
-    } else {
-        body.insert("ticket_number".into(), args.task.clone().into());
-    }
-    if let Some(project) = &args.project {
-        body.insert("project_id".into(), positive_id(project, "project")?.into());
-    }
-    insert_text(&mut body, "title", args.title.as_deref());
-    body.insert("content".into(), args.content.text()?.into());
-    body.insert("content_type".into(), args.content.kind().into());
-    if let Some(parent) = &args.parent {
-        body.insert("parent_page_id".into(), positive_id(parent, "parent")?.into());
-    }
-    Ok(body.into())
+    let numeric = is_numeric(&args.task);
+    ht_api::body(&CreatePageRequest {
+        task_id: numeric.then(|| positive_id(&args.task, "task")).transpose()?,
+        ticket_number: (!numeric).then_some(args.task.as_str()),
+        project_id: args.project.as_deref().map(|id| positive_id(id, "project")).transpose()?,
+        title: args.title.as_deref(),
+        content: args.content.text()?,
+        content_type: args.content.kind(),
+        parent_page_id: args.parent.as_deref().map(|id| positive_id(id, "parent")).transpose()?,
+    })
 }
 
 fn update(api: &dyn Api, page: &PageId, edit: &PageEdit, mode: &str) -> Result<Value, CliError> {
-    let mut body = page_body(&page.id)?;
-    insert_text(&mut body, "title", edit.title.as_deref());
+    let mut request = page_request(&page.id)?;
+    request.title = edit.title.as_deref();
     if edit.content.given() {
-        body.insert("content".into(), edit.content.text()?.into());
+        request.content = Some(edit.content.text()?);
         if edit.content.names_kind() {
-            body.insert("content_type".into(), edit.content.kind().into());
+            request.content_type = Some(edit.content.kind());
         }
-        body.insert("mode".into(), mode.into());
+        request.mode = Some(mode);
     }
     if let Some(version) = &edit.if_version {
-        body.insert("if_version".into(), positive_id(version, "if-version")?.into());
+        request.if_version = Some(positive_id(version, "if-version")?);
     }
-    insert_text(&mut body, "note", edit.note.as_deref());
-    api.post("/mcp/pages/update", Some(&body.into()))
+    request.note = edit.note.as_deref();
+    api.post("/mcp/pages/update", Some(&ht_api::body(&request)?))
 }
 
 fn list(api: &dyn Api, args: &PageList) -> Result<Value, CliError> {
@@ -318,6 +349,13 @@ mod tests {
         assert_eq!(sent(&["archive", "slug"]), posted("/mcp/pages/archive", json!({"id": "slug"})));
         let restore = sent(&["restore", "265", "--version", "3"]);
         assert_eq!(restore, posted("/mcp/pages/restore", json!({"id": 265, "version_id": 3})));
+    }
+
+    #[test]
+    fn page_requests_leave_out_absent_fields() {
+        assert_eq!(ht_api::body(&super::page_request("7").unwrap()).unwrap().to_string(), r#"{"id":7}"#);
+        let least = sent(&["create", "--task", "42", "--content", "x"]).2.unwrap().to_string();
+        assert_eq!(least, r#"{"task_id":42,"content":"x","content_type":"markdown"}"#);
     }
 
     #[test]

@@ -8,10 +8,11 @@ use ht_api::comments::{
 use ht_api::generated::ImproveTextRequest;
 use ht_api::tasks::ContentType;
 use ht_core::http::decode;
-use ht_core::ids::CommentId;
+use ht_core::http::serde::Serialize;
+use ht_core::ids::{CommentId, TaskId};
 use ht_core::query::encode;
 use ht_core::{Api, CliError};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use super::attachments;
 use super::idempotency::KeyArg;
@@ -29,6 +30,28 @@ const CHECK_IMPROVED: &str = concat!(
     "--improve writes new text on each run, so an idempotency key cannot stop a duplicate."
 );
 const NOT_UPLOADED: &str = "Attachments were not uploaded because no comment was created. Use --kind question|qa|done to post with attachments.";
+
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+struct ReactionRequest<'a> {
+    emoji: &'a str,
+    active: bool,
+}
+
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde", rename_all = "camelCase")]
+struct OpenRunRequest<'a> {
+    task_id: TaskId,
+    source: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+struct RunActivityRequest<'a> {
+    #[serde(rename = "type")]
+    kind: &'a str,
+    text: &'a str,
+}
 
 #[derive(Subcommand, Debug)]
 pub enum CommentCommand {
@@ -211,7 +234,7 @@ fn with_has_more<R>(mut reply: Reply<CommentListResponse<R>>) -> Value {
 
 fn react(api: &dyn Api, args: &ReactArgs, active: bool) -> Result<Value, CliError> {
     let path = format!("{}/reactions", comment_path(&args.id)?);
-    api.post(&path, Some(&json!({"emoji": args.emoji, "active": active})))
+    api.post(&path, Some(&ht_api::body(&ReactionRequest { emoji: &args.emoji, active })?))
 }
 
 fn text_of(args: &AddArgs) -> Result<String, CliError> {
@@ -302,16 +325,14 @@ fn log(api: &dyn Api, args: &AddArgs, json: bool) -> Result<String, CliError> {
     let reference = identifier(args.ticket.as_deref(), args.task.as_deref())?;
     let mut ticket = Ticket::new(api, reference, args.project.as_deref())?;
     ticket.check_write()?;
-    let task = ticket.task()?.id;
-    let opened = api.post("/mcp/agents/runs", Some(&json!({"taskId": task, "source": "runtime"})))?;
+    let open = OpenRunRequest { task_id: ticket.task()?.id, source: "runtime" };
+    let opened = api.post("/mcp/agents/runs", Some(&ht_api::body(&open)?))?;
     let Some(run) = opened.pointer("/run/id").and_then(Value::as_str).filter(|id| !id.is_empty()) else {
         return Err(invalid("the agent run has no id"));
     };
     let path = format!("/mcp/agents/runs/{}/activities", encode(run));
-    let mut body = Map::new();
-    body.insert("type".into(), "thought".into());
-    body.insert("text".into(), text.into());
-    let reply = key.post(api, &path, &body.into()).map_err(|error| error.with_retry_step(&key.retry_step()))?;
+    let body = ht_api::body(&RunActivityRequest { kind: "thought", text: &text })?;
+    let reply = key.post(api, &path, &body).map_err(|error| error.with_retry_step(&key.retry_step()))?;
     Ok(if json { render(&reply) } else { LOGGED.to_owned() })
 }
 
@@ -482,6 +503,16 @@ mod tests {
             vec![("DELETE".to_owned(), "/mcp/comments/119".to_owned(), None)]
         );
         assert!(Cli::try_parse_from(["hypertask", "comment", "react", "216402"]).is_err());
+    }
+
+    #[test]
+    fn requests_serialize_to_the_exact_wire_json() {
+        let reaction = super::ReactionRequest { emoji: "👍", active: false };
+        assert_eq!(ht_api::body(&reaction).unwrap().to_string(), r#"{"emoji":"👍","active":false}"#);
+        let run = super::OpenRunRequest { task_id: super::TaskId::parse("7").unwrap(), source: "runtime" };
+        assert_eq!(ht_api::body(&run).unwrap().to_string(), r#"{"taskId":7,"source":"runtime"}"#);
+        let note = super::RunActivityRequest { kind: "thought", text: "Hi" };
+        assert_eq!(ht_api::body(&note).unwrap().to_string(), r#"{"type":"thought","text":"Hi"}"#);
     }
 
     #[test]

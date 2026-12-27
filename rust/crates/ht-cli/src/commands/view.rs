@@ -1,10 +1,37 @@
 //! `view`: list, read, create, update, delete and switch saved board views.
 use clap::{Args, Subcommand};
+use ht_core::http::serde::Serialize;
 use ht_core::query::encode;
 use ht_core::{Api, CliError, Query};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use super::{idempotency, option_list, positive};
+
+/// An empty list clears that filter, so only an absent one is left out.
+#[derive(Default, PartialEq, Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+struct ViewFilters<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    label_names: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    assignee_ids: Option<Vec<String>>,
+    #[serde(rename = "match", skip_serializing_if = "Option::is_none")]
+    match_mode: Option<&'a str>,
+}
+
+/// The server reads `filters` on create and top-level filters on update.
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+struct ViewRequest<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project_id: Option<u64>,
+    #[serde(flatten)]
+    settings: &'a ViewSettings,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    filters: Option<ViewFilters<'a>>,
+    #[serde(flatten)]
+    flat_filters: Option<ViewFilters<'a>>,
+}
 
 #[derive(Subcommand, Debug)]
 pub enum ViewCommand {
@@ -41,27 +68,36 @@ pub enum ViewCommand {
 }
 
 /// Settings shared by `view create` and `view update`.
-#[derive(Args, Debug)]
+#[derive(Args, Debug, Serialize)]
+#[serde(crate = "ht_core::http::serde")]
 pub struct ViewSettings {
     #[arg(long, allow_hyphen_values = true, value_name = "text", help = "View title")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     title: Option<String>,
     #[arg(long, value_name = "value", help = "Visibility: Public or Private")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     visibility: Option<String>,
     #[arg(long, allow_hyphen_values = true, value_name = "name", help = "Filter by label name (repeatable)")]
+    #[serde(skip)]
     label: Vec<String>,
     #[arg(long, value_name = "userId", help = "Filter by assignee: numeric user ID or agent UUID (repeatable)")]
+    #[serde(skip)]
     assignee: Vec<String>,
     #[arg(long = "match", value_name = "mode", help = "Filter matching: ALL or ANY")]
+    #[serde(skip)]
     match_mode: Option<String>,
     #[arg(long, value_name = "mode", help = "Sort mode: Manual, Priority, DueDate, Size, CreatedAt, or UpdatedAt")]
+    #[serde(rename = "sorting_mode", skip_serializing_if = "Option::is_none")]
     sort_mode: Option<String>,
     #[arg(long, value_name = "order", help = "Sort order: Ascending or Descending")]
+    #[serde(rename = "sorting_order", skip_serializing_if = "Option::is_none")]
     sort_order: Option<String>,
     #[arg(
         long,
         value_name = "mode",
         help = "Subtasks: None=hidden; Parent=parents + count; Flattened=rows; Card=on parent cards; Flattened_Card=rows + cards"
     )]
+    #[serde(rename = "subtask_setting", skip_serializing_if = "Option::is_none")]
     subtasks: Option<String>,
     #[arg(
         long,
@@ -69,8 +105,10 @@ pub struct ViewSettings {
         value_parser = ["Show", "Hidden"],
         help = "Show keeps empty columns visible. Hidden hides columns that have no tickets."
     )]
+    #[serde(rename = "board_empty_sections", skip_serializing_if = "Option::is_none")]
     empty_columns: Option<String>,
     #[arg(long, help = "Set this view as the board default")]
+    #[serde(rename = "set_as_default", skip_serializing_if = "std::ops::Not::not")]
     default: bool,
 }
 
@@ -108,7 +146,7 @@ pub fn run(api: &dyn Api, command: &ViewCommand) -> Result<Value, CliError> {
         ViewCommand::Delete { id } => api.delete(&view_path(id)),
         ViewCommand::Switch { id } => api.post(&format!("{}/apply", view_path(id)), None),
         ViewCommand::Create(args) => idempotency::create(api, "/mcp/view", &create_body(args)?),
-        ViewCommand::Update(args) => api.patch(&view_path(&args.id), &update_body(args)),
+        ViewCommand::Update(args) => api.patch(&view_path(&args.id), &update_body(args)?),
     }
 }
 
@@ -116,67 +154,28 @@ fn view_path(id: &str) -> String {
     format!("/mcp/view/{}", encode(id))
 }
 
-/// On create, label, assignee and match filters nest under `filters`.
 fn create_body(args: &ViewCreateArgs) -> Result<Value, CliError> {
-    let settings = &args.settings;
-    let mut body = Map::new();
-    if let Some(project) = &args.project {
-        body.insert("project_id".into(), positive(project, "project")?.into());
-    }
-    settings.add_identity(&mut body);
-    let mut filters = Map::new();
-    settings.add_filters(&mut filters, false, false);
-    if !filters.is_empty() {
-        body.insert("filters".into(), filters.into());
-    }
-    settings.add_display(&mut body);
-    Ok(body.into())
+    let project_id = args.project.as_deref().map(|id| positive(id, "project")).transpose()?;
+    let filters = Some(args.settings.filters(false, false)).filter(|filters| *filters != ViewFilters::default());
+    ht_api::body(&ViewRequest { project_id, settings: &args.settings, filters, flat_filters: None })
 }
 
-/// On update, the filters sit at the top level, and `--clear-labels` or `--clear-assignees` send an empty list.
-fn update_body(args: &ViewUpdateArgs) -> Value {
-    let settings = &args.settings;
-    let mut body = Map::new();
-    settings.add_identity(&mut body);
-    settings.add_filters(&mut body, args.clear_labels, args.clear_assignees);
-    settings.add_display(&mut body);
-    body.into()
+fn update_body(args: &ViewUpdateArgs) -> Result<Value, CliError> {
+    let flat_filters = Some(args.settings.filters(args.clear_labels, args.clear_assignees));
+    ht_api::body(&ViewRequest { project_id: None, settings: &args.settings, filters: None, flat_filters })
 }
 
 impl ViewSettings {
-    fn add_identity(&self, body: &mut Map<String, Value>) {
-        insert(body, "title", self.title.as_deref());
-        insert(body, "visibility", self.visibility.as_deref());
-    }
-
     /// A list goes out whenever its flag was given, even if every value was blank.
-    fn add_filters(&self, body: &mut Map<String, Value>, clear_labels: bool, clear_assignees: bool) {
-        for (key, values, clear) in
-            [("label_names", &self.label, clear_labels), ("assignee_ids", &self.assignee, clear_assignees)]
-        {
-            if clear {
-                body.insert(key.into(), Value::Array(Vec::new()));
-            } else if !values.is_empty() {
-                body.insert(key.into(), option_list(values).into());
-            }
+    fn filters(&self, clear_labels: bool, clear_assignees: bool) -> ViewFilters<'_> {
+        let list = |values: &[String], clear: bool| {
+            if clear { Some(Vec::new()) } else { (!values.is_empty()).then(|| option_list(values)) }
+        };
+        ViewFilters {
+            label_names: list(&self.label, clear_labels),
+            assignee_ids: list(&self.assignee, clear_assignees),
+            match_mode: self.match_mode.as_deref(),
         }
-        insert(body, "match", self.match_mode.as_deref());
-    }
-
-    fn add_display(&self, body: &mut Map<String, Value>) {
-        insert(body, "sorting_mode", self.sort_mode.as_deref());
-        insert(body, "sorting_order", self.sort_order.as_deref());
-        insert(body, "subtask_setting", self.subtasks.as_deref());
-        insert(body, "board_empty_sections", self.empty_columns.as_deref());
-        if self.default {
-            body.insert("set_as_default".into(), true.into());
-        }
-    }
-}
-
-fn insert(body: &mut Map<String, Value>, key: &str, value: Option<&str>) {
-    if let Some(value) = value {
-        body.insert(key.into(), value.into());
     }
 }
 
@@ -237,5 +236,14 @@ mod tests {
         let body = json!({"label_names": [], "assignee_ids": [], "sorting_order": "Descending"});
         assert_eq!(update, ("PATCH".into(), "/mcp/view/77".into(), Some(body)));
         assert!(Cli::try_parse_from(["hypertask", "view", "update", "77", "--empty-columns", "Maybe"]).is_err());
+    }
+
+    #[test]
+    fn every_setting_has_its_wire_name() {
+        let flags = "update 7 --title T --visibility Public --match ALL --sort-mode Size --sort-order Ascending --subtasks Card --empty-columns Show --default";
+        let want = json!({"title": "T", "visibility": "Public", "match": "ALL", "sorting_mode": "Size", "sorting_order": "Ascending", "subtask_setting": "Card", "board_empty_sections": "Show", "set_as_default": true});
+        assert_eq!(request(&flags.split(' ').collect::<Vec<_>>()).2, Some(want));
+        assert_eq!(request(&["create", "--label", ","]).2, Some(json!({"filters": {"label_names": []}})));
+        assert_eq!(request(&["update", "7"]).2, Some(json!({})));
     }
 }
