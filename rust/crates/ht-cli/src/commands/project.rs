@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 use ht_api::generated::{ListProjectsQuery, UpdateInstructionsRequest, UpdateProjectRequest};
+use ht_core::http::serde::Serialize;
+use ht_core::ids::BoardId;
 use ht_core::query::encode;
 use ht_core::{Api, CliError};
 use serde_json::{Map, Value, json};
@@ -11,6 +13,47 @@ use super::labels::{self, LabelCreateArgs, LabelListArgs};
 use super::{BoardArg, ListArgs, board, idempotency, missing, option_list, read_stdin, usage};
 
 const DEFAULT_SECTIONS: [&str; 3] = ["To Do", "In Progress", "Done"];
+
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde", rename_all = "camelCase")]
+struct InviteRequest {
+    project_id: BoardId,
+    user_to_add: Value,
+}
+
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+enum BoardStatus {
+    Normal,
+    Archive,
+    Deleted,
+}
+
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+struct ArchiveRequest {
+    project_id: BoardId,
+    status: BoardStatus,
+}
+
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde", rename_all = "camelCase")]
+struct GithubRequest<'a> {
+    repository_ids: Vec<&'a str>,
+    version: &'a str,
+}
+
+/// The server replaces the complete playbook, so an empty request clears it.
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+struct PlaybookRequest {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    definition_of_done: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    working_rules: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notes: Option<String>,
+}
 
 #[derive(Subcommand, Debug)]
 pub enum ProjectCommand {
@@ -186,13 +229,14 @@ pub fn run(api: &dyn Api, command: ProjectCommand) -> Result<Value, CliError> {
         ProjectCommand::Labels(args) => labels::list(api, &args),
         ProjectCommand::Label { action: LabelAction::Create(args) } => labels::create(api, &args),
         ProjectCommand::Archive { id, restore } => {
-            api.post("/mcp/projects/archive", Some(&archive_body(&id, if restore { "Normal" } else { "Archive" })?))
+            let status = if restore { BoardStatus::Normal } else { BoardStatus::Archive };
+            api.post("/mcp/projects/archive", Some(&archive_body(&id, status)?))
         }
         ProjectCommand::Delete { id, yes } => {
             if !yes {
                 return Err(usage("deleting a board needs --yes to confirm"));
             }
-            api.post("/mcp/projects/archive", Some(&archive_body(&id, "Deleted")?))
+            api.post("/mcp/projects/archive", Some(&archive_body(&id, BoardStatus::Deleted)?))
         }
         ProjectCommand::CreateBoard(args) => {
             let (path, body) = create_board_request(&args)?;
@@ -274,29 +318,24 @@ fn playbook_body(args: &PlaybookArgs) -> Result<Option<Value>, CliError> {
     if !args.clear && !sets {
         return Ok(None);
     }
-    let mut body = Map::new();
-    if !args.done.is_empty() {
-        body.insert("definition_of_done".into(), args.done.clone().into());
-    }
-    if let Some(rules) = &args.working_rules {
-        body.insert("working_rules".into(), rules.clone().into());
-    }
-    if let Some(notes) = &args.notes {
-        body.insert("notes".into(), notes.clone().into());
-    }
-    Ok(Some(body.into()))
+    let request = PlaybookRequest {
+        definition_of_done: args.done.clone(),
+        working_rules: args.working_rules.clone(),
+        notes: args.notes.clone(),
+    };
+    ht_api::body(&request).map(Some)
 }
 
 /// A numeric `--user` is a user id; anything else (email, agent UUID) is sent as text.
 fn invite_request(id: &str, user: Option<&str>) -> Result<(String, Value), CliError> {
-    let project = board(id)?.get().get();
+    let project_id = board(id)?;
     let user = user.ok_or_else(|| missing("--user <id|email|agent-uuid>"))?;
-    let user: Value = user.parse::<i64>().map_or_else(|_| user.into(), Value::from);
-    Ok((format!("/mcp/projects/{project}/members"), json!({"projectId": project, "userToAdd": user})))
+    let user_to_add = user.parse::<i64>().map_or_else(|_| user.into(), Value::from);
+    Ok((format!("/mcp/projects/{project_id}/members"), ht_api::body(&InviteRequest { project_id, user_to_add })?))
 }
 
-fn archive_body(id: &str, status: &str) -> Result<Value, CliError> {
-    Ok(json!({"project_id": board(id)?.get().get(), "status": status}))
+fn archive_body(id: &str, status: BoardStatus) -> Result<Value, CliError> {
+    ht_api::body(&ArchiveRequest { project_id: board(id)?, status })
 }
 
 fn parse_json(raw: &str, what: &str) -> Result<Value, CliError> {
@@ -305,8 +344,8 @@ fn parse_json(raw: &str, what: &str) -> Result<Value, CliError> {
 
 fn github_body(ids: &str, version: Option<&str>) -> Result<Value, CliError> {
     let version = version.ok_or_else(|| CliError::Server("the server reply has no GitHub settings version".into()))?;
-    let ids: Vec<&str> = ids.split(',').map(|id| id.trim_matches([' ', '\t'])).filter(|id| !id.is_empty()).collect();
-    Ok(json!({"repositoryIds": ids, "version": version}))
+    let repository_ids = ids.split(',').map(|id| id.trim_matches([' ', '\t'])).filter(|id| !id.is_empty()).collect();
+    ht_api::body(&GithubRequest { repository_ids, version })
 }
 
 fn create_board_request(args: &CreateBoardArgs) -> Result<(String, Value), CliError> {
