@@ -1,11 +1,33 @@
 use clap::{Args, Subcommand};
+use ht_api::tasks::TaskTarget;
+use ht_core::http::serde::Serialize;
 use ht_core::query::encode;
 use ht_core::{Api, CliError, Query};
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 
 use super::resolve::TaskRef;
-use super::task::{insert_text, positive_id};
+use super::task::positive_id;
 use super::{confirm, idempotency, usage};
+
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+struct CreateDecisionRequest<'a> {
+    #[serde(flatten)]
+    task: TaskTarget,
+    question: &'a str,
+    options: &'a [String],
+}
+
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde", tag = "action", rename_all = "lowercase")]
+enum ResolveDecisionRequest<'a> {
+    Cancel,
+    Answer {
+        selected_option: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note: Option<&'a str>,
+    },
+}
 
 #[derive(Subcommand, Debug)]
 pub enum DecisionCommand {
@@ -86,15 +108,12 @@ pub fn run(api: &dyn Api, command: &DecisionCommand) -> Result<Value, CliError> 
         }
         DecisionCommand::Answer(args) => {
             confirm(args.confirm)?;
-            let mut body = Map::new();
-            body.insert("action".into(), "answer".into());
-            body.insert("selected_option".into(), args.option.clone().into());
-            insert_text(&mut body, "note", args.note.as_deref());
-            api.patch(&decision_path(&args.target.id), &body.into())
+            let request = ResolveDecisionRequest::Answer { selected_option: &args.option, note: args.note.as_deref() };
+            api.patch(&decision_path(&args.target.id), &ht_api::body(&request)?)
         }
         DecisionCommand::Cancel(args) => {
             confirm(args.confirm)?;
-            api.patch(&decision_path(&args.target.id), &json!({"action": "cancel"}))
+            api.patch(&decision_path(&args.target.id), &ht_api::body(&ResolveDecisionRequest::Cancel)?)
         }
     }
 }
@@ -103,11 +122,9 @@ fn create(api: &dyn Api, args: &DecisionCreate) -> Result<Value, CliError> {
     if !(2..=10).contains(&args.option.len()) {
         return Err(usage("a decision needs two to ten --option values"));
     }
-    let mut body = Map::new();
-    TaskRef::parse(&args.ticket)?.add_body(&mut body, args.project.as_deref())?;
-    body.insert("question".into(), args.question.clone().into());
-    body.insert("options".into(), args.option.clone().into());
-    idempotency::create(api, "/mcp/decisions", &body.into())
+    let task = TaskRef::parse(&args.ticket)?.target(args.project.as_deref())?;
+    let request = CreateDecisionRequest { task, question: &args.question, options: &args.option };
+    idempotency::create(api, "/mcp/decisions", &ht_api::body(&request)?)
 }
 
 fn decision_path(id: &str) -> String {
@@ -157,6 +174,10 @@ mod tests {
         assert_eq!(answer, (Method::Patch, "/mcp/decisions/31".into(), Some(body)));
         let cancel = sent(&["cancel", "31", "--confirm"]);
         assert_eq!(cancel, (Method::Patch, "/mcp/decisions/31".into(), Some(json!({"action": "cancel"}))));
+        let wire = |args: &str| sent(&args.split(' ').collect::<Vec<_>>()).2.unwrap().to_string();
+        let create = r#"{"unique_index":9,"project_id":15,"question":"Q","options":["A","B"]}"#;
+        assert_eq!(wire("create 9 --project 15 --question Q --option A --option B"), create);
+        assert_eq!(wire("answer 3 --option A --confirm"), r#"{"action":"answer","selected_option":"A"}"#);
     }
 
     #[test]

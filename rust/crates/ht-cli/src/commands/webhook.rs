@@ -1,9 +1,28 @@
 use clap::{Args, Subcommand};
+use ht_api::tasks::Patch;
+use ht_core::http::serde::Serialize;
 use ht_core::{Api, CliError, Query};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
-use super::task::{insert_text, positive_id};
+use super::task::positive_id;
 use super::{confirm, idempotency, option_list};
+
+#[derive(Default, Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+struct WebhookRequest<'a> {
+    action: &'a str,
+    agent_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<&'a str>,
+    #[serde(skip_serializing_if = "Patch::is_keep")]
+    project_id: Patch<i64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    events: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    active: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delivery_id: Option<&'a str>,
+}
 
 #[derive(Subcommand, Debug)]
 pub enum WebhookCommand {
@@ -74,13 +93,11 @@ pub fn run(api: &dyn Api, command: &WebhookCommand) -> Result<Value, CliError> {
             confirm(args.confirm)?;
             api.delete(&agent_path(&args.agent))
         }
-        WebhookCommand::Configure(args) => idempotency::create(api, "/mcp/webhooks", &configure_body(args)?.into()),
-        WebhookCommand::Test(args) => post(api, action("test", args)),
-        WebhookCommand::RotateSecret(args) => post(api, action("rotate", args)),
+        WebhookCommand::Configure(args) => idempotency::create(api, "/mcp/webhooks", &configure_body(args)?),
+        WebhookCommand::Test(args) => post(api, &action("test", args)),
+        WebhookCommand::RotateSecret(args) => post(api, &action("rotate", args)),
         WebhookCommand::Replay(args) => {
-            let mut body = action("replay", &args.agent);
-            body.insert("delivery_id".into(), args.delivery.clone().into());
-            post(api, body)
+            post(api, &WebhookRequest { delivery_id: Some(&args.delivery), ..action("replay", &args.agent) })
         }
     }
 }
@@ -91,36 +108,23 @@ fn agent_path(agent: &AgentArg) -> String {
     path.as_str().to_owned()
 }
 
-fn action(name: &str, agent: &AgentArg) -> Map<String, Value> {
-    let mut body = Map::new();
-    body.insert("action".into(), name.into());
-    body.insert("agent_id".into(), agent.id().into());
-    body
+fn action<'a>(name: &'a str, agent: &'a AgentArg) -> WebhookRequest<'a> {
+    WebhookRequest { action: name, agent_id: agent.id(), ..WebhookRequest::default() }
 }
 
-fn configure_body(args: &ConfigureArgs) -> Result<Map<String, Value>, CliError> {
-    let mut body = action("configure", &args.agent);
-    insert_text(&mut body, "url", args.url.as_deref());
-    if args.all_boards {
-        body.insert("project_id".into(), Value::Null);
-    } else if let Some(project) = &args.project {
-        body.insert("project_id".into(), positive_id(project, "project")?.into());
-    }
-    let events = option_list(&args.event);
-    if !events.is_empty() {
-        body.insert("events".into(), events.into());
-    }
-    if args.enabled {
-        body.insert("active".into(), true.into());
-    }
-    if args.disabled {
-        body.insert("active".into(), false.into());
-    }
-    Ok(body)
+fn configure_body(args: &ConfigureArgs) -> Result<Value, CliError> {
+    let project = args.project.as_deref().filter(|_| !args.all_boards).map(|id| positive_id(id, "project"));
+    ht_api::body(&WebhookRequest {
+        url: args.url.as_deref(),
+        project_id: if args.all_boards { Patch::Clear } else { Patch::set_if(project.transpose()?) },
+        events: option_list(&args.event),
+        active: if args.disabled { Some(false) } else { args.enabled.then_some(true) },
+        ..action("configure", &args.agent)
+    })
 }
 
-fn post(api: &dyn Api, body: Map<String, Value>) -> Result<Value, CliError> {
-    api.post("/mcp/webhooks", Some(&body.into()))
+fn post(api: &dyn Api, request: &WebhookRequest) -> Result<Value, CliError> {
+    api.post("/mcp/webhooks", Some(&ht_api::body(request)?))
 }
 
 #[cfg(test)]
@@ -173,6 +177,10 @@ mod tests {
         assert_eq!(sent(&["rotate-secret", "--agent", "a1"]), posted(json!({"action": "rotate", "agent_id": "a1"})));
         let replay = sent(&["replay", "d-9", "--agent", "a1"]);
         assert_eq!(replay, posted(json!({"action": "replay", "agent_id": "a1", "delivery_id": "d-9"})));
+        let wire = |args: &str| sent(&args.split(' ').collect::<Vec<_>>()).2.unwrap().to_string();
+        assert_eq!(wire("configure"), r#"{"action":"configure","agent_id":"self"}"#);
+        let full = r#"{"action":"configure","agent_id":"self","url":"u","project_id":15,"events":["a"],"active":true}"#;
+        assert_eq!(wire("configure --url u --project 15 --event a --enabled"), full);
     }
 
     #[test]
