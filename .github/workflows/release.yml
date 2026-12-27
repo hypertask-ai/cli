@@ -13,7 +13,38 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify-ci:
+    if: github.repository == 'hypertask-ai/cli'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      # A tag often lands right after its merge, so this waits for a CI run that is still going.
+      - name: Require a green CI run on main for the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$GITHUB_REF_NAME" --jq .sha)
+          for attempt in $(seq 50); do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&head_sha=$sha&per_page=100" --jq '
+              [.workflow_runs[] | select(.event != "pull_request")]
+              | if any(.[]; .status == "completed" and .conclusion == "success") then "success"
+                elif length == 0 then "missing"
+                elif any(.[]; .status != "completed") then "running"
+                else "failed" end') || state="unreadable"
+            echo "CI on main for $sha: $state"
+            [ "$state" != "success" ] || exit 0
+            [ "$state" != "failed" ] || break
+            [ "$state" = "running" ] || [ "$attempt" -lt 10 ] || break
+            sleep 30
+          done
+          echo "::error::$GITHUB_REF_NAME is not released: commit $sha has no successful CI run on main. Get CI green there, then re-run this workflow."
+          exit 1
+
   build:
+    needs: verify-ci
     if: github.repository == 'hypertask-ai/cli'
     strategy:
       matrix:

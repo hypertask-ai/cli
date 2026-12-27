@@ -53,8 +53,6 @@ pub struct Config {
     pub api_url: String,
     pub management_key: Option<SecretToken>,
     pub error_reports: bool,
-    pub mission: String,
-    pub profile: String,
     /// The token came from `config.json`, not from the environment or a flag.
     pub is_saved_token: bool,
 }
@@ -85,8 +83,6 @@ impl Config {
             api_url,
             management_key: secret(management_key),
             error_reports: file["error_reports"].as_bool().unwrap_or(true),
-            mission: saved("mission").unwrap_or_default(),
-            profile: saved("profile").unwrap_or_default(),
             is_saved_token,
         }
     }
@@ -106,9 +102,8 @@ impl Config {
     /// Reads `config.json`, when it exists and parses, and the process environment.
     #[must_use]
     pub fn load(token: Option<String>, url: Option<String>) -> Self {
-        let read = |path: PathBuf| std::fs::read(path).ok().and_then(|raw| serde_json::from_slice(&raw).ok());
-        let file: Value = config_path().ok().and_then(read).unwrap_or_default();
-        Self::resolve(&file, &|name| std::env::var(name).ok(), token, url)
+        let saved = config_path().and_then(|path| SavedConfig::read(&path)).unwrap_or_default();
+        Self::resolve(&saved.0.into(), &|name| std::env::var(name).ok(), token, url)
     }
 
     pub fn require_token(&self) -> Result<&SecretToken, CliError> {
@@ -117,45 +112,56 @@ impl Config {
                 .with_stderr(format!("hypertask: authentication token is missing\nNext: {TOKEN_HINT}."))
         })
     }
+}
 
-    pub fn save_token(&self, path: &Path, token: &str) -> Result<(), CliError> {
-        write_config(path, &self.file_body(token, expose(self.management_key.as_ref()), &self.api_url, true))
+/// What `config.json` holds, and the only value written back to it. `Config` also carries the environment and flags,
+/// so it has no way to reach the disk. Keys this version does not know are kept.
+#[derive(Default)]
+pub struct SavedConfig(Map<String, Value>);
+
+impl SavedConfig {
+    /// A missing file reads as empty. A file that is not a JSON object is an error, so nothing overwrites it.
+    pub fn read(path: &Path) -> Result<Self, CliError> {
+        let raw = match std::fs::read(path) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            raw => raw.map_err(|err| CliError::Config(format!("cannot read {}: {err}", path.display())))?,
+        };
+        serde_json::from_slice(&raw).map(Self).map_err(|_| {
+            let summary = format!("{} is not a valid JSON object, so it was left unchanged", path.display());
+            let report =
+                format!("hypertask: {summary}\nNext: fix that file or move it away, then run the command again.");
+            CliError::Config(summary).with_stderr(report)
+        })
     }
 
-    pub fn save_management_key(&self, path: &Path, key: &str) -> Result<(), CliError> {
-        write_config(path, &self.file_body(expose(self.token.as_ref()), key, &self.api_url, true))
+    /// Reads the file again, changes it and saves it, so an edit made since the last read is kept.
+    pub fn update(path: &Path, change: impl FnOnce(&mut Self)) -> Result<(), CliError> {
+        let mut saved = Self::read(path)?;
+        change(&mut saved);
+        write_config(path, &saved.0.into())
     }
 
-    pub fn clear(&self, path: &Path) -> Result<(), CliError> {
-        write_config(path, &self.file_body("", "", DEFAULT_API_URL, false))
+    /// Sets one key, or removes it when there is no value.
+    pub fn set(&mut self, key: &str, value: Option<&str>) {
+        if let Some(value) = value {
+            self.0.insert(key.to_owned(), value.into());
+        } else {
+            self.0.shift_remove(key);
+        }
     }
 
-    fn file_body(&self, token: &str, key: &str, api_url: &str, keep: bool) -> Value {
-        let (mission, profile) = if keep { (self.mission.as_str(), self.profile.as_str()) } else { ("", "") };
-        let mut body = Map::new();
-        put_present(&mut body, [("token", token), ("managementKey", key)]);
-        body.insert("apiUrl".to_owned(), api_url.into());
-        put_present(&mut body, [("mission", mission), ("profile", profile)]);
-        body.insert("error_reports".to_owned(), self.error_reports.into());
-        body.into()
+    /// Drops the login and what belongs to it.
+    pub fn sign_out(&mut self) {
+        for key in ["token", "managementKey", "mission", "profile"] {
+            self.set(key, None);
+        }
+        self.set("apiUrl", Some(DEFAULT_API_URL));
     }
 }
 
 #[must_use]
 pub fn has_environment_token() -> bool {
     TOKEN_VARIABLES.into_iter().any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
-}
-
-fn expose(secret: Option<&SecretToken>) -> &str {
-    secret.map_or("", SecretToken::expose)
-}
-
-fn put_present(body: &mut Map<String, Value>, pairs: [(&str, &str); 2]) {
-    for (name, value) in pairs {
-        if !value.is_empty() {
-            body.insert(name.to_owned(), value.into());
-        }
-    }
 }
 
 fn write_config(path: &Path, body: &Value) -> Result<(), CliError> {
@@ -229,7 +235,7 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{Config, DEFAULT_API_URL};
+    use super::{Config, DEFAULT_API_URL, SavedConfig};
 
     fn resolve(file: &str, env: &[(&str, &str)], token: Option<&str>) -> (Option<String>, String) {
         let var = |name: &str| env.iter().find(|(key, _)| *key == name).map(|&(_, value)| value.to_owned());
@@ -277,23 +283,31 @@ mod tests {
     }
 
     #[test]
-    fn saves_keep_the_other_saved_fields_and_clear_resets_them() {
+    fn a_save_changes_only_its_own_key_and_keeps_unknown_ones() {
         let path = scratch("save");
-        let file = json!({"token": "old", "managementKey": "htmk_keep", "apiUrl": "https://x.test/api"});
-        let config = Config::resolve(&file, &|_| None, None, None);
-        config.save_token(&path, "new").unwrap();
-        let read = || std::fs::read_to_string(&path).unwrap();
-        let want = json!({"token": "new", "managementKey": "htmk_keep", "apiUrl": "https://x.test/api"});
-        assert_eq!(read(), format!("{},\"error_reports\":true}}\n", want.to_string().trim_end_matches('}')));
-        config.save_management_key(&path, "htmk_new").unwrap();
-        let saved: serde_json::Value = serde_json::from_str(&read()).unwrap();
-        assert_eq!((saved["token"].as_str(), saved["managementKey"].as_str()), (Some("old"), Some("htmk_new")));
-        let quiet = Config::resolve(&json!({"mission": "m", "error_reports": false}), &|_| None, None, None);
-        quiet.save_token(&path, "x").unwrap();
-        assert!(read().contains(r#""mission":"m","error_reports":false}"#), "{}", read());
-        quiet.clear(&path).unwrap();
-        assert_eq!(read(), format!("{}\n", json!({"apiUrl": DEFAULT_API_URL, "error_reports": false})));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut want = json!({"token": "old", "managementKey": "htmk_keep", "newer": [1], "error_reports": false});
+        std::fs::write(&path, want.to_string()).unwrap();
+        SavedConfig::update(&path, |saved| saved.set("token", Some("new"))).unwrap();
+        want["token"] = "new".into();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{want}\n"));
+        SavedConfig::update(&path, SavedConfig::sign_out).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved, json!({"apiUrl": DEFAULT_API_URL, "newer": [1], "error_reports": false}));
         assert_eq!(std::fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_json_object_is_never_overwritten() {
+        let path = scratch("corrupt");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        for text in [r#"{"token":"SECRET","#, r#""SECRET""#, "[]", ""] {
+            std::fs::write(&path, text).unwrap();
+            let error = SavedConfig::update(&path, |saved| saved.set("token", Some("new"))).unwrap_err();
+            assert!(error.exit_code() == 9 && error.message().contains(&path.display().to_string()), "{error:?}");
+            assert!(!error.report().contains("SECRET"), "{error:?}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
     }
 
     #[cfg(unix)]
@@ -305,7 +319,7 @@ mod tests {
         let directory = path.parent().unwrap();
         std::fs::create_dir_all(directory).unwrap();
         std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o777)).unwrap();
-        Config::resolve(&json!({}), &|_| None, None, None).save_token(&path, "t").unwrap();
+        SavedConfig::update(&path, |saved| saved.set("token", Some("t"))).unwrap();
         let mode = |file: &std::path::Path| std::fs::metadata(file).unwrap().permissions().mode() & 0o777;
         assert_eq!((mode(path.as_path()), mode(directory)), (0o600, 0o700));
     }
