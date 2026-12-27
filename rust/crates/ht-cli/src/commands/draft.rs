@@ -1,10 +1,22 @@
 use clap::{Args, Subcommand};
+use ht_core::http::serde::Serialize;
 use ht_core::query::encode;
 use ht_core::{Api, CliError, Query};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use super::idempotency;
 use super::resolve::TaskRef;
+
+/// A new draft, or new text for a saved one, which names no task.
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+struct DraftRequest<'a> {
+    #[serde(flatten)]
+    task: Map<String, Value>,
+    text: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    draft_type: Option<&'a str>,
+}
 
 #[derive(Subcommand, Debug)]
 pub enum DraftCommand {
@@ -69,20 +81,20 @@ pub struct DraftUpdate {
 pub fn run(api: &dyn Api, command: &DraftCommand) -> Result<Value, CliError> {
     match command {
         DraftCommand::Create(args) => {
-            let mut body = Map::new();
-            TaskRef::parse(&args.target.ticket)?.add_body(&mut body, args.target.project.as_deref())?;
-            body.insert("text".into(), args.text.clone().into());
-            if args.comment {
-                body.insert("draft_type".into(), "comment".into());
-            }
-            idempotency::create(api, "/mcp/drafts", &body.into())
+            let mut task = Map::new();
+            TaskRef::parse(&args.target.ticket)?.add_body(&mut task, args.target.project.as_deref())?;
+            let request = DraftRequest { task, text: &args.text, draft_type: args.comment.then_some("comment") };
+            idempotency::create(api, "/mcp/drafts", &ht_api::body(&request)?)
         }
         DraftCommand::List(args) => {
             let mut path = Query::new("/mcp/drafts");
             TaskRef::parse(&args.ticket)?.add_query(&mut path, args.project.as_deref())?;
             api.get(path.as_str())
         }
-        DraftCommand::Update(args) => api.patch(&draft_path(&args.draft.id), &json!({"text": args.text})),
+        DraftCommand::Update(args) => {
+            let request = DraftRequest { task: Map::new(), text: &args.text, draft_type: None };
+            api.patch(&draft_path(&args.draft.id), &ht_api::body(&request)?)
+        }
         DraftCommand::Publish(args) => api.post(&format!("{}/publish", draft_path(&args.id)), None),
         DraftCommand::Delete(args) => api.delete(&draft_path(&args.id)),
     }
@@ -129,6 +141,9 @@ mod tests {
         assert_eq!(update, (Method::Patch, "/mcp/drafts/7".into(), Some(json!({"text": "New"}))));
         assert_eq!(sent(&["publish", "7"]), (Method::Post, "/mcp/drafts/7/publish".into(), None));
         assert_eq!(sent(&["delete", "7"]), (Method::Delete, "/mcp/drafts/7".into(), None));
+        let wire = |args: &str| sent(&args.split(' ').collect::<Vec<_>>()).2.unwrap().to_string();
+        let full = r#"{"unique_index":1,"project_id":15,"text":"T","draft_type":"comment"}"#;
+        assert_eq!(wire("create 1 --project 15 --text T --comment"), full);
     }
 
     #[test]

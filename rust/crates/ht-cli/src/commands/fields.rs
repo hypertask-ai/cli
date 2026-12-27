@@ -1,11 +1,39 @@
 //! `fields`: custom fields (Number, Text, Select, Date) on a project's tasks.
 use clap::Subcommand;
+use ht_core::http::serde::Serialize;
+use ht_core::ids::{BoardId, TaskId};
 use ht_core::query::encode;
 use ht_core::{Api, CliError, Query};
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 
 use super::resolve::{TaskRef, task};
 use super::{board, idempotency, missing, usage};
+
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+struct CreateFieldRequest<'a> {
+    project_id: BoardId,
+    name: &'a str,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    kind: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    options: Option<Value>,
+}
+
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+struct SelectOption<'a> {
+    id: &'a str,
+    label: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+struct SetFieldRequest<'a> {
+    task_id: TaskId,
+    field_name: &'a str,
+    value: &'a str,
+}
 
 #[derive(Subcommand, Debug)]
 pub enum FieldsCommand {
@@ -61,8 +89,8 @@ pub fn run(api: &dyn Api, command: &FieldsCommand) -> Result<Value, CliError> {
         }
         FieldsCommand::Set { task: reference, name, value } => {
             let found = task(api, &TaskRef::parse(reference)?, None)?;
-            let body = json!({"task_id": found.id, "field_name": name, "value": value});
-            api.post("/mcp/custom-fields/value", Some(&body))
+            let request = SetFieldRequest { task_id: found.id, field_name: name, value };
+            api.post("/mcp/custom-fields/value", Some(&ht_api::body(&request)?))
         }
         FieldsCommand::Get { ticket, project } => {
             let mut path = Query::new("/mcp/tasks");
@@ -86,16 +114,9 @@ fn list_path(project: &str) -> Result<String, CliError> {
 }
 
 fn create_body(project: &str, name: &str, kind: Option<&str>, options: Option<&str>) -> Result<Value, CliError> {
-    let mut body = Map::new();
-    body.insert("project_id".into(), board(project)?.get().get().into());
-    body.insert("name".into(), name.into());
-    if let Some(kind) = kind {
-        body.insert("type".into(), kind.into());
-    }
-    if let Some(options) = options {
-        body.insert("options".into(), select_options(options)?);
-    }
-    Ok(body.into())
+    let project_id = board(project)?;
+    let options = options.map(select_options).transpose()?;
+    ht_api::body(&CreateFieldRequest { project_id, name, kind, options })
 }
 
 /// A JSON array of choices; a plain string `"Low"` becomes `{"id":"Low","label":"Low"}`.
@@ -104,10 +125,10 @@ fn select_options(raw: &str) -> Result<Value, CliError> {
         serde_json::from_str(raw).map_err(|err| usage(format!("--options is not valid JSON: {err}")))?;
     let choices = parsed.as_array().ok_or_else(|| usage("--options must be a JSON array"))?;
     let choices = choices.iter().map(|choice| match choice {
-        Value::String(text) => json!({"id": text, "label": text}),
-        other => other.clone(),
+        Value::String(text) => ht_api::body(&SelectOption { id: text, label: text }),
+        other => Ok(other.clone()),
     });
-    Ok(choices.collect())
+    choices.collect()
 }
 
 /// The id of the field whose name matches case-insensitively, read from the project's field list.
@@ -164,6 +185,10 @@ mod tests {
         let sent = requests(&args, &[]);
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0], ("POST".into(), "/mcp/custom-fields".into(), Some(body)));
+        let wire = |kind, options| super::create_body("15", "R", kind, options).unwrap().to_string();
+        assert_eq!(wire(None, None), r#"{"project_id":15,"name":"R"}"#);
+        let full = r#"{"project_id":15,"name":"R","type":"Select","options":[{"id":"L","label":"L"},7]}"#;
+        assert_eq!(wire(Some("Select"), Some(r#"["L",7]"#)), full);
         for bad in ["{}", "not json"] {
             let (result, calls) = run(&["create", "--project", "15", "--name", "R", "--options", bad], &[]);
             assert_eq!((result.unwrap_err().exit_code(), calls.len()), (2, 0), "{bad}");
@@ -177,6 +202,7 @@ mod tests {
         assert_eq!(calls[0].1, "/mcp/tasks?ticket_number=VRFY-7");
         let body = json!({"task_id": 9001, "field_name": "Risk", "value": "High"});
         assert_eq!(calls[1], ("POST".into(), "/mcp/custom-fields/value".into(), Some(body)));
+        assert_eq!(calls[1].2.as_ref().unwrap().to_string(), r#"{"task_id":9001,"field_name":"Risk","value":"High"}"#);
         let negative = requests(&["set", "id:9001", "--name", "Delta", "--value", "-5"], &[(200, found)]);
         assert_eq!(negative[1].2, Some(json!({"task_id": 9001, "field_name": "Delta", "value": "-5"})));
     }
