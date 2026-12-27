@@ -30,7 +30,7 @@ Known coding agents (Claude Code, Codex, Gemini, Antigravity, Cursor, or any too
 
 A guess from the wrong command says where the work lives: `hypertask task comments 44` prints `unknown command: comments` and `a ticket's comments are read with: hypertask comment list <ticket>`. `doctor`, `auth status`, `boards list`, `task delete` and `task archive` name the right command too. A wrong command with no close match lists the commands that do exist, and `--json` always includes that list.
 
-Help names where a topic's help lives. `hypertask help task`, `hypertask --help task`, `hypertask task --help` and `hypertask task help` all print that command's page, and the task page says a ticket's comments are read with `hypertask comment list <ticket>`. `hypertask help features` keeps its own command, and any other topic with no command path exits 2 and points to the closest command, or to `hypertask capabilities --json`. `hypertask help` with no topic prints the top-level page, which lists every command by group with a one-line description.
+Help names where a topic's help lives. `hypertask help task`, `hypertask --help task`, `hypertask task --help` and `hypertask task help` all print that command's page, and the task page says a ticket's comments are read with `hypertask comment list <ticket>`. `hypertask help features` keeps its own command, `hypertask task delete --help` explains how to delete a ticket with `hypertask task update <id> --status Deleted`, and any other topic with no command path exits 2 and points to the closest command, or to `hypertask capabilities --json`. `hypertask help` with no topic prints the top-level page, which lists every command by group with a one-line description.
 
 ## Shell completion
 
