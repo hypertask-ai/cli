@@ -172,12 +172,10 @@ type Hello<'a> = &'a dyn Fn(&SecretToken) -> Result<(u16, String), CliError>;
 
 fn setup(management: &dyn Api, hello: Hello, plan: &Plan, path: &Path) -> Result<String, CliError> {
     SavedConfig::read(path)?;
-    let mut body = json!({"display_name": plan.name});
-    if !plan.projects.is_empty() {
-        body["project_ids"] = plan.projects.clone().into();
-    }
-    body["role"] = "write".into();
-    let created = parse_created(&management.post("/mcp/admin/agents", Some(&body))?, &plan.name)?;
+    let project_ids = plan.projects.clone();
+    let request = super::CreateAgentRequest { display_name: &plan.name, project_ids, role: "write" };
+    let reply = management.post("/mcp/admin/agents", Some(&ht_api::body(&request)?))?;
+    let created = parse_created(&reply, &plan.name)?;
     save(path, plan, &created.token)?;
     let (status, text) = hello(&created.token)?;
     let reply = decode(status, &text).inspect_err(|_| {
@@ -455,6 +453,7 @@ mod tests {
         let api = FakeApi::new(&[(200, CREATED), (200, reply.as_str())]);
         let printed = setup(&api, &hello_from(&api), &plan(&["--name", "Release Agent", "--print-token"]), &path);
         assert!(printed.unwrap().contains("new-agent-token"));
+        assert_eq!(api.calls()[0].2, Some(json!({"display_name": "Release Agent", "role": "write"})));
         let file = saved(&path);
         assert_eq!((&file["managementKey"], &file["newer"]), (&json!("htmk_file"), &json!(1)));
         assert!(file.get("mission").is_none(), "{file}");

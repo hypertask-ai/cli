@@ -2,8 +2,9 @@ use clap::{Args, Subcommand};
 use ht_api::generated::{CreateKeyRequest, MintTokenRequest, RevokeKeyRequest, RevokeTokenRequest};
 use ht_core::query::encode;
 use ht_core::{Api, CliError, Method, Query};
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 
+use super::agents::{CreateAgentRequest, RevokeAgentRequest};
 use super::task::positive_id;
 use super::{ListArgs, confirm, idempotency, integer, option_list, usage};
 
@@ -160,18 +161,15 @@ fn agents(api: &dyn Api, command: &AgentsCommand) -> Result<Value, CliError> {
             api.get(path.as_str())
         }
         AgentsCommand::Create(args) => {
-            let mut body = Map::new();
-            body.insert("display_name".into(), args.name.clone().into());
             let projects = option_list(&args.project);
-            let projects = projects.iter().map(|project| integer(project, "project")).collect::<Result<Vec<_>, _>>()?;
-            if !projects.is_empty() {
-                body.insert("project_ids".into(), projects.into());
-            }
-            body.insert("role".into(), args.role.as_deref().unwrap_or("write").into());
-            api.post("/mcp/admin/agents", Some(&body.into()))
+            let project_ids = projects.iter().map(|project| integer(project, "project")).collect::<Result<_, _>>()?;
+            let role = args.role.as_deref().unwrap_or("write");
+            let request = CreateAgentRequest { display_name: &args.name, project_ids, role };
+            api.post("/mcp/admin/agents", Some(&ht_api::body(&request)?))
         }
         AgentsCommand::Revoke(args) => {
-            api.call(Method::Delete, "/mcp/admin/agents", Some(&json!({"agent_id": args.id})))
+            let request = RevokeAgentRequest { agent_id: &args.id };
+            api.call(Method::Delete, "/mcp/admin/agents", Some(&ht_api::body(&request)?))
         }
         AgentsCommand::Delete(args) => {
             confirm(args.confirm)?;
