@@ -7,6 +7,7 @@ use crate::config::RECOVERY_HINT;
 pub const UNUSABLE: &str = "the server returned a response the CLI could not use";
 const REJECTED: &str = "this login was rejected because the token is invalid or expired";
 const NO_ACCESS: &str = "this token does not have access to that board or resource";
+const MAX_REASON: usize = 300;
 const LOGIN_HINT: &str = concat!(
     "run: hypertask status. If the login is refused, copy the current token from https://app.hypertask.ai/agents, ",
     "then run: hypertask login --token <token>. ",
@@ -106,10 +107,13 @@ impl CliError {
         }
         let (_, kind, message) = self.parts();
         let body = self.stdout();
-        let summary = match body {
-            Some(_) if kind != "server" => message.split(" (HTTP ").next().unwrap_or(message),
-            _ => message,
+        let mut summary = match body {
+            Some(_) if kind != "server" => message.split(" (HTTP ").next().unwrap_or(message).to_owned(),
+            _ => message.to_owned(),
         };
+        if let Some(reason) = body.filter(|_| kind == "usage").and_then(server_reason) {
+            summary = format!("{summary}: {reason}");
+        }
         format!("hypertask: {summary}\nNext: {}", next_step(kind, body.unwrap_or(message)))
     }
 
@@ -226,20 +230,33 @@ fn next_step(kind: &str, body: &str) -> String {
 
 fn in_words(kind: &str, message: &str, body: &str) -> String {
     let summary = message.split(" (HTTP ").next().unwrap_or(message);
-    let reply: Value = serde_json::from_str(body).unwrap_or_default();
-    let words = ["detail", "message", "error"]
-        .iter()
-        .find_map(|key| reply[*key].as_str().map(str::trim).filter(|text| !text.is_empty()));
-    match words {
-        Some(words) if kind == "auth" => format!("{summary}: {}", first_sentence(words)),
+    match server_reason(body) {
+        Some(words) if kind == "auth" => format!("{summary}: {}", first_sentence(&words)),
         Some(words) => format!("{summary}: {words}"),
         None if kind == "auth" || body.trim_start().starts_with(['{', '[', '<']) => summary.to_owned(),
         None => message.to_owned(),
     }
 }
 
+fn server_reason(body: &str) -> Option<String> {
+    let reply: Value = serde_json::from_str(body).ok()?;
+    ["detail", "message", "error"].iter().find_map(|key| reply[*key].as_str().and_then(one_line))
+}
+
+fn one_line(text: &str) -> Option<String> {
+    let line = text.split(['\n', '\r']).map(str::trim).find(|line| !line.is_empty())?;
+    let words: Vec<&str> = line.split_whitespace().map(redacted).collect();
+    let shown: String = words.join(" ").chars().filter(|letter| !letter.is_control()).take(MAX_REASON).collect();
+    Some(shown).filter(|shown| !shown.is_empty())
+}
+
+fn redacted(word: &str) -> &str {
+    let is_secret = word.len() > 16 && (word.contains("eyJ") || word.contains("htmk_"));
+    if is_secret { "[REDACTED]" } else { word }
+}
+
 fn first_sentence(words: &str) -> &str {
-    words.split(['\n', '\r']).next().and_then(|line| line.split(". ").next()).unwrap_or(words).trim_end_matches('.')
+    words.split(". ").next().unwrap_or(words).trim_end_matches('.')
 }
 
 fn token_ended(body: &str) -> bool {
@@ -331,6 +348,31 @@ mod tests {
         let invite = r#"{"error":"No access. Ask a member of Board to run hypertask project invite 15"}"#;
         let refused = CliError::from_status(403, "No access").with_stdout(invite).report();
         assert!(refused.ends_with("Next: Ask a member of Board to run hypertask project invite 15"), "{refused}");
+    }
+
+    #[test]
+    fn a_rejected_input_names_the_servers_reason_on_stderr() {
+        let limit = r#"{"title":"Bad Request","detail":"limit must be a positive integer","error":"bad_request"}"#;
+        let long = serde_json::json!({"detail": "x".repeat(900)}).to_string();
+        let cut = format!(": {}", "x".repeat(super::MAX_REASON));
+        let cases = [
+            (limit, ": limit must be a positive integer"),
+            (r#"{"success":false,"error":" title is required "}"#, ": title is required"),
+            (r#"{"detail":"\n bad cursor\r\n    at parse (/srv/app.js:1)"}"#, ": bad cursor"),
+            (r#"{"detail":"bad h.eyJhZ2VudElkIjo3fQ.s htmk_0123456789abcdef"}"#, ": bad [REDACTED] [REDACTED]"),
+            (r#"{"detail":{"field":"limit"},"error":"   "}"#, ""),
+            (long.as_str(), cut.as_str()),
+            ("<html>bad</html>", ""),
+        ];
+        for status in [400, 422] {
+            for (body, reason) in cases {
+                let error = CliError::from_status(status, "").with_stdout(body);
+                let summary = format!("hypertask: the server rejected the command input{reason}");
+                let want = format!("{summary}\nNext: run the same command with --help.");
+                assert_eq!((error.report(), error.readable_report()), (want.clone(), want), "{status} {body}");
+                assert_eq!((error.exit_code(), error.render(false).as_deref()), (2, Some(body)));
+            }
+        }
     }
 
     #[test]

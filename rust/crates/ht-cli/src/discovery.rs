@@ -23,6 +23,13 @@ const RAW_PAGE: &str = concat!(
     "Example:\n  hypertask raw GET /mcp/hello\n\n",
     "  -h, --help\n      Show help"
 );
+const DELETE_PAGE: &str = concat!(
+    "Delete a ticket by setting its status to Deleted\n\n",
+    "Usage: hypertask task update <id> --status Deleted\n\n",
+    "Hypertask soft-deletes tickets, so there is no separate task delete command.\n\n",
+    "Example:\n  hypertask task update HTPR-123 --status Deleted\n\n",
+    "  -h, --help\n      Show help"
+);
 const ROOT_USAGE: &str = concat!(
     ", native Hypertask CLI\n",
     "\n",
@@ -426,6 +433,9 @@ fn help_page(catalog: &Value, topic: &[&str]) -> Result<String, CliError> {
     if topic.first() == Some(&"raw") {
         return Ok(RAW_PAGE.to_owned());
     }
+    if matches!(topic, ["task" | "tasks" | "ticket" | "tickets", "delete", ..]) {
+        return Ok(DELETE_PAGE.to_owned());
+    }
     let mut command = catalog;
     let mut trail = String::from("hypertask");
     for (index, word) in topic.iter().enumerate() {
@@ -686,7 +696,6 @@ mod tests {
     #[test]
     fn a_missing_help_page_exits_two_and_points_somewhere_useful() {
         let cases = [
-            ("task delete --help", "task delete", "hypertask task update <id> --status Deleted"),
             ("help task archive", "task archive", "hypertask task update <id> --status Archive"),
             ("task lst --help", "task lst", "Did you mean 'hypertask task list'?"),
             ("help nothing", "nothing", "Next: run `hypertask help` for the command list"),
@@ -697,6 +706,18 @@ mod tests {
             assert!(text.starts_with(&format!("no help page for: hypertask {topic}\n")), "{line}: {text}");
             assert!(text.contains(want) && text.matches("\nNext: ").count() == 1, "{line}: {text}");
         }
+    }
+
+    #[test]
+    fn task_delete_has_a_help_page_but_is_still_refused_without_help() {
+        for line in ["task delete --help", "task delete -h", "help task delete", "ticket delete HTPR-1 -h"] {
+            let page = check(line).unwrap().unwrap();
+            assert!(page.contains("Usage: hypertask task update <id> --status Deleted\n"), "{line}: {page}");
+            assert!(page.contains("\nExample:\n  hypertask task update HTPR-123 --status Deleted\n"), "{line}: {page}");
+        }
+        let (code, text) = refused("task delete");
+        assert_eq!(code, 2);
+        assert!(text.contains("a ticket is deleted with: hypertask task update <id> --status Deleted\n"), "{text}");
     }
 
     #[test]
