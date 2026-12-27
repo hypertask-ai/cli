@@ -53,11 +53,8 @@ pub fn follow(api: &dyn Api, args: &FollowArgs) -> Result<Value, CliError> {
     if args.action != FollowAction::Read {
         ticket.check_write()?;
     }
-    let request = FollowTaskRequest {
-        action: args.action.into(),
-        task_id: ticket.task()?.id,
-        remind_at: args.remind_at.clone(),
-    };
+    let request =
+        FollowTaskRequest { action: args.action.into(), task_id: ticket.task()?.id, remind_at: args.remind_at.clone() };
     api.post("/mcp/tasks/follow", Some(&ht_api::body(&request)?))
 }
 
