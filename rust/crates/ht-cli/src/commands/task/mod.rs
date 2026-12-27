@@ -1,4 +1,5 @@
 pub mod assign;
+pub mod follow;
 pub mod list;
 pub mod read;
 pub mod waiting;
@@ -13,6 +14,7 @@ use serde_json::{Map, Value, json};
 use super::positive;
 use super::resolve::{self, Task, TaskRef};
 use assign::{AssignArgs, UnassignArgs};
+use follow::FollowArgs;
 use list::{SearchArgs, TaskListArgs};
 use read::{
     AgentLogArgs, ContextArgs, GetArgs, LinkArgs, MoveArgs, MoveBoardArgs, RelationArgs, RestoreArgs, TicketArgs,
@@ -69,6 +71,8 @@ pub enum TaskCommand {
         about = "Mark or clear the blocking comment without changing the waiting person"
     )]
     BlockerComment(BlockerCommentArgs),
+    #[command(about = "Follow, star or set a reminder on a task for yourself")]
+    Follow(FollowArgs),
     #[command(name = "move-to-inbox", about = "Route a task into a project member's inbox")]
     MoveToInbox {
         #[arg(value_name = "ticket")]
@@ -110,6 +114,7 @@ pub fn run(api: &dyn Api, command: &TaskCommand) -> Result<Value, CliError> {
         TaskCommand::Unassign(args) => assign::unassign(api, args),
         TaskCommand::WaitingOn(args) => waiting::waiting_on(api, args),
         TaskCommand::BlockerComment(args) => waiting::blocker_comment(api, args),
+        TaskCommand::Follow(args) => follow::follow(api, args),
         TaskCommand::MoveToInbox { ticket, user, project } => {
             let mut body = Ticket::new(api, ticket, project.as_deref())?.body()?;
             if let Some(user) = user {

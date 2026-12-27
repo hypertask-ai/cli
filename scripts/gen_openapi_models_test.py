@@ -41,5 +41,74 @@ class LiveCheckTest(unittest.TestCase):
         self.assertIn("- PATCH /api/mcp/projects/{projectId} body application/json.title: string\n", output)
 
 
+class TypeRulesTest(unittest.TestCase):
+    def setUp(self):
+        point = {"type": "object", "properties": {"x": {"type": "number"}}, "required": ["x"]}
+        line = {"type": "object", "properties": {
+            "from": {"$ref": "#/components/schemas/Point"},
+            "next": {"type": "array", "items": {"$ref": "#/components/schemas/Line"}},
+        }}
+        schemas = {"Point": point, "Line": line, "Name": {"type": "string"}, "ProblemDetails": point}
+        self.generator = gen.Generator({"components": {"schemas": schemas}})
+
+    def kind(self, schema, name="value"):
+        return self.generator.type_of(schema, name, "Owner")
+
+    def test_a_ref_is_the_named_struct_generated_once(self):
+        ref = {"$ref": "#/components/schemas/Point"}
+        self.assertEqual(self.kind(ref), "Point")
+        self.assertEqual(self.kind({"type": "array", "items": ref}), "Vec<Point>")
+        self.assertEqual(list(self.generator.types), ["Point"])
+        self.assertIn("    pub x: f64,\n", self.generator.types["Point"])
+
+    def test_a_ref_to_itself_a_plain_type_or_a_listed_model_ends(self):
+        self.assertEqual(self.kind({"$ref": "#/components/schemas/Line"}), "Line")
+        self.assertIn("    pub next: Option<Vec<Line>>,\n", self.generator.types["Line"])
+        self.assertEqual(self.kind({"$ref": "#/components/schemas/Name"}), "String")
+        self.assertEqual(self.kind({"$ref": "#/components/schemas/ProblemDetails"}), "ProblemDetails")
+        self.assertNotIn("ProblemDetails", self.generator.types)
+        with self.assertRaisesRegex(gen.SpecError, "the spec has no #/components/schemas/Gone"):
+            self.kind({"$ref": "#/components/schemas/Gone"})
+
+    def test_a_struct_with_a_number_has_no_eq(self):
+        self.assertEqual(self.kind({"type": "number"}), "f64")
+        self.assertEqual(self.kind({"type": ["number", "null"]}), "Patch<f64>")
+        self.kind({"$ref": "#/components/schemas/Line"})
+        for name in ("Point", "Line"):
+            self.assertIn("PartialEq, Serialize", self.generator.types[name])
+        self.assertIn("PartialEq, Eq, Serialize", self.generator.struct("Plain", [gen.Field("a", "Value", True)]))
+
+    def test_untyped_schemas_and_unions_without_text_are_reported_values(self):
+        union = [{"type": "integer"}, {"type": "boolean"}]
+        for schema in ({"description": "Any value"}, {"type": "null"}, {"anyOf": union}, {"oneOf": union}):
+            self.assertEqual(self.kind(schema), "Value")
+        self.assertEqual(self.kind({"type": "array"}), "Vec<Value>")
+        self.assertEqual(len(self.generator.fallbacks), 5)
+        self.assertEqual(self.generator.fallbacks[0], "Owner.value: no type in the spec")
+        self.assertEqual(self.generator.fallbacks[2], "Owner.value: a union without text")
+
+    def test_known_shapes_are_not_fallbacks(self):
+        self.assertEqual(self.kind({"type": "object"}), "Map<String, Value>")
+        self.assertEqual(self.kind({"anyOf": [{"type": "string"}, {"type": "integer"}]}), "String")
+        self.assertEqual(self.kind({}, "status"), "String")
+        self.assertEqual(self.generator.fallbacks, [])
+        for schema in (None, {"type": "tuple"}):
+            with self.assertRaises(gen.SpecError):
+                self.kind(schema)
+
+    def test_the_real_spec_gives_the_follow_and_lease_requests(self):
+        generator = gen.Generator(json.loads(gen.SPEC.read_text(encoding="utf-8")))
+        text = generator.render()
+        follow = text.split("pub struct FollowTaskRequest {")[1].split("}")[0]
+        self.assertIn("    pub action: Action,\n", follow)
+        self.assertIn('    #[serde(rename = "taskId")]\n    pub task_id: TaskId,\n', follow)
+        self.assertIn("    pub remind_at: Option<String>,\n", follow)
+        self.assertIn("    pub ttl_seconds: Option<u64>,\n", text)
+        self.assertEqual(generator.fallbacks, [
+            "ClaimLeaseRequest.lease_token: no type in the spec",
+            "ReleaseLeaseRequest.lease_token: no type in the spec",
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()
