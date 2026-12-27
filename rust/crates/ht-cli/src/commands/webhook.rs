@@ -3,7 +3,7 @@ use ht_core::{Api, CliError, Query};
 use serde_json::{Map, Value};
 
 use super::task::{insert_text, positive_id};
-use super::{confirm, option_list};
+use super::{confirm, idempotency, option_list};
 
 #[derive(Subcommand, Debug)]
 pub enum WebhookCommand {
@@ -74,7 +74,7 @@ pub fn run(api: &dyn Api, command: &WebhookCommand) -> Result<Value, CliError> {
             confirm(args.confirm)?;
             api.delete(&agent_path(&args.agent))
         }
-        WebhookCommand::Configure(args) => post(api, configure_body(args)?),
+        WebhookCommand::Configure(args) => idempotency::create(api, "/mcp/webhooks", &configure_body(args)?.into()),
         WebhookCommand::Test(args) => post(api, action("test", args)),
         WebhookCommand::RotateSecret(args) => post(api, action("rotate", args)),
         WebhookCommand::Replay(args) => {

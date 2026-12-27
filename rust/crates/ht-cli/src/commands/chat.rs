@@ -12,6 +12,7 @@ use ht_core::{Api, CliError, Method};
 use ring::digest::{Context, SHA256};
 use serde_json::{Value, json};
 
+use super::idempotency::IdempotencyKey;
 use super::{missing, usage};
 
 const TOKEN_REQUIRED: &str = "Agent Chat requires an authorized agent token";
@@ -97,6 +98,10 @@ fn state_error(err: &io::Error) -> CliError {
 
 fn checked(api: &dyn Api, method: Method, path: &str, body: Option<&Value>) -> Result<String, CliError> {
     let (status, text) = api.request(method, path, body)?;
+    accepted(status, text)
+}
+
+fn accepted(status: u16, text: String) -> Result<String, CliError> {
     match status {
         200..=299 => {}
         401 => return Err(token_required()),
@@ -239,7 +244,9 @@ pub fn reply(api: &dyn Api, args: &ReplyArgs) -> Result<String, CliError> {
         return Err(usage("this chat has no human message to reply to"));
     };
     let id = human["id"].as_str().ok_or_else(invalid_response)?;
-    checked(api, Method::Post, &path, Some(&json!({"text": text, "replyToMessageId": id})))
+    let body = json!({"text": text, "replyToMessageId": id});
+    let (status, text) = IdempotencyKey::generate()?.send(api, &path, &body)?;
+    accepted(status, text)
 }
 
 #[cfg(test)]

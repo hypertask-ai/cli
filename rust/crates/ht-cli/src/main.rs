@@ -251,18 +251,19 @@ enum Command {
 fn main() -> ExitCode {
     let words: Vec<String> = std::env::args_os().skip(1).map(|word| word.to_string_lossy().into_owned()).collect();
     let json = json_requested();
-    reports::catch_crashes(&words, json);
+    let is_person = !json && (words.iter().any(|word| word == "--human") || output::is_a_person_here());
+    reports::catch_crashes(&words, !is_person);
     match discovery::preflight(&words) {
         Ok(None) => {}
         Ok(Some(page)) => {
             emit(&page);
             return ExitCode::SUCCESS;
         }
-        Err(error) => return fail(&error, json, false),
+        Err(error) => return fail(&error, json, is_person),
     }
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
-        Err(error) => return fail(&discovery::invalid_input(&error), json, false),
+        Err(error) => return fail(&discovery::invalid_input(&error), json, is_person),
     };
     let flags = (cli.token.clone(), cli.api_url.clone());
     let is_json_first =
@@ -293,7 +294,7 @@ fn fail(error: &CliError, json: bool, human: bool) -> ExitCode {
         writeln!(io::stderr(), "{}", error.readable_report()).ok();
         return ExitCode::from(error.exit_code());
     }
-    if let Some(text) = error.render(json) {
+    if let Some(text) = error.render(json || error.stdout().is_none()) {
         emit(&text);
     }
     writeln!(io::stderr(), "{}", error.report()).ok();

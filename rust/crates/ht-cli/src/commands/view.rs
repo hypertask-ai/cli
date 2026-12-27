@@ -4,7 +4,7 @@ use ht_core::query::encode;
 use ht_core::{Api, CliError, Query};
 use serde_json::{Map, Value};
 
-use super::{option_list, positive};
+use super::{idempotency, option_list, positive};
 
 #[derive(Subcommand, Debug)]
 pub enum ViewCommand {
@@ -107,7 +107,7 @@ pub fn run(api: &dyn Api, command: &ViewCommand) -> Result<Value, CliError> {
         ViewCommand::Get { id } => api.get(&view_path(id)),
         ViewCommand::Delete { id } => api.delete(&view_path(id)),
         ViewCommand::Switch { id } => api.post(&format!("{}/apply", view_path(id)), None),
-        ViewCommand::Create(args) => api.post("/mcp/view", Some(&create_body(args)?)),
+        ViewCommand::Create(args) => idempotency::create(api, "/mcp/view", &create_body(args)?),
         ViewCommand::Update(args) => api.patch(&view_path(&args.id), &update_body(args)),
     }
 }

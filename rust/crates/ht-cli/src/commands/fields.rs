@@ -5,7 +5,7 @@ use ht_core::{Api, CliError, Query};
 use serde_json::{Map, Value, json};
 
 use super::resolve::{TaskRef, task};
-use super::{board, missing, usage};
+use super::{board, idempotency, missing, usage};
 
 #[derive(Subcommand, Debug)]
 pub enum FieldsCommand {
@@ -56,7 +56,8 @@ pub fn run(api: &dyn Api, command: &FieldsCommand) -> Result<Value, CliError> {
     match command {
         FieldsCommand::List { project } => api.get(&list_path(project)?),
         FieldsCommand::Create { project, name, kind, options } => {
-            api.post("/mcp/custom-fields", Some(&create_body(project, name, kind.as_deref(), options.as_deref())?))
+            let body = create_body(project, name, kind.as_deref(), options.as_deref())?;
+            idempotency::create(api, "/mcp/custom-fields", &body)
         }
         FieldsCommand::Set { task: reference, name, value } => {
             let found = task(api, &TaskRef::parse(reference)?, None)?;

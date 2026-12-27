@@ -5,7 +5,7 @@ use ht_core::{Api, CliError, Query};
 use serde_json::{Value, json};
 
 use super::resolve::section_id;
-use super::{ListArgs, board, positive, usage};
+use super::{ListArgs, board, idempotency, positive, usage};
 
 #[derive(Subcommand, Debug)]
 pub enum SectionCommand {
@@ -91,7 +91,7 @@ pub fn run(api: &dyn Api, command: &SectionCommand) -> Result<Value, CliError> {
         }
         SectionCommand::Create { project, title, after } => {
             let (path, body) = create_request(project, title, after.as_deref())?;
-            api.post(&path, Some(&body))
+            idempotency::create(api, &path, &body)
         }
         SectionCommand::Rename { project, section, title } => {
             api.patch(&section_path(api, project, section)?, &json!({"title": title}))

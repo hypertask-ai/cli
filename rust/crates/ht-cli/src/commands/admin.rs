@@ -5,7 +5,7 @@ use ht_core::{Api, CliError, Method, Query};
 use serde_json::{Map, Value, json};
 
 use super::task::positive_id;
-use super::{ListArgs, confirm, integer, option_list, usage};
+use super::{ListArgs, confirm, idempotency, integer, option_list, usage};
 
 #[derive(Subcommand, Debug)]
 pub enum AdminCommand {
@@ -143,7 +143,7 @@ fn keys(api: &dyn Api, command: &KeysCommand) -> Result<Value, CliError> {
                 expires_in_days: days.map(|days| positive_id(days, "expires-in-days")).transpose()?,
                 team_id: None,
             };
-            api.post("/mcp/admin/keys", Some(&ht_api::body(&request)?))
+            idempotency::create(api, "/mcp/admin/keys", &ht_api::body(&request)?)
         }
         KeysCommand::Revoke(args) => {
             let request = RevokeKeyRequest { key_id: args.key.clone() };

@@ -3,6 +3,7 @@ use ht_core::query::encode;
 use ht_core::{Api, CliError, Query};
 use serde_json::{Map, Value, json};
 
+use super::idempotency;
 use super::resolve::TaskRef;
 
 #[derive(Subcommand, Debug)]
@@ -74,7 +75,7 @@ pub fn run(api: &dyn Api, command: &DraftCommand) -> Result<Value, CliError> {
             if args.comment {
                 body.insert("draft_type".into(), "comment".into());
             }
-            api.post("/mcp/drafts", Some(&body.into()))
+            idempotency::create(api, "/mcp/drafts", &body.into())
         }
         DraftCommand::List(args) => {
             let mut path = Query::new("/mcp/drafts");

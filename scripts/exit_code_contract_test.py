@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Every failure kind has its own exit code and, with --json, one JSON object on stdout. Loopback only."""
+"""Every failure kind has its own exit code and, piped or with --json, one JSON object on stdout. Loopback only."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -64,9 +64,17 @@ def check(run, base, home):
                            (("--json", "task", "waiting-on", "HTPR-1"), "--user")):
         failure = envelope(run(*words), 2, "usage")
         assert message in failure["error"], failure
-    for words in (("bogus-command",), ("task", "list", "--bogus")):
-        plain = run(*words)
-        assert plain.returncode == 2 and not plain.stdout and "Next:" in plain.stderr, plain
+    offline = ("--api-url", "http://127.0.0.1:1", "raw", "GET", "/mcp/x")
+    for words, token, code, kind in ((("tsk", "list"), TOKEN, 2, "usage"), (("task", "list", "--bogus"), TOKEN, 2, "usage"),
+                                     (("task", "list", "--limit"), TOKEN, 2, "usage"),
+                                     (("time", "log", "HTPR-1", "abc"), TOKEN, 2, "usage"),
+                                     (offline, TOKEN, 8, "network"), (("task", "list"), None, 10, "auth")):
+        plain = run(*words, token=token)
+        envelope(plain, code, kind)
+        flagged = run("--json", *words, token=token)
+        assert (plain.stdout, plain.stderr) == (flagged.stdout, flagged.stderr) and "Next:" in plain.stderr, (plain, flagged)
+        person = run("--human", *words, token=token)
+        assert person.returncode == code and not person.stdout and "Next:" in person.stderr, person
 
     envelope(run("--json", "--api-url", "http://127.0.0.1:1", "raw", "GET", "/mcp/x"), 8, "network")
     envelope(run("--json", "task", "list", token=None), 10, "auth")

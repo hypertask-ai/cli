@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 
 use super::resolve::TaskRef;
 use super::task::{insert_text, positive_id};
-use super::{confirm, usage};
+use super::{confirm, idempotency, usage};
 
 #[derive(Subcommand, Debug)]
 pub enum DecisionCommand {
@@ -107,7 +107,7 @@ fn create(api: &dyn Api, args: &DecisionCreate) -> Result<Value, CliError> {
     TaskRef::parse(&args.ticket)?.add_body(&mut body, args.project.as_deref())?;
     body.insert("question".into(), args.question.clone().into());
     body.insert("options".into(), args.option.clone().into());
-    api.post("/mcp/decisions", Some(&body.into()))
+    idempotency::create(api, "/mcp/decisions", &body.into())
 }
 
 fn decision_path(id: &str) -> String {

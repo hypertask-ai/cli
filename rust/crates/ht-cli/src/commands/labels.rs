@@ -3,7 +3,7 @@ use clap::{Args, Subcommand};
 use ht_core::{Api, CliError, Query};
 use serde_json::{Map, Value};
 
-use super::{BoardArg, ListArgs, board};
+use super::{BoardArg, ListArgs, board, idempotency};
 
 #[derive(Subcommand, Debug)]
 pub enum LabelsCommand {
@@ -44,7 +44,7 @@ pub fn list(api: &dyn Api, args: &LabelListArgs) -> Result<Value, CliError> {
 
 pub fn create(api: &dyn Api, args: &LabelCreateArgs) -> Result<Value, CliError> {
     let (path, body) = create_request(args)?;
-    api.post(&path, Some(&body))
+    idempotency::create(api, &path, &body)
 }
 
 fn list_path(args: &LabelListArgs) -> Result<String, CliError> {

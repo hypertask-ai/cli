@@ -264,8 +264,9 @@ def parity_discovery(run):
         run.expect(caps and "urlFormats" in caps, "no urlFormats")
     _, out = run.cli("help-no-token", ["--help"], token=None, json_out=False)
     run.expect("token is missing" not in out, "--help asked for a token")
-    _, out = run.cli("unknown-command", ["bogus-command"], code=2, token=None, json_out=False)
-    run.expect(out.startswith("unknown command: bogus-command"), "unknown command left stdout non-empty or unnamed")
+    doc, out = run.cli("unknown-command", ["bogus-command"], code=2, token=None)
+    run.expect_failure(doc, "usage", 2)
+    run.expect("\nunknown command: bogus-command" in out, "stderr does not start with the unknown command")
     for name, argv in (("unknown-command-json", ["--json", "bogus-command"]),
                        ("unknown-flag-json", ["--json", "task", "list", "--bogus"])):
         doc, _ = run.cli(name, argv, code=2, token=None)

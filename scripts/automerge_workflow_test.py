@@ -33,6 +33,7 @@ class AutoMergeWorkflowTest(unittest.TestCase):
         workflow_name: str = "CI",
         changed_files: int = 1,
         returned_files: int = 1,
+        dispatch_exit: int = 0,
     ) -> tuple[subprocess.CompletedProcess[str], str]:
         with tempfile.TemporaryDirectory(prefix="hypertask-automerge-test-") as directory:
             root = Path(directory)
@@ -73,7 +74,7 @@ if [ "$1" = "api" ] && [[ " $* " == *"/actions/runs/123"* ]]; then
   exit 0
 fi
 if [ "$1 $2" = "pr merge" ]; then printf 'merge %s\n' "$*" >> "$MERGE_LOG"; exit 0; fi
-if [ "$1 $2" = "workflow run" ]; then printf 'dispatch %s\n' "$*" >> "$MERGE_LOG"; exit 0; fi
+if [ "$1 $2" = "workflow run" ]; then printf 'dispatch %s\n' "$*" >> "$MERGE_LOG"; exit "$DISPATCH_EXIT"; fi
 echo "unexpected gh call: $*" >&2
 exit 2
 """,
@@ -102,6 +103,7 @@ exit 2
                     "CHANGED_FILES": str(changed_files),
                     "RETURNED_FILES": str(returned_files),
                     "MERGE_LOG": str(merge_log),
+                    "DISPATCH_EXIT": str(dispatch_exit),
                 },
                 text=True,
                 capture_output=True,
@@ -116,7 +118,18 @@ exit 2
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("MERGED #42", result.stdout)
         self.assertIn("--match-head-commit 0000000000000000000000000000000000000000", merges)
-        self.assertNotIn("workflow run", merges)
+
+    def test_merge_dispatches_ci_on_main_once(self) -> None:
+        for dispatch_exit in (0, 1):
+            with self.subTest(dispatch_exit=dispatch_exit):
+                result, merges = self.run_evaluator("SUCCESS", dispatch_exit=dispatch_exit)
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                merge, *dispatches = merges.splitlines()
+                self.assertTrue(merge.startswith("merge pr merge 42 "), merges)
+                self.assertEqual(dispatches, ["dispatch workflow run ci.yml --repo owner/repository --ref main"])
+                warned = "::warning::Failed to dispatch post-merge CI on main" in result.stdout
+                self.assertEqual(warned, dispatch_exit != 0, result.stdout)
 
     def test_non_green_required_check_blocks_merge(self) -> None:
         for state in ("FAILURE", "PENDING", "MISSING"):

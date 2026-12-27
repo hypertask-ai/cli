@@ -18,6 +18,19 @@ CREATES = {
     "/mcp/tasks/create": ("task", "create", "--project", "15", "--title", "Safe retry"),
     "/mcp/comments": ("comment", "add", "HTPR-1", "--text", "<p>Safe retry</p>"),
 }
+UNFLAGGED = {
+    "/mcp/admin/keys": ("admin", "keys", "create", "--name", "K"),
+    "/mcp/custom-fields": ("fields", "create", "--project", "15", "--name", "F"),
+    "/mcp/decisions": ("decision", "create", "HTPR-1", "--question", "Q", "--option", "a", "--option", "b"),
+    "/mcp/drafts": ("draft", "create", "HTPR-1", "--text", "x"),
+    "/mcp/projects/15/labels": ("labels", "create", "--project", "15", "--name", "L"),
+    "/mcp/projects/15/sections": ("section", "create", "--project", "15", "--title", "S"),
+    "/mcp/skills": ("skills", "create", "--name", "s", "--body", "b"),
+    "/mcp/time/log": ("time", "log", "HTPR-1", "30"),
+    "/mcp/time/start": ("time", "start", "HTPR-1"),
+    "/mcp/view": ("view", "create", "--project", "15", "--title", "V"),
+    "/mcp/webhooks": ("webhook", "configure", "--url", "https://example.test/hook"),
+}
 GENERATED = re.compile(r"ht-cli-[0-9a-f]{32}")
 HINT = re.compile(r"\nNext: .*retry the same command with --idempotency-key (\S+) ")
 OUTAGE = {"success": False, "error": "fixture outage"}
@@ -124,6 +137,15 @@ def check_create(run, path, create):
         assert result.returncode == 2 and not Handler.keys, (bad, result, Handler.keys)
 
 
+def check_unflagged(run, path, create):
+    for fault in ("drop", "outage"):
+        reset([fault])
+        result = run(*create)
+        assert result.returncode == 0, (fault, result)
+        assert len(Handler.keys) == 2 and len(set(Handler.keys)) == 1, (path, fault, Handler.keys)
+        assert GENERATED.fullmatch(Handler.keys[0] or "") and Handler.items == [path], (fault, Handler.keys, Handler.items)
+
+
 def check_controls(run):
     reset()
     for _ in range(2):
@@ -133,6 +155,10 @@ def check_controls(run):
     reset(always="outage")
     assert run("raw", "POST", "/mcp/tasks/create", "{}").returncode == 7
     assert Handler.keys == [None], "a create without a key must never be repeated"
+
+    for words in (("admin", "tokens", "mint"), ("admin", "agents", "create", "--name", "A")):
+        reset(always="outage")
+        assert run(*words).returncode == 7 and Handler.keys == [None], (words, Handler.keys)
 
     reset(always="outage")
     result = run(*CREATES["/mcp/comments"], "--improve")
@@ -160,6 +186,8 @@ def main():
             check_controls(run)
             for path, create in CREATES.items():
                 check_create(run, path, create)
+            for path, create in UNFLAGGED.items():
+                check_unflagged(run, path, create)
     finally:
         server.shutdown()
         server.server_close()
