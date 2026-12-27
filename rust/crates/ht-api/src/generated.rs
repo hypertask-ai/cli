@@ -31,6 +31,14 @@ pub enum Action {
     Read,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Intent {
+    #[serde(rename = "assign")]
+    Assign,
+    #[serde(rename = "unassign")]
+    Unassign,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateCommentRequestAttachment {
     pub filename: String,
@@ -147,6 +155,80 @@ pub struct ReleaseLeaseRequest {
     pub task_id: TaskId,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lease_token: Option<Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssignRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<TaskId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ticket_number: Option<TicketKey>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unique_index: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<BoardId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub intent: Option<Intent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assign_self: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateSectionRequest {
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_section_id: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateSectionRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub move_after_section_id: Option<u64>,
+    #[serde(default = "Patch::keep", skip_serializing_if = "Patch::is_keep")]
+    pub is_done: Patch<bool>,
+    #[serde(default = "Patch::keep", skip_serializing_if = "Patch::is_keep")]
+    pub auto_assign: Patch<Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimerRequest {
+    pub task: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogTimeRequest {
+    pub task: String,
+    pub minutes: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(default = "Patch::keep", skip_serializing_if = "Patch::is_keep")]
+    pub note: Patch<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timezone_offset_minutes: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateTimeRequest {
+    pub entry_id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timezone_offset_minutes: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeleteTimeRequest {
+    pub entry_id: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

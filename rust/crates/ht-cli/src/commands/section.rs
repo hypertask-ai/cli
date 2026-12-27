@@ -1,11 +1,16 @@
 //! `section`: list, create, rename, reorder, mark done, auto-assign and delete board columns.
 use clap::Subcommand;
+use ht_api::generated::{CreateSectionRequest, UpdateSectionRequest};
+use ht_api::tasks::Patch;
 use ht_core::ids::BoardId;
 use ht_core::{Api, CliError, Query};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::resolve::section_id;
 use super::{ListArgs, board, idempotency, positive, usage};
+
+const UNCHANGED: UpdateSectionRequest =
+    UpdateSectionRequest { title: None, move_after_section_id: None, is_done: Patch::Keep, auto_assign: Patch::Keep };
 
 #[derive(Subcommand, Debug)]
 pub enum SectionCommand {
@@ -94,7 +99,8 @@ pub fn run(api: &dyn Api, command: &SectionCommand) -> Result<Value, CliError> {
             idempotency::create(api, &path, &body)
         }
         SectionCommand::Rename { project, section, title } => {
-            api.patch(&section_path(api, project, section)?, &json!({"title": title}))
+            let request = UpdateSectionRequest { title: Some(title.clone()), ..UNCHANGED };
+            api.patch(&section_path(api, project, section)?, &ht_api::body(&request)?)
         }
         SectionCommand::Reorder { project, section, after } => {
             let board = board(project)?;
@@ -103,14 +109,15 @@ pub fn run(api: &dyn Api, command: &SectionCommand) -> Result<Value, CliError> {
             if after == moved {
                 return Err(usage("a section cannot be placed after itself"));
             }
-            api.patch(&format!("{}/{moved}", sections_path(&board)), &json!({"move_after_section_id": after}))
+            let request = UpdateSectionRequest { move_after_section_id: Some(after), ..UNCHANGED };
+            api.patch(&format!("{}/{moved}", sections_path(&board)), &ht_api::body(&request)?)
         }
         SectionCommand::Done { project, section, off, clear } => {
-            let body = done_body(*off, *clear)?;
+            let body = ht_api::body(&UpdateSectionRequest { is_done: done(*off, *clear)?, ..UNCHANGED })?;
             api.patch(&section_path(api, project, section)?, &body)
         }
         SectionCommand::Update { project, section, auto_assign } => {
-            let body = auto_assign_body(auto_assign)?;
+            let body = ht_api::body(&UpdateSectionRequest { auto_assign: assignee(auto_assign)?, ..UNCHANGED })?;
             api.patch(&section_path(api, project, section)?, &body)
         }
         SectionCommand::Delete { project, section } => api.delete(&section_path(api, project, section)?),
@@ -129,32 +136,29 @@ fn section_path(api: &dyn Api, project: &str, section: &str) -> Result<String, C
 }
 
 fn create_request(project: &str, title: &str, after: Option<&str>) -> Result<(String, Value), CliError> {
-    let mut body = json!({"title": title});
-    if let Some(after) = after {
-        body["after_section_id"] = positive(after, "after")?.into();
-    }
-    Ok((sections_path(&board(project)?), body))
+    let after_section_id = after.map(|after| positive(after, "after")).transpose()?;
+    let request = CreateSectionRequest { title: title.to_owned(), after_section_id };
+    Ok((sections_path(&board(project)?), ht_api::body(&request)?))
 }
 
 /// `--clear` sends `null`, `--off` sends `false`, neither sends `true`.
-fn done_body(off: bool, clear: bool) -> Result<Value, CliError> {
+fn done(off: bool, clear: bool) -> Result<Patch<bool>, CliError> {
     match (off, clear) {
         (true, true) => Err(usage("--off and --clear cannot be combined")),
-        (_, true) => Ok(json!({"is_done": null})),
-        (off, false) => Ok(json!({"is_done": !off})),
+        (_, true) => Ok(Patch::Clear),
+        (off, false) => Ok(Patch::Set(!off)),
     }
 }
 
 /// `none` clears the rule, digits are a user id, anything else is an agent UUID.
-fn auto_assign_body(value: &str) -> Result<Value, CliError> {
-    let assignee = match value {
-        "none" => Value::Null,
+fn assignee(value: &str) -> Result<Patch<Value>, CliError> {
+    Ok(match value {
+        "none" => Patch::Clear,
         digits if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) => {
-            positive(digits, "auto-assign")?.into()
+            Patch::Set(positive(digits, "auto-assign")?.into())
         }
-        uuid => uuid.into(),
-    };
-    Ok(json!({"auto_assign": assignee}))
+        uuid => Patch::Set(uuid.into()),
+    })
 }
 
 #[cfg(test)]

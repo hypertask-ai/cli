@@ -1,25 +1,25 @@
 use std::path::PathBuf;
 
 use clap::Args;
+use ht_api::Reply;
 use ht_api::tasks::{
     ContentType, CreateTaskRequest, CreateTaskResponse, LabelId, LabelListResponse, Patch, TaskDetails,
     UpdateTaskRequest,
 };
-use ht_api::{Failure, Reply};
 use ht_core::http::decode;
 use ht_core::ids::{BoardId, TaskId};
 use ht_core::{Api, CliError, Method};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::assign::{self, Assignee};
 use super::{Ticket, invalid, positive_id, with_task_link};
 use crate::commands::idempotency::KeyArg;
+use crate::commands::lease::Lease;
 use crate::commands::resolve::{self, TaskRef, access_denied, board_number, integer_field, not_a_member, section_id};
 use crate::commands::rich_text::html_or_markdown;
 use crate::commands::{missing, option_list, read_file, usage};
 
 const MAX_DESCRIPTION: usize = 2 * 1024 * 1024;
-const NO_LEASE: &str = "Caller holds no agent mutation lease";
 
 #[derive(Args, Debug)]
 pub struct TaskFields {
@@ -221,7 +221,7 @@ pub fn update(api: &dyn Api, args: &UpdateArgs) -> Result<Value, CliError> {
         return api.get(ticket.query("/mcp/tasks")?.as_str());
     }
     let reply = if changes || !assignees.is_empty() {
-        update_with_lease(&mut ticket, &ht_api::body(&request)?)?
+        Lease::new(api).post("/mcp/tasks/update", &ht_api::body(&request)?, || Ok(ticket.task()?.id))?
     } else {
         api.get(ticket.query("/mcp/tasks")?.as_str())?
     };
@@ -382,19 +382,6 @@ pub fn label_ids(
         })
     };
     inputs.iter().map(find).collect()
-}
-
-fn update_with_lease(ticket: &mut Ticket, body: &Value) -> Result<Value, CliError> {
-    let api = ticket.api;
-    let (status, text) = api.request(Method::Post, "/mcp/tasks/update", Some(body))?;
-    if !Failure::read(&text).error_contains(NO_LEASE) {
-        return decode(status, &text);
-    }
-    let id = ticket.task()?.id;
-    api.post("/mcp/tasks/lease/claim", Some(&json!({"task_id": id, "ttl_seconds": 120})))?;
-    let retried = api.post("/mcp/tasks/update", Some(body));
-    api.post("/mcp/tasks/lease/release", Some(&json!({"task_id": id}))).ok();
-    retried
 }
 
 pub fn confirm_section(api: &dyn Api, task_id: &TaskId, section: u64) -> Result<(), CliError> {

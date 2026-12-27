@@ -1,10 +1,13 @@
-use ht_core::ids::TaskId;
-use ht_core::{Api, CliError};
+use ht_api::generated::{AssignRequest, Intent};
+use ht_api::tasks::{TaskTarget, UpdateTaskRequest};
+use ht_core::CliError;
+use ht_core::ids::{TaskId, TicketKey};
 use serde_json::{Map, Value, json};
 
 use super::guard::guard;
 use super::state::{append_seen, paths};
 use super::{HandArgs, JoinArgs, MoveArgs, SayArgs, Session, TicketArgs};
+use crate::commands::lease::Lease;
 use crate::commands::resolve::{self, TaskRef, integer_field};
 use crate::commands::{board, idempotency, missing, positive, render, usage};
 
@@ -19,15 +22,29 @@ fn normalized(ticket: &str) -> Result<String, CliError> {
     resolve::normalized_ticket(ticket).ok_or_else(|| usage(format!("invalid ticket: {ticket}")))
 }
 
-fn lookup(session: &Session, ticket: &str, args: &TicketArgs) -> Result<resolve::Task, CliError> {
-    resolve::task(session.api, &TaskRef::Ticket(resolve::ticket_key(ticket)?), args.scope.project.as_deref())
+fn lookup(session: &Session, ticket: &TicketKey, args: &TicketArgs) -> Result<resolve::Task, CliError> {
+    resolve::task(session.api, &TaskRef::Ticket(ticket.clone()), args.scope.project.as_deref())
 }
 
-fn with_lease<T>(api: &dyn Api, task: &TaskId, work: impl FnOnce() -> Result<T, CliError>) -> Result<T, CliError> {
-    api.post("/mcp/tasks/lease/claim", Some(&json!({"task_id": task, "ttl_seconds": 120})))?;
-    let result = work();
-    api.post("/mcp/tasks/lease/release", Some(&json!({"task_id": task}))).ok();
-    result
+/// Assigns or unassigns `agent`, or the calling agent when it is `None`.
+fn change_agent(
+    lease: &mut Lease,
+    ticket: &TicketKey,
+    task: &TaskId,
+    agent: Option<&str>,
+    intent: Intent,
+) -> Result<Value, CliError> {
+    let request = AssignRequest {
+        task_id: None,
+        ticket_number: Some(ticket.clone()),
+        unique_index: None,
+        project_id: None,
+        intent: Some(intent),
+        user_id: None,
+        agent_id: agent.map(str::to_owned),
+        assign_self: agent.is_none().then_some(true),
+    };
+    lease.post("/mcp/assignees/assign", &ht_api::body(&request)?, || Ok(task.clone()))
 }
 
 pub fn say(session: &Session, args: &SayArgs) -> Result<String, CliError> {
@@ -59,48 +76,48 @@ pub fn say(session: &Session, args: &SayArgs) -> Result<String, CliError> {
 }
 
 pub fn assign_self(session: &Session, args: &TicketArgs, intent: &str) -> Result<String, CliError> {
-    let ticket = normalized(&args.ticket)?;
-    guard(session, args.scope.slug.as_deref(), Some(ticket.as_str()))?;
+    let ticket = resolve::ticket_key(&args.ticket)?;
+    guard(session, args.scope.slug.as_deref(), Some(ticket.get()))?;
     let task = lookup(session, &ticket, args)?;
-    let body = json!({"ticket_number": ticket, "assign_self": true, "intent": intent});
-    let reply = with_lease(session.api, &task.id, || session.api.post("/mcp/assignees/assign", Some(&body)))?;
+    let intent = if intent == "unassign" { Intent::Unassign } else { Intent::Assign };
+    let reply = change_agent(&mut Lease::new(session.api), &ticket, &task.id, None, intent)?;
     Ok(render(&reply))
 }
 
 pub fn move_ticket(session: &Session, args: &MoveArgs) -> Result<String, CliError> {
     let target = &args.target;
-    let ticket = normalized(&target.ticket)?;
+    let ticket = resolve::ticket_key(&target.ticket)?;
     let section = args.column.as_deref().or(args.section.as_deref()).or(args.to.as_deref());
     let section = section.ok_or_else(|| missing("section (or --section <name>)"))?;
-    guard(session, target.scope.slug.as_deref(), Some(ticket.as_str()))?;
+    guard(session, target.scope.slug.as_deref(), Some(ticket.get()))?;
     let task = lookup(session, &ticket, target)?;
     let section = resolve::section_id(session.api, &board(&task.project_id.to_string())?, section)?;
-    let body = json!({"ticket_number": ticket, "sectionId": section});
-    Ok(render(&session.api.post("/mcp/tasks/update", Some(&body))?))
+    let mut request = UpdateTaskRequest::new(TaskTarget::Ticket { ticket_number: ticket, project_id: None });
+    request.section_id = Some(section);
+    Ok(render(&session.api.post("/mcp/tasks/update", Some(&ht_api::body(&request)?))?))
 }
 
 pub fn hand(session: &Session, args: &HandArgs) -> Result<String, CliError> {
     let target = &args.target;
-    let ticket = normalized(&target.ticket)?;
-    guard(session, target.scope.slug.as_deref(), Some(ticket.as_str()))?;
+    let ticket = resolve::ticket_key(&target.ticket)?;
+    guard(session, target.scope.slug.as_deref(), Some(ticket.get()))?;
     let task = lookup(session, &ticket, target)?;
-    let reply = with_lease(session.api, &task.id, || {
-        let body = json!({"ticket_number": ticket, "agent_id": args.agent, "intent": "assign"});
-        let reply = session.api.post("/mcp/assignees/assign", Some(&body))?;
-        if !args.add {
-            remove_other_agents(session.api, &ticket, &args.agent, &reply)?;
+    let mut lease = Lease::new(session.api);
+    let reply = change_agent(&mut lease, &ticket, &task.id, Some(&args.agent), Intent::Assign)?;
+    if !args.add {
+        for agent in other_agents(&reply, &args.agent)? {
+            change_agent(&mut lease, &ticket, &task.id, Some(agent), Intent::Unassign)?;
         }
-        Ok(reply)
-    })?;
+    }
     Ok(render(&reply))
 }
 
-fn remove_other_agents(api: &dyn Api, ticket: &str, keep: &str, reply: &Value) -> Result<(), CliError> {
+fn other_agents<'a>(reply: &'a Value, keep: &str) -> Result<Vec<&'a str>, CliError> {
     if !reply.is_object() {
         return Err(invalid("assignee object"));
     }
     let assignees = match reply.get("assignees") {
-        None => return Ok(()),
+        None => return Ok(Vec::new()),
         Some(Value::Array(assignees)) => assignees,
         Some(_) => return Err(invalid("assignee list")),
     };
@@ -108,11 +125,7 @@ fn remove_other_agents(api: &dyn Api, ticket: &str, keep: &str, reply: &Value) -
         let agent = assignee.get("agent").filter(|agent| agent.is_object())?;
         agent["id"].as_str().or_else(|| agent["agentId"].as_str())
     });
-    for agent in agents.filter(|&agent| agent != keep) {
-        let body = json!({"ticket_number": ticket, "agent_id": agent, "intent": "unassign"});
-        api.post("/mcp/assignees/assign", Some(&body))?;
-    }
-    Ok(())
+    Ok(agents.filter(|&agent| agent != keep).collect())
 }
 
 pub fn owner(session: &Session, human: bool) -> Result<String, CliError> {
@@ -202,6 +215,8 @@ mod tests {
 
     const TASK: (u16, &str) = (200, r#"{"success":true,"tasks":[{"id":41,"projectId":15}]}"#);
     const OK: (u16, &str) = (200, r#"{"success":true}"#);
+    const NO_LEASE: (u16, &str) =
+        (409, r#"{"success":false,"error":"Caller holds no agent mutation lease for this task."}"#);
 
     fn claim() -> Sent {
         post("/mcp/tasks/lease/claim", json!({"task_id": 41, "ttl_seconds": 120}))
@@ -247,18 +262,28 @@ mod tests {
     }
 
     #[test]
-    fn take_and_drop_assign_the_active_agent_inside_a_lease() {
-        let replies = [TASK, OK, (200, r#"{"success":true,"assigned":true}"#), OK];
-        let outcome = drive(&["take", "htpr-5778"], &Fixture { replies: &replies, ..Fixture::default() });
-        assert_eq!(outcome.result.unwrap(), r#"{"success":true,"assigned":true}"#);
-        let assign = json!({"ticket_number": "HTPR-5778", "assign_self": true, "intent": "assign"});
+    fn take_and_drop_claim_a_lease_only_when_the_server_asks() {
+        let assigned = (200, r#"{"success":true,"assigned":true}"#);
         let lookup = get("/mcp/tasks?ticket_number=HTPR-5778");
-        assert_eq!(outcome.calls, [lookup.clone(), claim(), post("/mcp/assignees/assign", assign), release()]);
-        let replies = [TASK, OK, (400, r#"{"error":"nope"}"#), OK];
-        let outcome = drive(&["drop", "HTPR-5778"], &Fixture { replies: &replies, ..Fixture::default() });
-        assert_eq!(outcome.code(), Some(2));
-        let unassign = json!({"ticket_number": "HTPR-5778", "assign_self": true, "intent": "unassign"});
-        assert_eq!(outcome.calls, [lookup, claim(), post("/mcp/assignees/assign", unassign), release()]);
+        for (command, intent) in [("take", "assign"), ("drop", "unassign")] {
+            let body = json!({"ticket_number": "HTPR-5778", "assign_self": true, "intent": intent});
+            let write = post("/mcp/assignees/assign", body);
+            let run =
+                |replies: &[(u16, &str)]| drive(&[command, "htpr-5778"], &Fixture { replies, ..Fixture::default() });
+            let held = run(&[TASK, assigned]);
+            assert_eq!(held.result.unwrap(), assigned.1);
+            assert_eq!(held.calls, [lookup.clone(), write.clone()]);
+            let leased = [lookup.clone(), write.clone(), claim(), write.clone(), release()];
+            let asked = run(&[TASK, NO_LEASE, OK, assigned, OK]);
+            assert_eq!(asked.result.unwrap(), assigned.1);
+            assert_eq!(asked.calls, leased);
+            let coded = (409, r#"{"error":"no","code":"agent_mutation_lease_missing"}"#);
+            let failed = run(&[TASK, coded, OK, (400, r#"{"error":"nope"}"#), OK]);
+            assert_eq!(failed.code(), Some(2));
+            assert_eq!(failed.calls, leased);
+            let refused = run(&[TASK, (409, r#"{"error":"Task has an active agent mutation lease."}"#)]);
+            assert_eq!(refused.calls, [lookup.clone(), write]);
+        }
     }
 
     #[test]
@@ -287,7 +312,7 @@ mod tests {
             r#"{"success":true,"assignees":[{"agent":{"id":"agent-new"}},"#,
             r#"{"agent":{"agentId":"agent-old"}},{"user":{"id":3}}]}"#
         );
-        let fixture = Fixture { replies: &[TASK, OK, (200, assigned), OK, OK], ..Fixture::default() };
+        let fixture = Fixture { replies: &[TASK, NO_LEASE, OK, (200, assigned), OK, OK], ..Fixture::default() };
         let outcome = drive(&["hand", "HTPR-5778", "agent-new"], &fixture);
         assert_eq!(outcome.result.unwrap(), assigned);
         let assign = json!({"ticket_number": "HTPR-5778", "agent_id": "agent-new", "intent": "assign"});
@@ -295,15 +320,16 @@ mod tests {
         let lookup = get("/mcp/tasks?ticket_number=HTPR-5778");
         let expected = [
             lookup.clone(),
+            post("/mcp/assignees/assign", assign.clone()),
             claim(),
             post("/mcp/assignees/assign", assign.clone()),
             post("/mcp/assignees/assign", unassign),
             release(),
         ];
         assert_eq!(outcome.calls, expected);
-        let fixture = Fixture { replies: &[TASK, OK, (200, assigned), OK], ..Fixture::default() };
+        let fixture = Fixture { replies: &[TASK, (200, assigned)], ..Fixture::default() };
         let outcome = drive(&["hand", "HTPR-5778", "agent-new", "--add"], &fixture);
-        assert_eq!(outcome.calls, [lookup, claim(), post("/mcp/assignees/assign", assign), release()]);
+        assert_eq!(outcome.calls, [lookup, post("/mcp/assignees/assign", assign)]);
     }
 
     #[test]

@@ -1,10 +1,12 @@
 use std::cmp::Ordering;
 
 use clap::{Args, Subcommand};
+use ht_api::generated::{DeleteTimeRequest, LogTimeRequest, TimerRequest, UpdateTimeRequest};
+use ht_api::tasks::Patch;
 use ht_core::{Api, CliError, Query};
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 
-use super::task::{insert_text, positive_id};
+use super::task::positive_id;
 use super::{idempotency, integer, usage};
 
 const NEGATIVE_FLAGS: &str = "negative time corrections do not accept --date, --note or --timezone-offset-minutes; use time update with an entry id";
@@ -106,15 +108,6 @@ pub struct ReportArgs {
     running: bool,
 }
 
-#[derive(Default)]
-struct EntryChange<'a> {
-    entry: i64,
-    minutes: Option<i64>,
-    date: Option<&'a str>,
-    offset: Option<i64>,
-    note: Option<&'a str>,
-}
-
 #[derive(Debug, PartialEq, Eq)]
 enum Correction {
     Update { entry: i64, minutes: i64 },
@@ -123,7 +116,7 @@ enum Correction {
 
 pub fn run(api: &dyn Api, command: &TimeCommand) -> Result<Value, CliError> {
     match command {
-        TimeCommand::Start(args) => idempotency::create(api, "/mcp/time/start", &json!({"task": args.task})),
+        TimeCommand::Start(args) => idempotency::create(api, "/mcp/time/start", &timer_body(args)?),
         TimeCommand::Stop(args) => timer(api, "stop", args),
         TimeCommand::Pause(args) => timer(api, "pause", args),
         TimeCommand::Resume(args) => timer(api, "resume", args),
@@ -148,7 +141,11 @@ pub fn run(api: &dyn Api, command: &TimeCommand) -> Result<Value, CliError> {
 }
 
 fn timer(api: &dyn Api, action: &str, args: &TaskArg) -> Result<Value, CliError> {
-    api.post(&format!("/mcp/time/{action}"), Some(&json!({"task": args.task})))
+    api.post(&format!("/mcp/time/{action}"), Some(&timer_body(args)?))
+}
+
+fn timer_body(args: &TaskArg) -> Result<Value, CliError> {
+    ht_api::body(&TimerRequest { task: args.task.clone() })
 }
 
 fn log(api: &dyn Api, args: &LogArgs) -> Result<Value, CliError> {
@@ -163,26 +160,25 @@ fn log(api: &dyn Api, args: &LogArgs) -> Result<Value, CliError> {
         }
         return correct_latest(api, &args.task, minutes);
     }
-    let mut body = Map::new();
-    body.insert("task".into(), args.task.clone().into());
-    body.insert("minutes".into(), minutes.into());
-    insert_text(&mut body, "date", args.fields.date.as_deref());
-    if let Some(offset) = offset {
-        body.insert("timezone_offset_minutes".into(), offset.into());
-    }
-    insert_text(&mut body, "note", args.fields.note.as_deref());
-    idempotency::create(api, "/mcp/time/log", &body.into())
+    let request = LogTimeRequest {
+        task: args.task.clone(),
+        minutes,
+        date: args.fields.date.clone(),
+        note: Patch::set_if(args.fields.note.clone()),
+        timezone_offset_minutes: offset,
+    };
+    idempotency::create(api, "/mcp/time/log", &ht_api::body(&request)?)
 }
 
 fn update(api: &dyn Api, args: &EntryUpdate) -> Result<Value, CliError> {
     let entry = positive_id(&args.target.entry, "entry-id")?;
     let minutes = args.minutes.as_deref().map(|value| positive_id(value, "minutes")).transpose()?;
-    let (date, note) = (args.fields.date.as_deref(), args.fields.note.as_deref());
+    let (date, note) = (args.fields.date.clone(), args.fields.note.clone());
     if minutes.is_none() && date.is_none() && note.is_none() {
         return Err(usage("provide at least one field to change: --minutes, --date or --note"));
     }
     let offset = args.fields.offset()?;
-    update_entry(api, &EntryChange { entry, minutes, date, offset, note })
+    update_entry(api, &UpdateTimeRequest { entry_id: entry, minutes, date, note, timezone_offset_minutes: offset })
 }
 
 fn correct_latest(api: &dyn Api, task: &str, minutes: i64) -> Result<Value, CliError> {
@@ -190,8 +186,15 @@ fn correct_latest(api: &dyn Api, task: &str, minutes: i64) -> Result<Value, CliE
     let mut path = Query::new("/mcp/time/report");
     path.add("task", task).add("user", "me");
     match plan(&api.get(path.as_str())?, decrement)? {
-        Correction::Update { entry, minutes } => {
-            update_entry(api, &EntryChange { entry, minutes: Some(minutes), ..EntryChange::default() })
+        Correction::Update { entry: entry_id, minutes } => {
+            let request = UpdateTimeRequest {
+                entry_id,
+                minutes: Some(minutes),
+                date: None,
+                note: None,
+                timezone_offset_minutes: None,
+            };
+            update_entry(api, &request)
         }
         Correction::Delete(entry) => delete_entry(api, entry),
     }
@@ -223,22 +226,12 @@ fn plan(report: &Value, decrement: i64) -> Result<Correction, CliError> {
     Err(usage("no completed time entry found for this task"))
 }
 
-fn update_entry(api: &dyn Api, change: &EntryChange) -> Result<Value, CliError> {
-    let mut body = Map::new();
-    body.insert("entry_id".into(), change.entry.into());
-    if let Some(minutes) = change.minutes {
-        body.insert("minutes".into(), minutes.into());
-    }
-    insert_text(&mut body, "date", change.date);
-    if let Some(offset) = change.offset {
-        body.insert("timezone_offset_minutes".into(), offset.into());
-    }
-    insert_text(&mut body, "note", change.note);
-    api.post("/mcp/time/update", Some(&body.into()))
+fn update_entry(api: &dyn Api, request: &UpdateTimeRequest) -> Result<Value, CliError> {
+    api.post("/mcp/time/update", Some(&ht_api::body(request)?))
 }
 
 fn delete_entry(api: &dyn Api, entry: i64) -> Result<Value, CliError> {
-    api.post("/mcp/time/delete", Some(&json!({"entry_id": entry})))
+    api.post("/mcp/time/delete", Some(&ht_api::body(&DeleteTimeRequest { entry_id: entry })?))
 }
 
 #[cfg(test)]
