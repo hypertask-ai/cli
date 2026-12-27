@@ -1,13 +1,28 @@
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
+use ht_api::tasks::Patch;
+use ht_core::http::serde::Serialize;
 use ht_core::{Api, CliError, Query};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
-use super::task::{insert_text, positive_id};
+use super::task::positive_id;
 use super::{confirm, idempotency, read_file};
 
 const HTML_LIMIT: usize = 500_000;
+
+#[derive(Default, Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+struct ReportRequest<'a> {
+    project_id: i64,
+    slug: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<&'a str>,
+    #[serde(skip_serializing_if = "Patch::is_keep")]
+    description: Patch<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    body_html: Option<String>,
+}
 
 #[derive(Subcommand, Debug)]
 pub enum ReportCommand {
@@ -101,23 +116,22 @@ fn read(api: &dyn Api, route: &str, project: &str, slug: Option<&str>) -> Result
 }
 
 fn report_body(target: &ReportSlug, fields: Option<&ReportFields>, clear: bool) -> Result<Value, CliError> {
-    let mut body = Map::new();
-    body.insert("project_id".into(), positive_id(&target.project, "project")?.into());
-    body.insert("slug".into(), target.slug.clone().into());
+    let project_id = positive_id(&target.project, "project")?;
+    let mut request = ReportRequest { project_id, slug: &target.slug, ..ReportRequest::default() };
     if let Some(fields) = fields {
-        insert_text(&mut body, "title", fields.title.as_deref());
+        request.title = fields.title.as_deref();
         if clear {
-            body.insert("description".into(), Value::Null);
+            request.description = Patch::Clear;
         } else {
-            insert_text(&mut body, "description", fields.description.as_deref());
+            request.description = Patch::set_if(fields.description.as_deref());
         }
         if let Some(file) = &fields.html_file {
-            body.insert("body_html".into(), read_file(file, HTML_LIMIT)?.into());
+            request.body_html = Some(read_file(file, HTML_LIMIT)?);
         } else {
-            insert_text(&mut body, "body_html", fields.body.as_deref());
+            request.body_html.clone_from(&fields.body);
         }
     }
-    Ok(body.into())
+    ht_api::body(&request)
 }
 
 #[cfg(test)]
@@ -165,6 +179,15 @@ mod tests {
         let delete = sent(&["delete", "weekly", "--project", "15", "--confirm"]);
         let body = json!({"project_id": 15, "slug": "weekly"});
         assert_eq!(delete, (Method::Post, "/mcp/reports/delete".into(), Some(body)));
+    }
+
+    #[test]
+    fn a_full_report_is_sent_and_clearing_wins_over_a_description() {
+        let full = "create w --project 15 --title T --description D --body x".split(' ').collect::<Vec<_>>();
+        let want = r#"{"project_id":15,"slug":"w","title":"T","description":"D","body_html":"x"}"#;
+        assert_eq!(sent(&full).2.unwrap().to_string(), want);
+        let clear = sent(&["update", "w", "--project", "15", "--description", "D", "--clear-description"]);
+        assert_eq!(clear.2, Some(json!({"project_id": 15, "slug": "w", "description": null})));
     }
 
     #[test]
