@@ -166,10 +166,8 @@ mod tests {
         }
         let history = [(200, r#"{"messages":[{"id":"m1","role":"human"}]}"#)];
         assert_eq!(keys(&["chat", "reply", "chat-1", "--text", "x"], &history).len(), 1);
-        let replies = [
-            (200, r#"{"success":true,"comment":{"id":7}}"#),
-            (200, r#"{"success":true,"attachments":[{"id":1}]}"#),
-        ];
+        let replies =
+            [(200, r#"{"success":true,"comment":{"id":7}}"#), (200, r#"{"success":true,"attachments":[{"id":1}]}"#)];
         let attach = ["comment", "add", "HTPR-1", "--text", "x", "--attach", "https://example.test/a.png"];
         let sent = keys(&attach, &replies);
         assert!(sent.len() == 2 && sent[0] != sent[1], "{sent:?}");
