@@ -1,8 +1,11 @@
 use std::path::Path;
 
+use ht_api::generated::CreateCommentRequestAttachment;
+use ht_api::tasks::TaskTarget;
+use ht_core::http::serde::Serialize;
 use ht_core::ids::CommentId;
 use ht_core::{Api, CliError};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::idempotency;
 use super::resolve::TaskRef;
@@ -10,6 +13,16 @@ use super::usage;
 
 const MAX_FILE_SIZE: usize = 3 * 1024 * 1024;
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+struct AttachRequest<'a> {
+    #[serde(flatten)]
+    task: TaskTarget,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    comment_id: Option<&'a CommentId>,
+    files: [CreateCommentRequestAttachment; 1],
+}
 
 pub fn validate_inputs(inputs: &[String]) -> Result<(), CliError> {
     for input in inputs.iter().filter(|input| !is_url(input)) {
@@ -45,21 +58,9 @@ fn upload_one(
     comment_id: Option<&CommentId>,
     input: &str,
 ) -> Result<Value, CliError> {
-    let part = if is_url(input) {
-        json!({"filename": url_filename(input), "content_type": mime_type(input), "url": input})
-    } else {
-        let data = read(input)?;
-        let filename = Path::new(input).file_name().map_or_else(|| input.into(), |name| name.to_string_lossy());
-        let content_type = sniff_mime(&data).unwrap_or_else(|| mime_type(input));
-        json!({"filename": filename, "content_type": content_type, "data": base64(&data)})
-    };
-    let mut body = Map::new();
-    reference.add_body(&mut body, project)?;
-    if let Some(id) = comment_id {
-        body.insert("comment_id".into(), id.clone().into());
-    }
-    body.insert("files".into(), json!([part]));
-    let mut reply = idempotency::create(api, "/mcp/tasks/attachments", &body.into())?;
+    let file = file_part(input)?;
+    let request = AttachRequest { task: reference.target(project)?, comment_id, files: [file] };
+    let mut reply = idempotency::create(api, "/mcp/tasks/attachments", &ht_api::body(&request)?)?;
     let invalid = || CliError::Server("the server reply has no linked attachment".into());
     if reply["success"] != true {
         return Err(invalid());
@@ -69,6 +70,25 @@ fn upload_one(
         return Err(invalid());
     }
     Ok(attachment.take())
+}
+
+fn file_part(input: &str) -> Result<CreateCommentRequestAttachment, CliError> {
+    if is_url(input) {
+        return Ok(CreateCommentRequestAttachment {
+            filename: url_filename(input),
+            content_type: mime_type(input).to_owned(),
+            data: None,
+            url: Some(input.to_owned()),
+        });
+    }
+    let data = read(input)?;
+    let filename = Path::new(input).file_name().map_or_else(|| input.into(), |name| name.to_string_lossy());
+    Ok(CreateCommentRequestAttachment {
+        filename: filename.into_owned(),
+        content_type: sniff_mime(&data).unwrap_or_else(|| mime_type(input)).to_owned(),
+        data: Some(base64(&data)),
+        url: None,
+    })
 }
 
 fn read(input: &str) -> Result<Vec<u8>, CliError> {
@@ -140,7 +160,7 @@ mod tests {
     use ht_core::ids::CommentId;
     use serde_json::json;
 
-    use super::{base64, mime_type, sniff_mime, upload, url_filename};
+    use super::{AttachRequest, base64, file_part, mime_type, sniff_mime, upload, url_filename};
     use crate::commands::fake::FakeApi;
     use crate::commands::resolve::TaskRef;
 
@@ -163,6 +183,19 @@ mod tests {
             assert_eq!(base64(plain.as_bytes()), encoded, "{plain}");
         }
         assert_eq!(base64(&[0xff, 0xfe]), "//4=");
+    }
+
+    #[test]
+    fn a_local_file_is_sent_as_data_without_a_url_or_an_empty_comment_id() {
+        let path = std::env::temp_dir().join(format!("ht-attach-{}.txt", std::process::id()));
+        std::fs::write(&path, "foo").unwrap();
+        let file = file_part(path.to_str().unwrap());
+        std::fs::remove_file(&path).unwrap();
+        let task = TaskRef::parse("HTPR-6834").unwrap().target(Some("15")).unwrap();
+        let body = ht_api::body(&AttachRequest { task, comment_id: None, files: [file.unwrap()] }).unwrap();
+        let name = path.file_name().unwrap().to_str();
+        let file = json!({"filename": name, "content_type": "text/plain", "data": "Zm9v"});
+        assert_eq!(body, json!({"ticket_number": "HTPR-6834", "project_id": 15, "files": [file]}));
     }
 
     #[test]

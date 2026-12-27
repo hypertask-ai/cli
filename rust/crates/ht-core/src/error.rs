@@ -19,17 +19,65 @@ const MEMBERSHIP_HINT: &str = concat!(
     "Keep the current token; replacing it does not grant access."
 );
 
+/// Why a request got no usable reply. Error reports group failures by `name`, so a name never changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetworkCause {
+    ConnectionReset,
+    BrokenPipe,
+    ConnectionRefused,
+    TimedOut,
+    Truncated,
+    Closed,
+    UnknownHost,
+    Tls,
+    TooManyRedirects,
+    RedirectWithoutLocation,
+    InvalidRedirect,
+    RedirectDowngrade,
+    Other,
+}
+
+impl NetworkCause {
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ConnectionReset => "ConnectionResetByPeer",
+            Self::BrokenPipe => "BrokenPipe",
+            Self::ConnectionRefused => "ConnectionRefused",
+            Self::TimedOut => "ConnectionTimedOut",
+            Self::Truncated => "HttpRequestTruncated",
+            Self::Closed => "HttpConnectionClosing",
+            Self::UnknownHost => "UnknownHostName",
+            Self::Tls => "TlsInitializationFailed",
+            Self::TooManyRedirects => "TooManyHttpRedirects",
+            Self::RedirectWithoutLocation => "HttpRedirectLocationMissing",
+            Self::InvalidRedirect => "HttpRedirectLocationInvalid",
+            Self::RedirectDowngrade => "HttpRedirectDowngrade",
+            Self::Other => "HttpTransferFailed",
+        }
+    }
+
+    /// The connection was open and then dropped, so a request that is safe to repeat may be sent again.
+    #[must_use]
+    pub fn is_drop(self) -> bool {
+        matches!(self, Self::ConnectionReset | Self::BrokenPipe | Self::Truncated | Self::Closed)
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum CliError {
     Unexpected(String),
     Refused(String),
     Usage(String),
     Auth(String),
+    /// The server answered 401 to the token.
+    RejectedLogin(String),
     NotFound(String),
     Permission(String),
     RateLimited(String),
     Server(String),
     Network(String),
+    Transport(NetworkCause, String),
     Config(String),
     Detailed(Box<Detail>),
 }
@@ -77,7 +125,7 @@ impl CliError {
 
     #[must_use]
     pub fn is_rejected_login(&self) -> bool {
-        self.kind() == "auth" && self.message().starts_with(REJECTED)
+        matches!(self.root(), Self::RejectedLogin(_))
     }
 
     #[must_use]
@@ -143,15 +191,17 @@ impl CliError {
     /// The name an error report gives this failure, or `None` for one the user or the server's rules explain.
     #[must_use]
     pub fn report_name(&self, status: Option<u16>) -> Option<&str> {
-        let (_, kind, message) = self.parts();
         if status.is_some_and(|status| (400..500).contains(&status)) {
             return None;
         }
-        match (kind, status) {
-            ("network", _) => Some(message.split(['(', ')']).nth(1).unwrap_or("HttpTransferFailed")),
-            ("server", Some(500..)) => Some("ApiFailure"),
-            ("server", Some(_)) if message == UNUSABLE => Some("SyntaxError"),
-            ("server", Some(_)) if !message.starts_with("the server could not complete") => Some("InvalidResponse"),
+        match (self.root(), status) {
+            (Self::Transport(cause, _), _) => Some(cause.name()),
+            (Self::Network(_), _) => Some(NetworkCause::Other.name()),
+            (Self::Server(_), Some(500..)) => Some("ApiFailure"),
+            (Self::Server(message), Some(_)) if message == UNUSABLE => Some("SyntaxError"),
+            (Self::Server(message), Some(_)) if !message.starts_with("the server could not complete") => {
+                Some("InvalidResponse")
+            }
             _ => None,
         }
     }
@@ -177,13 +227,18 @@ impl CliError {
     pub fn from_status(status: u16, detail: &str) -> Self {
         let (make, summary): (fn(String) -> Self, &str) = match status {
             400 | 422 => (Self::Usage, "the server rejected the command input"),
-            401 => (Self::Auth, REJECTED),
+            401 => (Self::RejectedLogin, REJECTED),
             403 => (Self::Permission, NO_ACCESS),
             404 => (Self::NotFound, "the requested item was not found"),
             429 => (Self::RateLimited, "the server is rate limiting this request"),
             _ => (Self::Server, "the server could not complete the command"),
         };
         make(format!("{summary} (HTTP {status}{}{detail})", if detail.is_empty() { "" } else { ": " }))
+    }
+
+    /// The failure itself, without the output wrapped around it.
+    fn root(&self) -> &Self {
+        if let Self::Detailed(detail) = self { detail.cause.root() } else { self }
     }
 
     fn parts(&self) -> (u8, &'static str, &str) {
@@ -195,9 +250,9 @@ impl CliError {
             Self::Permission(m) => (5, "permission", m),
             Self::RateLimited(m) => (6, "rate_limited", m),
             Self::Server(m) => (7, "server", m),
-            Self::Network(m) => (8, "network", m),
+            Self::Network(m) | Self::Transport(_, m) => (8, "network", m),
             Self::Config(m) => (9, "config", m),
-            Self::Auth(m) => (10, "auth", m),
+            Self::Auth(m) | Self::RejectedLogin(m) => (10, "auth", m),
             Self::Detailed(detail) => detail.cause.parts(),
         }
     }
@@ -279,6 +334,7 @@ mod tests {
     use super::CliError::{
         self, Auth, Config, Network, NotFound, Permission, RateLimited, Refused, Server, Unexpected, Usage,
     };
+    use super::NetworkCause;
 
     #[test]
     fn every_kind_has_its_own_exit_code() {
@@ -323,13 +379,39 @@ mod tests {
         assert_eq!(failed.report_name(Some(503)), Some("ApiFailure"));
         assert_eq!(Server(super::UNUSABLE.into()).report_name(Some(200)), Some("SyntaxError"));
         assert_eq!(Server("no ticket".into()).report_name(Some(200)), Some("InvalidResponse"));
-        let dropped = Network("could not reach http://h (HttpConnectionClosing): io".into());
-        assert_eq!(dropped.report_name(None), Some("HttpConnectionClosing"));
         for status in [400, 401, 403, 404, 409, 422, 429] {
             assert_eq!(CliError::from_status(status, "").report_name(Some(status)), None, "{status}");
         }
         let refused = Server("the server could not complete the command (HTTP 200: no)".into());
         assert_eq!((refused.report_name(Some(200)), Usage("bad".into()).report_name(None)), (None, None));
+    }
+
+    #[test]
+    fn a_network_cause_keeps_its_name_and_only_a_dropped_connection_repeats() {
+        let cases = [
+            (NetworkCause::ConnectionReset, "ConnectionResetByPeer", true),
+            (NetworkCause::BrokenPipe, "BrokenPipe", true),
+            (NetworkCause::Truncated, "HttpRequestTruncated", true),
+            (NetworkCause::Closed, "HttpConnectionClosing", true),
+            (NetworkCause::ConnectionRefused, "ConnectionRefused", false),
+            (NetworkCause::TimedOut, "ConnectionTimedOut", false),
+            (NetworkCause::UnknownHost, "UnknownHostName", false),
+            (NetworkCause::Tls, "TlsInitializationFailed", false),
+            (NetworkCause::TooManyRedirects, "TooManyHttpRedirects", false),
+            (NetworkCause::RedirectWithoutLocation, "HttpRedirectLocationMissing", false),
+            (NetworkCause::InvalidRedirect, "HttpRedirectLocationInvalid", false),
+            (NetworkCause::RedirectDowngrade, "HttpRedirectDowngrade", false),
+            (NetworkCause::Other, "HttpTransferFailed", false),
+        ];
+        for (cause, name, is_drop) in cases {
+            assert_eq!((cause.name(), cause.is_drop()), (name, is_drop));
+            let failed = CliError::Transport(cause, "lost (x)".into());
+            assert_eq!((failed.exit_code(), failed.kind()), (8, "network"));
+            assert_eq!(failed.report(), "hypertask: lost (x)\nNext: retry the same command once.");
+            let wrapped = failed.with_retry_step("retry with k.").with_stdout("{}");
+            assert_eq!((wrapped.report_name(None), wrapped.report_name(Some(404))), (Some(name), None));
+        }
+        assert_eq!(Network("timed out".into()).report_name(None), Some("HttpTransferFailed"));
     }
 
     #[test]

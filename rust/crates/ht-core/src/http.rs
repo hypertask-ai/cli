@@ -3,6 +3,8 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
+/// Lets a command module derive its own request types with `#[serde(crate = "ht_core::http::serde")]`.
+pub use serde;
 use serde_json::Value;
 use ureq::config::Config;
 use ureq::http::{Response, Uri};
@@ -12,7 +14,7 @@ use ureq::unversioned::transport::{Connector, DefaultConnector};
 use ureq::{Agent, Body, RequestBuilder};
 
 use crate::encoding::decompress;
-use crate::error::UNUSABLE;
+use crate::error::{NetworkCause, UNUSABLE};
 use crate::retry::Retries;
 use crate::wire::Wire;
 use crate::{CliError, SecretToken, guard};
@@ -120,27 +122,28 @@ fn agent(config: Config, wire: &Wire) -> Agent {
 }
 
 /// Names a transport failure as the Zig CLI did.
-fn cause(err: &ureq::Error, wire: &Wire) -> &'static str {
+fn cause(err: &ureq::Error, wire: &Wire) -> NetworkCause {
     match err {
-        _ if wire.was_reset() => "ConnectionResetByPeer",
+        _ if wire.was_reset() => NetworkCause::ConnectionReset,
         ureq::Error::Io(source) => match source.kind() {
-            ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted => "ConnectionResetByPeer",
-            ErrorKind::BrokenPipe => "BrokenPipe",
-            ErrorKind::ConnectionRefused => "ConnectionRefused",
-            ErrorKind::TimedOut => "ConnectionTimedOut",
-            ErrorKind::UnexpectedEof if wire.is_partial() => "HttpRequestTruncated",
-            ErrorKind::UnexpectedEof => "HttpConnectionClosing",
-            _ => "HttpTransferFailed",
+            ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted => NetworkCause::ConnectionReset,
+            ErrorKind::BrokenPipe => NetworkCause::BrokenPipe,
+            ErrorKind::ConnectionRefused => NetworkCause::ConnectionRefused,
+            ErrorKind::TimedOut => NetworkCause::TimedOut,
+            ErrorKind::UnexpectedEof if wire.is_partial() => NetworkCause::Truncated,
+            ErrorKind::UnexpectedEof => NetworkCause::Closed,
+            _ => NetworkCause::Other,
         },
-        ureq::Error::Timeout(_) => "ConnectionTimedOut",
-        ureq::Error::HostNotFound => "UnknownHostName",
-        ureq::Error::Rustls(_) | ureq::Error::Tls(_) => "TlsInitializationFailed",
-        _ => "HttpTransferFailed",
+        ureq::Error::Timeout(_) => NetworkCause::TimedOut,
+        ureq::Error::HostNotFound => NetworkCause::UnknownHost,
+        ureq::Error::Rustls(_) | ureq::Error::Tls(_) => NetworkCause::Tls,
+        _ => NetworkCause::Other,
     }
 }
 
 fn unreachable_host(url: &str, err: &ureq::Error, wire: &Wire) -> CliError {
-    CliError::Network(format!("could not reach {url} ({}): {err}", cause(err, wire)))
+    let cause = cause(err, wire);
+    CliError::Transport(cause, format!("could not reach {url} ({}): {err}", cause.name()))
 }
 
 /// A body that could not be read, and whether the connection dropped before its end.
@@ -150,19 +153,19 @@ struct BadBody {
 }
 
 fn read_text(response: &mut Response<Body>, wire: &Wire) -> Result<String, BadBody> {
-    let failed = |name: &str, detail: &str, dropped: bool| BadBody {
-        error: CliError::Network(format!("command failed ({name}): {detail}")),
+    let failed = |cause: NetworkCause, detail: &str, dropped: bool| BadBody {
+        error: CliError::Transport(cause, format!("command failed ({}): {detail}", cause.name())),
         dropped,
     };
     let encoding = header(response, "content-encoding").unwrap_or_default();
     let raw = response.body_mut().read_to_vec().map_err(|err| {
         let ended = matches!(&err, ureq::Error::Io(source) if source.kind() == ErrorKind::UnexpectedEof);
-        let name = if ended && !wire.was_reset() { "HttpRequestTruncated" } else { cause(&err, wire) };
-        failed(name, &err.to_string(), ended || wire.was_reset())
+        let cause = if ended && !wire.was_reset() { NetworkCause::Truncated } else { cause(&err, wire) };
+        failed(cause, &err.to_string(), ended || wire.was_reset())
     })?;
     let plain = decompress(&encoding, raw)
-        .ok_or_else(|| failed("HttpTransferFailed", &format!("unreadable {encoding} body"), false))?;
-    String::from_utf8(plain).map_err(|err| failed("HttpTransferFailed", &err.to_string(), false))
+        .ok_or_else(|| failed(NetworkCause::Other, &format!("unreadable {encoding} body"), false))?;
+    String::from_utf8(plain).map_err(|err| failed(NetworkCause::Other, &err.to_string(), false))
 }
 
 fn header(response: &Response<Body>, name: &str) -> Option<String> {
@@ -300,9 +303,7 @@ impl ApiClient {
             Method::Patch => self.send_body(self.agent.patch(url), body, trusted),
         };
         let mut response = sent.map_err(|err| {
-            let name = cause(&err, &self.wire);
-            let lost = ["ConnectionResetByPeer", "BrokenPipe", "HttpRequestTruncated", "HttpConnectionClosing"];
-            let dropped = lost.contains(&name) && !self.wire.is_answered();
+            let dropped = cause(&err, &self.wire).is_drop() && !self.wire.is_answered();
             BadBody { error: unreachable_host(&self.api_url, &err, &self.wire), dropped }
         })?;
         let status = response.status().as_u16();
@@ -349,9 +350,9 @@ impl ApiClient {
             let Some(left) = redirects.filter(|_| matches!(reply.status, 301 | 302 | 303 | 307 | 308)) else {
                 return Ok((reply.status, reply.text));
             };
-            let refused = |name: &str| CliError::Network(format!("command failed ({name})"));
-            redirects = Some(left.checked_sub(1).ok_or_else(|| refused("TooManyHttpRedirects"))?);
-            let location = reply.location.ok_or_else(|| refused("HttpRedirectLocationMissing"))?;
+            let refused = |why: NetworkCause| CliError::Transport(why, format!("command failed ({})", why.name()));
+            redirects = Some(left.checked_sub(1).ok_or_else(|| refused(NetworkCause::TooManyRedirects))?);
+            let location = reply.location.ok_or_else(|| refused(NetworkCause::RedirectWithoutLocation))?;
             url = redirect_target(&url, &location)?;
             retries.forbid_drops();
         }
@@ -371,8 +372,10 @@ fn is_same_origin(left: &str, right: &str) -> bool {
 
 /// The absolute URL a `Location` header names, seen from `url`. HTTPS never downgrades to HTTP.
 fn redirect_target(url: &str, location: &str) -> Result<String, CliError> {
-    let refused = |name: &str| CliError::Network(format!("command failed ({name}): cannot follow {location}"));
-    let (scheme, rest) = url.split_once("://").ok_or_else(|| refused("HttpRedirectLocationInvalid"))?;
+    let refused = |cause: NetworkCause| {
+        CliError::Transport(cause, format!("command failed ({}): cannot follow {location}", cause.name()))
+    };
+    let (scheme, rest) = url.split_once("://").ok_or_else(|| refused(NetworkCause::InvalidRedirect))?;
     let rest = rest.split(['?', '#']).next().unwrap_or(rest);
     let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
     let absolute = location.split(['/', '?', '#']).next().is_some_and(|head| head.ends_with(':'));
@@ -386,11 +389,11 @@ fn redirect_target(url: &str, location: &str) -> Result<String, CliError> {
         let folder = path.rsplit_once('/').map_or_else(String::new, |(folder, _)| format!("{folder}/"));
         format!("{scheme}://{host}/{folder}{location}")
     };
-    let parsed: Uri = target.parse().map_err(|_| refused("HttpRedirectLocationInvalid"))?;
+    let parsed: Uri = target.parse().map_err(|_| refused(NetworkCause::InvalidRedirect))?;
     match parsed.scheme_str() {
-        Some("http") if scheme.eq_ignore_ascii_case("https") => Err(refused("HttpRedirectDowngrade")),
+        Some("http") if scheme.eq_ignore_ascii_case("https") => Err(refused(NetworkCause::RedirectDowngrade)),
         Some("http" | "https") => Ok(target),
-        _ => Err(refused("HttpRedirectLocationInvalid")),
+        _ => Err(refused(NetworkCause::InvalidRedirect)),
     }
 }
 
@@ -524,6 +527,7 @@ mod tests {
         let error = client.get("/mcp/tasks").unwrap_err();
         assert_eq!(server.join().unwrap().matches("accept-encoding: identity").count(), 2);
         assert!(error.report().contains("HttpRequestTruncated"), "{error:?}");
+        assert_eq!(error.report_name(Some(200)), Some("HttpRequestTruncated"));
         assert_eq!((error.exit_code(), error.stdout()), (8, None));
     }
 
