@@ -36,6 +36,9 @@ SHARED_TYPES = {
     "sort_by": "String",
 }
 
+# Schema keys that say nothing about the type.
+ANNOTATIONS = {"title", "description", "default", "example", "examples"}
+
 
 @dataclass(frozen=True)
 class Model:
@@ -63,6 +66,10 @@ MODELS = [
         types={"labels": "Vec<LabelId>", "assignee": "Vec<i64>", "parent_task_id": "Patch<TaskId>"},
         extra={"pull_request_url": "String", "add_labels": "Vec<LabelId>", "remove_labels": "Vec<LabelId>"},
     ),
+    Model("FollowTaskRequest", "post", "/api/mcp/tasks/follow", types={"taskId": "TaskId"}),
+    # The spec says `number`, but a lease lasts whole seconds.
+    Model("ClaimLeaseRequest", "post", "/api/mcp/tasks/lease/claim", types={"ttl_seconds": "u64"}),
+    Model("ReleaseLeaseRequest", "post", "/api/mcp/tasks/lease/release"),
     Model("CreateCommentRequest", "post", "/api/mcp/comments"),
     Model(
         "ListTasksQuery", "get", "/api/mcp/tasks",
@@ -117,17 +124,24 @@ class Generator:
     def __init__(self, spec):
         self.spec = spec
         self.types = {}
+        # Fields that became `Value` because the spec gives no single type.
+        self.fallbacks = []
+        # Structs that hold an f64, which has no `Eq`.
+        self.inexact = set()
+        self.open_refs = set()
 
     def render(self):
         models = [self.model(model) for model in MODELS]
         body = "\n".join([*self.types.values(), *models])
         ids = [name for name in ("BoardId", "CommentId", "TaskId", "TicketKey") if re.search(rf"\b{name}\b", body)]
+        json_types = [name for name in ("Map", "Value") if re.search(rf"\b{name}\b", body)]
+        json_types = json_types[0] if len(json_types) == 1 else f"{{{', '.join(json_types)}}}"
         return (
             "//! Generated from `spec/openapi.json` by `scripts/gen_openapi_models.py`. Do not edit.\n\n"
             "use ht_core::Query;\n"
             f"use ht_core::ids::{{{', '.join(ids)}}};\n"
             "use serde::{Deserialize, Serialize};\n"
-            "use serde_json::Value;\n\n"
+            f"use serde_json::{json_types};\n\n"
             "use crate::tasks::{LabelId, Patch};\n\n"
         ) + body
 
@@ -162,13 +176,17 @@ class Generator:
 
     def type_of(self, schema, name, owner):
         where = f"{owner}.{name}"
-        if not schema:
+        if schema is None:
             raise SpecError(f"{where}: no schema")
         if name in SHARED_TYPES:
             return SHARED_TYPES[name]
-        if "anyOf" in schema:
-            return self.union(schema["anyOf"], where)
+        if "$ref" in schema:
+            return self.reference(schema["$ref"], where)
+        if branches := schema.get("anyOf") or schema.get("oneOf"):
+            return self.union(branches, where)
         kind = schema.get("type")
+        if not schema.keys() - ANNOTATIONS or kind == "null":
+            return self.fallback(where, "no type in the spec")
         if isinstance(kind, list):
             if len(kind) == 2 and "null" in kind:
                 other = next(item for item in kind if item != "null")
@@ -179,21 +197,43 @@ class Generator:
             return "bool"
         elif kind == "integer":
             return "u64" if schema.get("minimum", schema.get("exclusiveMinimum", -1)) >= 0 else "i64"
+        elif kind == "number":
+            return "f64"
         elif kind == "array":
-            return f"Vec<{self.type_of(schema['items'], name, owner)}>"
+            return f"Vec<{self.type_of(schema.get('items', {}), name, owner)}>"
         elif kind == "object" and schema.get("properties"):
             return self.nested(owner + pascal(name).removesuffix("s"), schema)
+        elif kind == "object":
+            return "Map<String, Value>"
         raise SpecError(f"{where}: unsupported schema {json.dumps(schema)}; add a type to the generator's tables")
 
-    @staticmethod
-    def union(branches, where):
+    def fallback(self, where, reason):
+        self.fallbacks.append(f"{where}: {reason}")
+        return "Value"
+
+    def reference(self, ref, where):
+        """The struct of a component schema, generated on first use."""
+        name = ref.removeprefix("#/components/schemas/")
+        schema = self.spec.get("components", {}).get("schemas", {}).get(name)
+        if schema is None:
+            raise SpecError(f"{where}: the spec has no {ref}")
+        if name in self.open_refs or any(model.method == "schema" and model.path == name for model in MODELS):
+            return name
+        if not schema.get("properties"):
+            return self.type_of(schema, name, name)
+        self.open_refs.add(name)
+        self.nested(name, schema)
+        self.open_refs.remove(name)
+        return name
+
+    def union(self, branches, where):
         """A value that may be text is sent as text, and one that may be a list is sent as a list."""
         items = []
         for branch in branches:
-            inner = branch["items"] if branch.get("type") == "array" else branch
+            inner = branch.get("items", {}) if branch.get("type") == "array" else branch
             items += inner.get("anyOf", [inner])
         if not any(item.get("type") == "string" for item in items):
-            raise SpecError(f"{where}: unsupported union; add a type to the generator's tables")
+            return self.fallback(where, "a union without text")
         return "Vec<String>" if any(branch.get("type") == "array" for branch in branches) else "String"
 
     def enum(self, name, values, where):
@@ -219,10 +259,17 @@ class Generator:
         if self.types.setdefault(name, text) != text:
             raise SpecError(f"{where}: two different types are both named {name}")
 
-    @staticmethod
-    def struct(name, fields):
+    def equality(self, name, fields):
+        """The equality traits a struct can derive."""
+        words = {word for item in fields for word in re.findall(r"\w+", item.kind)}
+        if words.isdisjoint({"f64", *self.inexact}):
+            return "PartialEq, Eq"
+        self.inexact.add(name)
+        return "PartialEq"
+
+    def struct(self, name, fields):
         lines = [
-            "#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]",
+            f"#[derive(Clone, Debug, {self.equality(name, fields)}, Serialize, Deserialize)]",
             f"pub struct {name} {{",
         ]
         for item in fields:
@@ -238,15 +285,15 @@ class Generator:
             lines.append(f"    pub {item.name}: {kind},")
         return "\n".join([*lines, "}", ""])
 
-    @staticmethod
-    def query(model, fields, required):
+    def query(self, model, fields, required):
         if required:
             raise SpecError(f"{model.name}: required query parameters are not supported: {sorted(required)}")
         by_wire = {item.wire: item for item in fields}
         if missing := [name for name in model.order if name not in by_wire]:
             raise SpecError(f"{model.name}: `order` names unknown fields: {missing}")
         fields = [by_wire[name] for name in model.order] + [item for item in fields if item.wire not in model.order]
-        struct = ["#[derive(Clone, Debug, Default, PartialEq, Eq)]", f"pub struct {model.name} {{"]
+        equality = self.equality(model.name, fields)
+        struct = [f"#[derive(Clone, Debug, Default, {equality})]", f"pub struct {model.name} {{"]
         path = []
         for item in fields:
             is_list = item.kind.startswith("Vec<")
@@ -255,8 +302,8 @@ class Generator:
                 path += [f"for value in &self.{item.name} {{", f'    path.add("{item.wire}", value);', "}"]
             elif item.kind == "String":
                 path.append(f'path.add_opt("{item.wire}", self.{item.name}.as_deref());')
-            elif is_list:
-                raise SpecError(f"{model.name}.{item.wire}: unsupported query list {item.kind}")
+            elif is_list or item.kind in ("Value", "Map<String, Value>"):
+                raise SpecError(f"{model.name}.{item.wire}: unsupported query type {item.kind}")
             else:
                 path += [f"if let Some(value) = &self.{item.name} {{",
                          f'    path.add("{item.wire}", &value.to_string());', "}"]
@@ -384,10 +431,13 @@ def main():
     try:
         if options.check_live:
             return check_live(options.check_live)
-        wanted = Generator(json.loads(SPEC.read_text(encoding="utf-8"))).render()
+        generator = Generator(json.loads(SPEC.read_text(encoding="utf-8")))
+        wanted = generator.render()
     except SpecError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
+    for fallback in generator.fallbacks:
+        print(f"note: {fallback}; the field is a serde_json Value")
     if not options.check:
         OUTPUT.write_text(wanted, encoding="utf-8", newline="\n")
         print(f"wrote {name}")

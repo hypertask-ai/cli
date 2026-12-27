@@ -15,6 +15,22 @@ pub enum ContentType {
     Markdown,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Action {
+    #[serde(rename = "follow")]
+    Follow,
+    #[serde(rename = "unfollow")]
+    Unfollow,
+    #[serde(rename = "star")]
+    Star,
+    #[serde(rename = "unstar")]
+    Unstar,
+    #[serde(rename = "remind")]
+    Remind,
+    #[serde(rename = "read")]
+    Read,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateCommentRequestAttachment {
     pub filename: String,
@@ -100,6 +116,37 @@ pub struct UpdateTaskRequest {
     pub add_labels: Option<Vec<LabelId>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remove_labels: Option<Vec<LabelId>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FollowTaskRequest {
+    pub action: Action,
+    #[serde(rename = "taskId")]
+    pub task_id: TaskId,
+    #[serde(rename = "remindAt", skip_serializing_if = "Option::is_none")]
+    pub remind_at: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClaimLeaseRequest {
+    pub task_id: TaskId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ttl_seconds: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lease_token: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub require_assignment: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub require_unassigned: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub require_no_agent_assignment: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReleaseLeaseRequest {
+    pub task_id: TaskId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lease_token: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
