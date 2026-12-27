@@ -255,10 +255,7 @@ fn main() -> ExitCode {
     reports::catch_crashes(&words, !is_person);
     match discovery::preflight(&words) {
         Ok(None) => {}
-        Ok(Some(page)) => {
-            emit(&page);
-            return ExitCode::SUCCESS;
-        }
+        Ok(Some(page)) => return finish(&page),
         Err(error) => return fail(&error, json, is_person),
     }
     let cli = match Cli::try_parse() {
@@ -268,15 +265,13 @@ fn main() -> ExitCode {
     let flags = (cli.token.clone(), cli.api_url.clone());
     let is_json_first =
         matches!(cli.command, Command::Feedback(_) | Command::Comment { command: CommentCommand::Add(_) });
+    if cli.json && cli.human && !is_json_first {
+        return fail(&commands::usage("--json and --human cannot be used together"), json, false);
+    }
     let human = is_human(&cli) && !(cli.json && is_json_first);
     let reportable = !matches!(cli.command, Command::Login(_) | Command::Status);
     match run(cli) {
-        Ok(output) => {
-            if let Some(output) = output {
-                emit(&output);
-            }
-            ExitCode::SUCCESS
-        }
+        Ok(output) => output.map_or(ExitCode::SUCCESS, |output| finish(&output)),
         Err(error) => {
             let config = Config::load(flags.0, flags.1);
             let error = if human { auth::explain_rejection(error, &config, latest_version()) } else { error };
@@ -331,7 +326,7 @@ fn run(cli: Cli) -> Result<Option<String>, CliError> {
         Command::Status => with_path(|path| status(&api, &config, path, human && !cli.json)),
         Command::Token { command: TokenCommand::Refresh } => {
             let persist = flag_token.is_none() && !has_environment_token();
-            with_path(|path| auth::refresh(&api, &config, path, persist).map(|reply| render(&reply)))
+            with_path(|path| auth::refresh(&api, path, persist).map(|reply| render(&reply)))
         }
         Command::Token { command: TokenCommand::SetManagementKey(args) } => {
             with_path(|path| auth::set_management_key(&Config::load(None, None), path, &args))
@@ -428,10 +423,28 @@ fn show(text: &str) {
 }
 
 /// Writes the final output. A reader that closed the pipe early (`| head`) ends the process quietly, as in Unix tools.
+/// Any other failed write, such as a full disk, is an error.
+fn write_output(text: &str) -> Result<(), CliError> {
+    print_line(text).map_err(|error| {
+        if error.kind() == io::ErrorKind::BrokenPipe {
+            std::process::exit(141);
+        }
+        let summary = format!("cannot write the output: {error}");
+        let next = "the command itself finished, so check its result before you run it again.";
+        CliError::Unexpected(summary.clone()).with_stderr(format!("hypertask: {summary}\nNext: {next}"))
+    })
+}
+
+/// Prints a successful command's output. When stdout cannot take it, stderr and the exit code say so.
+fn finish(text: &str) -> ExitCode {
+    let Err(error) = write_output(text) else { return ExitCode::SUCCESS };
+    writeln!(io::stderr(), "{}", error.report()).ok();
+    ExitCode::from(error.exit_code())
+}
+
+/// Prints what a failing command still has to say. Its own error already sets stderr and the exit code.
 fn emit(text: &str) {
-    if print_line(text).is_err_and(|error| error.kind() == io::ErrorKind::BrokenPipe) {
-        std::process::exit(141);
-    }
+    write_output(text).ok();
 }
 
 /// The login report in the Zig CLI's field order. A failed login still prints it, then exits nonzero.

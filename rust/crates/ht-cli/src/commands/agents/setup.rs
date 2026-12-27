@@ -1,16 +1,12 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
-use std::fs::{self, OpenOptions};
-use std::hash::{BuildHasher, RandomState};
-use std::io::{self, Write as _};
-use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::path::Path;
 
 use clap::Args;
-use ht_core::config::config_path;
+use ht_core::config::{SavedConfig, config_path};
 use ht_core::http::decode;
 use ht_core::{Api, ApiClient, CliError, Config, SecretToken};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::commands::management_key;
 use crate::commands::resolve::integer_field;
@@ -63,7 +59,8 @@ struct Plan {
     mission: Option<String>,
     profile: Option<String>,
     api_url: String,
-    saved_key: Option<SecretToken>,
+    /// The key from `--management-key`. One from the environment is used but never saved.
+    given_key: Option<SecretToken>,
     print_token: bool,
     human: bool,
 }
@@ -113,7 +110,7 @@ fn prepare(config: &Config, args: &SetupArgs, api_url_flag: Option<&str>) -> Res
         mission: mission.map(str::to_owned),
         profile,
         api_url,
-        saved_key: management_key(config, args.management_key.as_ref()),
+        given_key: args.management_key.clone().filter(|key| !key.expose().is_empty()),
         print_token: args.print_token,
         human: args.human,
     })
@@ -174,14 +171,14 @@ fn valid_base_url(value: &str) -> bool {
 type Hello<'a> = &'a dyn Fn(&SecretToken) -> Result<(u16, String), CliError>;
 
 fn setup(management: &dyn Api, hello: Hello, plan: &Plan, path: &Path) -> Result<String, CliError> {
+    SavedConfig::read(path)?;
     let mut body = json!({"display_name": plan.name});
     if !plan.projects.is_empty() {
         body["project_ids"] = plan.projects.clone().into();
     }
     body["role"] = "write".into();
     let created = parse_created(&management.post("/mcp/admin/agents", Some(&body))?, &plan.name)?;
-    let unsaved = |err: io::Error| CliError::Config(format!("cannot save {}: {err}", path.display()));
-    save(path, plan, &created.token).map_err(unsaved)?;
+    save(path, plan, &created.token)?;
     let (status, text) = hello(&created.token)?;
     let reply = decode(status, &text).inspect_err(|_| {
         eprintln!(
@@ -209,53 +206,16 @@ fn parse_created(reply: &Value, requested: &str) -> Result<Created, CliError> {
     Ok(Created { id: id.to_owned(), name: name.to_owned(), token: SecretToken::from(token.to_owned()) })
 }
 
-fn save(path: &Path, plan: &Plan, token: &SecretToken) -> io::Result<()> {
-    let existing: Value = fs::read(path).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default();
-    let mut config = Map::new();
-    config.insert("token".into(), token.expose().into());
-    if let Some(key) = &plan.saved_key {
-        config.insert("managementKey".into(), key.expose().into());
-    }
-    config.insert("apiUrl".into(), plan.api_url.as_str().into());
-    if let Some(mission) = &plan.mission {
-        config.insert("mission".into(), mission.as_str().into());
-    }
-    if let Some(profile) = &plan.profile {
-        config.insert("profile".into(), profile.as_str().into());
-    }
-    config.insert("error_reports".into(), existing["error_reports"].as_bool().unwrap_or(true).into());
-    if let Some(directory) = path.parent() {
-        secure_directory(directory)?;
-    }
-    let mut pending = path.as_os_str().to_owned();
-    pending.push(format!(".tmp-{:x}", RandomState::new().hash_one((std::process::id(), SystemTime::now()))));
-    let pending = PathBuf::from(pending);
-    let written = write_private(&pending, &Value::Object(config).to_string()).and_then(|()| fs::rename(&pending, path));
-    if written.is_err() {
-        fs::remove_file(&pending).ok();
-    }
-    written
-}
-
-fn secure_directory(directory: &Path) -> io::Result<()> {
-    let made = fs::create_dir(directory);
-    if made.as_ref().is_err_and(|err| err.kind() != io::ErrorKind::AlreadyExists) {
-        return made;
-    }
-    #[cfg(unix)]
-    fs::set_permissions(directory, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
-    Ok(())
-}
-
-fn write_private(path: &Path, text: &str) -> io::Result<()> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(path)?;
-    file.write_all(text.as_bytes())?;
-    file.write_all(b"\n")?;
-    file.sync_all()
+fn save(path: &Path, plan: &Plan, token: &SecretToken) -> Result<(), CliError> {
+    SavedConfig::update(path, |saved| {
+        saved.set("token", Some(token.expose()));
+        saved.set("apiUrl", Some(&plan.api_url));
+        saved.set("mission", plan.mission.as_deref());
+        saved.set("profile", plan.profile.as_deref());
+        if let Some(key) = &plan.given_key {
+            saved.set("managementKey", Some(key.expose()));
+        }
+    })
 }
 
 fn ready<'a>(reply: &'a Value, created: &'a Created) -> Result<Ready<'a>, CliError> {
@@ -490,13 +450,14 @@ mod tests {
     #[test]
     fn print_token_and_human_output_show_what_was_asked() {
         let path = scratch("print");
+        fs::write(&path, r#"{"managementKey":"htmk_file","mission":"old agent","newer":1}"#).unwrap();
         let reply = hello("agent-1");
         let api = FakeApi::new(&[(200, CREATED), (200, reply.as_str())]);
         let printed = setup(&api, &hello_from(&api), &plan(&["--name", "Release Agent", "--print-token"]), &path);
         assert!(printed.unwrap().contains("new-agent-token"));
-        let file = saved(&path);
-        assert_eq!(file["managementKey"], "htmk_saved");
-        assert_eq!(file["error_reports"], true);
+        let want = json!({"token": "new-agent-token", "apiUrl": "https://example.test/api",
+            "managementKey": "htmk_file", "newer": 1});
+        assert_eq!(saved(&path), want);
         let api = FakeApi::new(&[(200, CREATED), (200, reply.as_str())]);
         let text = setup(&api, &hello_from(&api), &plan(&["--name", "Release Agent", "--human"]), &path).unwrap();
         assert!(text.starts_with("Agent ready: Release Agent (agent-1)\n"), "{text}");

@@ -3,7 +3,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clap::{Args, Subcommand};
-use ht_core::config::{RECOVERY_HINT, config_path};
+use ht_core::config::{RECOVERY_HINT, SavedConfig, config_path};
 use ht_core::{Api, CliError, Config, Method, SecretToken};
 use serde_json::{Value, json};
 
@@ -57,6 +57,7 @@ pub fn login(
     args: &LoginArgs,
     flag_token: Option<&str>,
 ) -> Result<String, CliError> {
+    SavedConfig::read(path)?;
     let json = !args.human;
     let issued = match (&args.code, flag_token) {
         (Some(code), _) => Some(device_login::code_login(net, &config.api_url, code, flag_token.is_some())?),
@@ -64,7 +65,10 @@ pub fn login(
         (None, Some(_)) => None,
     };
     let token = issued.as_deref().or(flag_token).unwrap_or_default();
-    config.save_token(path, token)?;
+    SavedConfig::update(path, |saved| {
+        saved.set("token", Some(token));
+        saved.set("apiUrl", Some(&config.api_url));
+    })?;
     if issued.is_some() {
         device_login::acknowledge(net, &config.api_url, token)?;
     }
@@ -191,21 +195,29 @@ pub fn logout(api: &dyn Api, config: &Config, path: &Path, flag_token: bool) -> 
         return Ok(r#"{"success":true,"message":"Saved authentication unchanged"}"#.to_owned());
     }
     config.require_token()?;
+    SavedConfig::read(path)?;
     api.request(Method::Delete, "/mcp/token", None).ok();
-    config.clear(path)?;
+    SavedConfig::update(path, SavedConfig::sign_out)?;
     Ok(r#"{"success":true,"message":"Logged out"}"#.to_owned())
 }
 
-pub fn refresh(api: &dyn Api, config: &Config, path: &Path, persist: bool) -> Result<Value, CliError> {
+pub fn refresh(api: &dyn Api, path: &Path, persist: bool) -> Result<Value, CliError> {
+    if persist {
+        SavedConfig::read(path)?;
+    }
     let reply = api.post("/mcp/token/refresh", None)?;
     let Some(token) = reply["token"].as_str().filter(|_| persist) else { return Ok(reply) };
-    config.save_token(path, token)?;
+    save_token(path, token)?;
     let mut saved = json!({"success": true, "token": token});
     if let Some(expires) = reply["expiresAt"].as_str() {
         saved["expiresAt"] = expires.into();
     }
     saved["saved"] = true.into();
     Ok(saved)
+}
+
+fn save_token(path: &Path, token: &str) -> Result<(), CliError> {
+    SavedConfig::update(path, |saved| saved.set("token", Some(token)))
 }
 
 /// Swaps a saved token that expires within a week for a fresh one. A failed refresh keeps the saved token.
@@ -218,7 +230,7 @@ pub fn renew(config: Config) -> Config {
     let reply = LazyClient::new(&config).post("/mcp/token/refresh", None).unwrap_or_default();
     let Some(token) = reply["token"].as_str().filter(|token| !token.is_empty()) else { return config };
     if let Ok(path) = config_path() {
-        config.save_token(&path, token).ok();
+        save_token(&path, token).ok();
     }
     config.with_token(token)
 }
@@ -232,12 +244,13 @@ fn expires_by(token: &str, deadline: i64) -> bool {
     jwt_payload(token).and_then(|payload| payload["exp"].as_i64()).is_some_and(|expiry| expiry <= deadline)
 }
 
-pub fn set_management_key(stored: &Config, path: &Path, args: &ManagementKeyArgs) -> Result<String, CliError> {
+pub fn set_management_key(config: &Config, path: &Path, args: &ManagementKeyArgs) -> Result<String, CliError> {
     if !args.key.starts_with("htmk_") {
         return Err(usage("management key must start with htmk_"));
     }
-    stored.require_token()?;
-    stored.save_management_key(path, &args.key)?;
+    SavedConfig::read(path)?;
+    config.require_token()?;
+    SavedConfig::update(path, |saved| saved.set("managementKey", Some(&args.key)))?;
     Ok(SAVED.to_owned())
 }
 
@@ -382,6 +395,11 @@ Or just ask your agent: \"What's on my Hypertask board?\"
         super::login(net, &config(file, cli.token.as_deref()), path, &args, cli.token.as_deref())
     }
 
+    fn store(path: &Path, file: &Value) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, file.to_string()).unwrap();
+    }
+
     fn saved(path: &Path) -> Value {
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
@@ -468,6 +486,7 @@ Or just ask your agent: \"What's on my Hypertask board?\"
     fn token_login_saves_before_any_server_check_and_keeps_the_management_key() {
         let path = scratch("token");
         let file = json!({"managementKey": "keep-management-key"});
+        store(&path, &file);
         let net = FakeNet::new(&[]);
         let printed = login(&["hypertask", "login", "--token", "fixture-token"], &net, &file, &path).unwrap();
         assert_eq!(printed, super::SAVED);
@@ -521,6 +540,7 @@ Or just ask your agent: \"What's on my Hypertask board?\"
     fn logout_clears_the_saved_login_unless_a_flag_token_is_used() {
         let path = scratch("logout");
         let file = json!({"token": "t", "managementKey": "htmk_x", "error_reports": false});
+        store(&path, &file);
         let api = FakeApi::new(&[]);
         assert!(logout(&api, &config(&file, None), &path, true).unwrap().contains("unchanged"));
         assert_eq!(api.lines(), [] as [String; 0]);
@@ -537,9 +557,9 @@ Or just ask your agent: \"What's on my Hypertask board?\"
         let reply = r#"{"success":true,"token":"fresh","expiresAt":"2030-01-01T00:00:00.000Z"}"#;
         let api = FakeApi::new(&[(200, reply), (200, reply)]);
         let want = json!({"success": true, "token": "fresh", "expiresAt": "2030-01-01T00:00:00.000Z", "saved": true});
-        assert_eq!(refresh(&api, &config(&json!({"token": "old"}), None), &path, true).unwrap(), want);
+        assert_eq!(refresh(&api, &path, true).unwrap(), want);
         assert_eq!(saved(&path)["token"], "fresh");
-        let raw = refresh(&api, &config(&json!({"token": "old"}), None), &path, false).unwrap();
+        let raw = refresh(&api, &path, false).unwrap();
         assert_eq!(raw, serde_json::from_str::<Value>(reply).unwrap());
         assert_eq!(api.lines(), ["POST /mcp/token/refresh", "POST /mcp/token/refresh"]);
     }
@@ -552,7 +572,8 @@ Or just ask your agent: \"What's on my Hypertask board?\"
             let Command::Token { command: TokenCommand::SetManagementKey(args) } = cli.command else { panic!() };
             args
         };
-        let stored = config(&json!({"token": "t"}), None);
+        store(&path, &json!({"token": "t"}));
+        let stored = config(&json!({"token": "from-environment"}), None);
         assert_eq!(set_management_key(&stored, &path, &parse("bad")).unwrap_err().exit_code(), 2);
         let tokenless = config(&json!({}), None);
         assert_eq!(set_management_key(&tokenless, &path, &parse("htmk_1")).unwrap_err().exit_code(), 10);

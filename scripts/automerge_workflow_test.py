@@ -34,6 +34,7 @@ class AutoMergeWorkflowTest(unittest.TestCase):
         changed_files: int = 1,
         returned_files: int = 1,
         dispatch_exit: int = 0,
+        changed_path: str = "",
     ) -> tuple[subprocess.CompletedProcess[str], str]:
         with tempfile.TemporaryDirectory(prefix="hypertask-automerge-test-") as directory:
             root = Path(directory)
@@ -56,7 +57,7 @@ if [ "$1 $2" = "pr view" ]; then
   exit 0
 fi
 if [ "$1" = "api" ] && [[ " $* " == *"/pulls/42/files?"* ]]; then
-  for ((index=0; index<RETURNED_FILES; index++)); do echo "rust/crates/ht-cli/src/file-$index.rs"; done
+  for ((index=0; index<RETURNED_FILES; index++)); do echo "${CHANGED_PATH:-rust/crates/ht-cli/src/file-$index.rs}"; done
   exit 0
 fi
 if [ "$1" = "api" ] && [[ " $* " == *"/check-runs"* ]]; then
@@ -104,6 +105,7 @@ exit 2
                     "RETURNED_FILES": str(returned_files),
                     "MERGE_LOG": str(merge_log),
                     "DISPATCH_EXIT": str(dispatch_exit),
+                    "CHANGED_PATH": changed_path,
                 },
                 text=True,
                 capture_output=True,
@@ -162,6 +164,16 @@ exit 2
         self.assertEqual(result.returncode, 1)
         self.assertIn("reports 301 changed files", result.stdout)
         self.assertEqual(merges, "")
+
+    def test_install_and_release_files_need_a_manual_merge(self) -> None:
+        scripts = ("install.sh", "install-fleet.sh", "fleet-pull.sh", "build-release.sh")
+        for path in (".github/workflows/ci.yml", "npm/install.cjs", *(f"scripts/{name}" for name in scripts)):
+            with self.subTest(path=path):
+                result, merges = self.run_evaluator("SUCCESS", changed_path=path)
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("skip: sensitive paths require manual merge", result.stdout)
+                self.assertEqual(merges, "")
 
     def test_no_workflow_runs_on_a_self_hosted_runner(self) -> None:
         for workflow in sorted((ROOT / ".github" / "workflows").glob("*.y*ml")):

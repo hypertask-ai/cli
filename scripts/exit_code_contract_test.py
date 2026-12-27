@@ -2,6 +2,7 @@
 """Every failure kind has its own exit code and, piped or with --json, one JSON object on stdout. Loopback only."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import base64
 import json
 import os
 from pathlib import Path
@@ -31,6 +32,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.path == "/mcp/token/refresh":
+            return self.reply(200, {"success": True, "token": "renewed"})
         status = int(self.path.rsplit("/", 1)[1])
         self.reply(status, {"success": False, "error": "fixture failure", "reason": "fixture_reason"})
 
@@ -61,7 +64,9 @@ def check(run, base, home):
                            (("--json", "bogus-command"), "unknown command: bogus-command"),
                            (("--json", "task", "lst"), "unknown command: lst"),
                            (("--json", "task", "list", "--project"), "missing value for --project"),
-                           (("--json", "task", "waiting-on", "HTPR-1"), "--user")):
+                           (("--json", "task", "waiting-on", "HTPR-1"), "--user"),
+                           (("--json", "--human", "version"), "--json and --human cannot be used together"),
+                           (("status", "--human", "--json"), "--json and --human cannot be used together")):
         failure = envelope(run(*words), 2, "usage")
         assert message in failure["error"], failure
     offline = ("--api-url", "http://127.0.0.1:1", "raw", "GET", "/mcp/x")
@@ -88,6 +93,40 @@ def check(run, base, home):
     envelope(saved, 9, "config")
 
 
+def check_saved_config(run, base, home):
+    """Only what a command sets reaches config.json: never the environment, a one-off flag or a dropped key."""
+    path = Path(home) / ".hypertask" / "config.json"
+    path.parent.mkdir(exist_ok=True)
+    expiring = "e30." + base64.urlsafe_b64encode(b'{"exp":1000}').decode().rstrip("=") + ".sig"
+    saved = {"token": expiring, "apiUrl": "http://127.0.0.1:1", "error_reports": False, "newer": {"setting": [1]}}
+
+    def after(*words, code=0, **options):
+        path.write_text(json.dumps(saved))
+        result = run(*words, **options)
+        assert result.returncode == code, result
+        return json.loads(path.read_text())
+
+    assert after("login", HYPERTASK_MANAGEMENT_KEY="htmk_env") == {**saved, "token": TOKEN}
+    key = after("token", "set-management-key", "htmk_new", token=None, HYPERTASKS_JWT_TOKEN="env-token",
+                HYPERTASKS_API_URL=base, HYPERTASK_MANAGEMENT_KEY="htmk_env")
+    assert key == {**saved, "managementKey": "htmk_new"}, key
+    renewed = after("--api-url", base, "raw", "GET", "/mcp/x", token=None, code=6)
+    assert renewed == {**saved, "token": "renewed"}, renewed
+
+    path.write_text('{"token": "broken')
+    for words in (("login",), ("token", "set-management-key", "htmk_new")):
+        failure = envelope(run("--json", *words), 9, "config")
+        assert str(path) in failure["error"] and path.read_text() == '{"token": "broken', failure
+    path.unlink()
+
+
+def check_full_disk(run):
+    for words in (("version",), ("--version",), ("capabilities", "--json")):
+        with open("/dev/full", "w") as full:
+            lost = run(*words, stdout=full)
+        assert lost.returncode == 1 and "cannot write the output: " in lost.stderr, lost
+
+
 def check_crash(run, base):
     with open("/dev/full", "w") as full:
         crashed = run("--json", "--api-url", base, "raw", "GET", "/mcp/PRIVATE", stderr=full)
@@ -104,19 +143,21 @@ def main():
     runs = 0
     try:
         with tempfile.TemporaryDirectory(prefix="hypertask-exit-codes-") as home:
-            def run(*args, token=TOKEN, stderr=subprocess.PIPE, **extra):
+            def run(*args, token=TOKEN, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **extra):
                 nonlocal runs
                 runs += 1
                 env = {"PATH": os.defpath, "HOME": home, "USERPROFILE": home, "HYPERTASK_NO_ERROR_REPORTS": "1",
                        "VCC_HELPER": "0", "VCC_HELPER_PROC_ROOT": str(Path(home) / "no-proc"), **extra}
                 login = [] if token is None else ["--token", token]
-                return subprocess.run([str(CLI), *login, *args], env=env, stdout=subprocess.PIPE, stderr=stderr,
+                return subprocess.run([str(CLI), *login, *args], env=env, stdout=stdout, stderr=stderr,
                                       text=True, timeout=20)
 
             base = f"http://127.0.0.1:{server.server_port}"
             check(run, base, home)
+            check_saved_config(run, base, home)
             if Path("/dev/full").exists():
                 check_crash(run, base)
+                check_full_disk(run)
     finally:
         server.shutdown()
         server.server_close()
