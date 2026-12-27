@@ -286,17 +286,14 @@ mod tests {
     fn a_save_changes_only_its_own_key_and_keeps_unknown_ones() {
         let path = scratch("save");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let mut want = json!({"token": "old", "managementKey": "htmk_keep", "apiUrl": "https://x.test/api"});
-        want["newer"] = json!({"setting": [1, null]});
-        want["error_reports"] = false.into();
+        let mut want = json!({"token": "old", "managementKey": "htmk_keep", "newer": [1], "error_reports": false});
         std::fs::write(&path, want.to_string()).unwrap();
         SavedConfig::update(&path, |saved| saved.set("token", Some("new"))).unwrap();
         want["token"] = "new".into();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{want}\n"));
         SavedConfig::update(&path, SavedConfig::sign_out).unwrap();
         let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        let kept = json!({"apiUrl": DEFAULT_API_URL, "newer": {"setting": [1, null]}, "error_reports": false});
-        assert_eq!(saved, kept);
+        assert_eq!(saved, json!({"apiUrl": DEFAULT_API_URL, "newer": [1], "error_reports": false}));
         assert_eq!(std::fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
     }
 
@@ -307,8 +304,7 @@ mod tests {
         for text in [r#"{"token":"SECRET","#, r#""SECRET""#, "[]", ""] {
             std::fs::write(&path, text).unwrap();
             let error = SavedConfig::update(&path, |saved| saved.set("token", Some("new"))).unwrap_err();
-            assert_eq!(error.exit_code(), 9);
-            assert!(error.message().contains(&path.display().to_string()), "{error:?}");
+            assert!(error.exit_code() == 9 && error.message().contains(&path.display().to_string()), "{error:?}");
             assert!(!error.report().contains("SECRET"), "{error:?}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         }

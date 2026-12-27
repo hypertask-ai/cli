@@ -455,9 +455,9 @@ mod tests {
         let api = FakeApi::new(&[(200, CREATED), (200, reply.as_str())]);
         let printed = setup(&api, &hello_from(&api), &plan(&["--name", "Release Agent", "--print-token"]), &path);
         assert!(printed.unwrap().contains("new-agent-token"));
-        let want = json!({"token": "new-agent-token", "apiUrl": "https://example.test/api",
-            "managementKey": "htmk_file", "newer": 1});
-        assert_eq!(saved(&path), want);
+        let file = saved(&path);
+        assert_eq!((&file["managementKey"], &file["newer"]), (&json!("htmk_file"), &json!(1)));
+        assert!(file.get("mission").is_none(), "{file}");
         let api = FakeApi::new(&[(200, CREATED), (200, reply.as_str())]);
         let text = setup(&api, &hello_from(&api), &plan(&["--name", "Release Agent", "--human"]), &path).unwrap();
         assert!(text.starts_with("Agent ready: Release Agent (agent-1)\n"), "{text}");

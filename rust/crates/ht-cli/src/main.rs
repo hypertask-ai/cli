@@ -423,28 +423,21 @@ fn show(text: &str) {
 }
 
 /// Writes the final output. A reader that closed the pipe early (`| head`) ends the process quietly, as in Unix tools.
-/// Any other failed write, such as a full disk, is an error.
-fn write_output(text: &str) -> Result<(), CliError> {
-    print_line(text).map_err(|error| {
-        if error.kind() == io::ErrorKind::BrokenPipe {
-            std::process::exit(141);
-        }
-        let summary = format!("cannot write the output: {error}");
-        let next = "the command itself finished, so check its result before you run it again.";
-        CliError::Unexpected(summary.clone()).with_stderr(format!("hypertask: {summary}\nNext: {next}"))
-    })
-}
-
-/// Prints a successful command's output. When stdout cannot take it, stderr and the exit code say so.
-fn finish(text: &str) -> ExitCode {
-    let Err(error) = write_output(text) else { return ExitCode::SUCCESS };
-    writeln!(io::stderr(), "{}", error.report()).ok();
-    ExitCode::from(error.exit_code())
-}
-
-/// Prints what a failing command still has to say. Its own error already sets stderr and the exit code.
 fn emit(text: &str) {
-    write_output(text).ok();
+    if print_line(text).is_err_and(|error| error.kind() == io::ErrorKind::BrokenPipe) {
+        std::process::exit(141);
+    }
+}
+
+/// Emits a successful command's output. Any other failed write, such as to a full disk, makes the command fail.
+fn finish(text: &str) -> ExitCode {
+    let Err(error) = print_line(text) else { return ExitCode::SUCCESS };
+    if error.kind() == io::ErrorKind::BrokenPipe {
+        std::process::exit(141);
+    }
+    let next = "the command itself finished, so check its result before you run it again.";
+    writeln!(io::stderr(), "hypertask: cannot write the output: {error}\nNext: {next}").ok();
+    ExitCode::FAILURE
 }
 
 /// The login report in the Zig CLI's field order. A failed login still prints it, then exits nonzero.

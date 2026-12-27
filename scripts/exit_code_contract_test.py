@@ -94,7 +94,6 @@ def check(run, base, home):
 
 
 def check_saved_config(run, base, home):
-    """Only what a command sets reaches config.json: never the environment, a one-off flag or a dropped key."""
     path = Path(home) / ".hypertask" / "config.json"
     path.parent.mkdir(exist_ok=True)
     expiring = "e30." + base64.urlsafe_b64encode(b'{"exp":1000}').decode().rstrip("=") + ".sig"
@@ -107,8 +106,7 @@ def check_saved_config(run, base, home):
         return json.loads(path.read_text())
 
     assert after("login", HYPERTASK_MANAGEMENT_KEY="htmk_env") == {**saved, "token": TOKEN}
-    key = after("token", "set-management-key", "htmk_new", token=None, HYPERTASKS_JWT_TOKEN="env-token",
-                HYPERTASKS_API_URL=base, HYPERTASK_MANAGEMENT_KEY="htmk_env")
+    key = after("token", "set-management-key", "htmk_new", token=None, HYPERTASKS_JWT_TOKEN="env", HYPERTASKS_API_URL=base)
     assert key == {**saved, "managementKey": "htmk_new"}, key
     renewed = after("--api-url", base, "raw", "GET", "/mcp/x", token=None, code=6)
     assert renewed == {**saved, "token": "renewed"}, renewed

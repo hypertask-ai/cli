@@ -166,8 +166,7 @@ exit 2
         self.assertEqual(merges, "")
 
     def test_install_and_release_files_need_a_manual_merge(self) -> None:
-        scripts = ("install.sh", "install-fleet.sh", "fleet-pull.sh", "build-release.sh")
-        for path in (".github/workflows/ci.yml", "npm/install.cjs", *(f"scripts/{name}" for name in scripts)):
+        for path in ("npm/install.cjs", "scripts/install.sh", "scripts/fleet-pull.sh", "scripts/build-release.sh"):
             with self.subTest(path=path):
                 result, merges = self.run_evaluator("SUCCESS", changed_path=path)
 

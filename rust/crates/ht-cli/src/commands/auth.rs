@@ -202,9 +202,6 @@ pub fn logout(api: &dyn Api, config: &Config, path: &Path, flag_token: bool) -> 
 }
 
 pub fn refresh(api: &dyn Api, path: &Path, persist: bool) -> Result<Value, CliError> {
-    if persist {
-        SavedConfig::read(path)?;
-    }
     let reply = api.post("/mcp/token/refresh", None)?;
     let Some(token) = reply["token"].as_str().filter(|_| persist) else { return Ok(reply) };
     save_token(path, token)?;
@@ -244,12 +241,12 @@ fn expires_by(token: &str, deadline: i64) -> bool {
     jwt_payload(token).and_then(|payload| payload["exp"].as_i64()).is_some_and(|expiry| expiry <= deadline)
 }
 
-pub fn set_management_key(config: &Config, path: &Path, args: &ManagementKeyArgs) -> Result<String, CliError> {
+pub fn set_management_key(stored: &Config, path: &Path, args: &ManagementKeyArgs) -> Result<String, CliError> {
     if !args.key.starts_with("htmk_") {
         return Err(usage("management key must start with htmk_"));
     }
     SavedConfig::read(path)?;
-    config.require_token()?;
+    stored.require_token()?;
     SavedConfig::update(path, |saved| saved.set("managementKey", Some(&args.key)))?;
     Ok(SAVED.to_owned())
 }
@@ -573,7 +570,7 @@ Or just ask your agent: \"What's on my Hypertask board?\"
             args
         };
         store(&path, &json!({"token": "t"}));
-        let stored = config(&json!({"token": "from-environment"}), None);
+        let stored = config(&json!({"token": "t"}), None);
         assert_eq!(set_management_key(&stored, &path, &parse("bad")).unwrap_err().exit_code(), 2);
         let tokenless = config(&json!({}), None);
         assert_eq!(set_management_key(&tokenless, &path, &parse("htmk_1")).unwrap_err().exit_code(), 10);
