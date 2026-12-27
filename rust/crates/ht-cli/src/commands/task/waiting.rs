@@ -1,11 +1,29 @@
 use clap::Args;
+use ht_api::tasks::Patch;
+use ht_core::http::serde::Serialize;
+use ht_core::ids::TaskId;
 use ht_core::{Api, CliError};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use super::{Ticket, invalid, positive_id, with_task_link};
 use crate::commands::usage;
 
 const REASON_LIMIT: usize = 500;
+
+/// Clearing a blocker sends `null`; an untouched one is left out.
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde", rename_all = "camelCase")]
+struct WaitingRequest<'a> {
+    task_id: TaskId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Patch::is_keep")]
+    user_id: Patch<i64>,
+    #[serde(skip_serializing_if = "Patch::is_keep")]
+    blocker_comment_id: Patch<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+}
 
 #[derive(Args, Debug)]
 pub struct WaitingOnArgs {
@@ -48,20 +66,13 @@ pub fn waiting_on(api: &dyn Api, args: &WaitingOnArgs) -> Result<Value, CliError
         _ => Waiting::Agent(user),
     };
     let reason = clear_reason(args.reason.as_deref(), matches!(waiting, Waiting::Nobody))?;
-    let mut body = task_body(api, &args.ticket, args.project.as_deref())?;
-    match waiting {
-        Waiting::Agent(agent) => {
-            body.insert("agentId".into(), agent.into());
-        }
-        Waiting::User(id) => {
-            body.insert("userId".into(), id.into());
-        }
-        Waiting::Nobody => {
-            body.insert("userId".into(), Value::Null);
-            body.insert("blockerCommentId".into(), Value::Null);
-        }
-    }
-    let reply = post(api, body, reason)?;
+    let task_id = Ticket::new(api, &args.ticket, args.project.as_deref())?.task()?.id;
+    let (agent_id, user_id, blocker_comment_id) = match waiting {
+        Waiting::Agent(agent) => (Some(agent), Patch::Keep, Patch::Keep),
+        Waiting::User(id) => (None, Patch::Set(id), Patch::Keep),
+        Waiting::Nobody => (None, Patch::Clear, Patch::Clear),
+    };
+    let reply = post(api, &WaitingRequest { task_id, agent_id, user_id, blocker_comment_id, reason })?;
     if let Waiting::Agent(agent) = waiting {
         let Some(stored) = reply.get("task").and_then(|task| task.get("waitingOnAgentId")) else {
             return Err(invalid("the task has no waitingOnAgentId"));
@@ -82,23 +93,14 @@ pub fn blocker_comment(api: &dyn Api, args: &BlockerCommentArgs) -> Result<Value
         _ => return Err(usage("--comment-id must be a positive comment ID or none")),
     };
     let reason = clear_reason(args.reason.as_deref(), comment.is_none())?;
-    let mut body = task_body(api, &args.ticket, args.project.as_deref())?;
-    body.insert("blockerCommentId".into(), comment.map_or(Value::Null, Value::from));
-    with_task_link(post(api, body, reason)?)
+    let task_id = Ticket::new(api, &args.ticket, args.project.as_deref())?.task()?.id;
+    let blocker_comment_id = comment.map_or(Patch::Clear, Patch::Set);
+    let request = WaitingRequest { task_id, agent_id: None, user_id: Patch::Keep, blocker_comment_id, reason };
+    with_task_link(post(api, &request)?)
 }
 
-fn task_body(api: &dyn Api, ticket: &str, project: Option<&str>) -> Result<Map<String, Value>, CliError> {
-    let id = Ticket::new(api, ticket, project)?.task()?.id;
-    let mut body = Map::new();
-    body.insert("taskId".into(), id.into());
-    Ok(body)
-}
-
-fn post(api: &dyn Api, mut body: Map<String, Value>, reason: Option<String>) -> Result<Value, CliError> {
-    if let Some(reason) = reason {
-        body.insert("reason".into(), reason.into());
-    }
-    api.post("/mcp/tasks/waiting-on", Some(&body.into()))
+fn post(api: &dyn Api, request: &WaitingRequest) -> Result<Value, CliError> {
+    api.post("/mcp/tasks/waiting-on", Some(&ht_api::body(request)?))
 }
 
 fn current_user(api: &dyn Api) -> Result<i64, CliError> {
@@ -143,6 +145,8 @@ mod tests {
         );
         let cleared = last(&["waiting-on", "49511", "--user", "none", "--reason", " Answered "], &[(200, FOUND)]);
         let body = json!({"taskId": 49511, "userId": null, "blockerCommentId": null, "reason": "Answered"});
+        let wire = r#"{"taskId":49511,"userId":null,"blockerCommentId":null,"reason":"Answered"}"#;
+        assert_eq!(cleared.2.as_ref().unwrap().to_string(), wire);
         assert_eq!(cleared, post("/mcp/tasks/waiting-on", body));
         let board =
             sent(&["waiting-on", "7723", "--project", "15", "--user", "6"], &[(200, FOUND), (200, r#"{"tasks":[]}"#)]);

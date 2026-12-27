@@ -3,9 +3,10 @@ pub mod setup;
 use std::collections::HashSet;
 
 use clap::{Args, Subcommand};
+use ht_core::http::serde::Serialize;
 use ht_core::ids::AgentId;
 use ht_core::{Api, CliError, Config, Method, Query, SecretToken};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::task::positive_id;
 use super::webhook::{self, WebhookCommand};
@@ -14,6 +15,28 @@ use setup::SetupArgs;
 
 const SETUP_ABOUT: &str =
     "Create an agent, save its token to CLI config, verify sign-in, and print the ready name, ID, and boards";
+
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+pub struct CreateAgentRequest<'a> {
+    pub display_name: &'a str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub project_ids: Vec<i64>,
+    pub role: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+pub struct RevokeAgentRequest<'a> {
+    pub agent_id: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde", untagged)]
+enum UpdateAgentRequest<'a> {
+    Name { display_name: &'a str },
+    Visibility { visibility: &'a str },
+}
 
 #[derive(Subcommand, Debug)]
 pub enum AgentsCommand {
@@ -147,9 +170,13 @@ impl ManageCommand {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+/// Both lists are always sent, even when empty.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(crate = "ht_core::http::serde")]
 struct ProjectChanges {
+    #[serde(rename = "add_project_ids")]
     add: Vec<i64>,
+    #[serde(rename = "remove_project_ids")]
     remove: Vec<i64>,
 }
 
@@ -177,17 +204,14 @@ pub fn manage(api: &dyn Api, command: &ManageCommand) -> Result<Value, CliError>
             api.get(&agent_path(id.ok_or_else(|| missing("id (or --id <agent_id>)"))?)?)
         }
         ManageCommand::Create(args) => {
-            let mut body = json!({"display_name": args.name});
-            let projects = option_list(&args.project);
-            if !projects.is_empty() {
-                body["project_ids"] = integers(&projects)?.into();
-            }
-            body["role"] = args.role.as_str().into();
-            api.post("/mcp/admin/agents", Some(&body))
+            let project_ids = integers(&option_list(&args.project))?;
+            let request = CreateAgentRequest { display_name: &args.name, project_ids, role: &args.role };
+            api.post("/mcp/admin/agents", Some(&ht_api::body(&request)?))
         }
         ManageCommand::Update(args) => update(api, args),
         ManageCommand::Revoke(args) => {
-            api.call(Method::Delete, "/mcp/admin/agents", Some(&json!({"agent_id": args.id})))
+            let request = RevokeAgentRequest { agent_id: &args.id };
+            api.call(Method::Delete, "/mcp/admin/agents", Some(&ht_api::body(&request)?))
         }
         ManageCommand::Archive(args) => api.post(&format!("{}/archive", agent_path(&args.id)?), None),
         ManageCommand::Delete(args) => {
@@ -196,7 +220,10 @@ pub fn manage(api: &dyn Api, command: &ManageCommand) -> Result<Value, CliError>
             }
             api.delete(&agent_path(&args.target.id)?)
         }
-        ManageCommand::Rename(args) => api.patch(&agent_path(&args.id)?, &json!({"display_name": args.name})),
+        ManageCommand::Rename(args) => {
+            let request = UpdateAgentRequest::Name { display_name: &args.name };
+            api.patch(&agent_path(&args.id)?, &ht_api::body(&request)?)
+        }
         ManageCommand::RotateToken(args) => {
             let id = AgentId::parse(&args.id)?;
             api.post(&format!("/mcp/admin/agents/{}/token", id.get()), None)
@@ -219,16 +246,16 @@ fn update(api: &dyn Api, args: &UpdateArgs) -> Result<Value, CliError> {
         if visibility != "TEAM" && visibility != "PRIVATE" {
             return Err(usage("--visibility must be TEAM or PRIVATE"));
         }
-        return api.patch(&path, &json!({"visibility": visibility}));
+        return api.patch(&path, &ht_api::body(&UpdateAgentRequest::Visibility { visibility })?);
     }
     if let Some(name) = &args.name {
         if membership {
             return Err(usage("--name cannot be combined with --add-project/--remove-project; run two commands"));
         }
-        return api.patch(&path, &json!({"display_name": name}));
+        return api.patch(&path, &ht_api::body(&UpdateAgentRequest::Name { display_name: name })?);
     }
     let changes = project_changes(&adds, &removes)?;
-    api.patch(&path, &json!({"add_project_ids": changes.add, "remove_project_ids": changes.remove}))
+    api.patch(&path, &ht_api::body(&changes)?)
 }
 
 fn project_changes(adds: &[String], removes: &[String]) -> Result<ProjectChanges, CliError> {
@@ -317,6 +344,8 @@ mod tests {
     fn create_revoke_archive_delete_and_rename_send_their_bodies() {
         let create = last(&["create", "--name", "Ops", "--project", "15,42"]);
         let body = json!({"display_name": "Ops", "project_ids": [15, 42], "role": "write"});
+        let wire = r#"{"display_name":"Ops","project_ids":[15,42],"role":"write"}"#;
+        assert_eq!(create.2.as_ref().unwrap().to_string(), wire);
         assert_eq!(create, sent("POST", "/mcp/admin/agents", Some(body)));
         let reader = last(&["create", "--name", "Ops", "--role", "read"]);
         assert_eq!(reader.2, Some(json!({"display_name": "Ops", "role": "read"})));
@@ -341,6 +370,7 @@ mod tests {
         assert_eq!(rename, sent("PATCH", path, Some(json!({"display_name": "Ops Script"}))));
         let boards = last(&["update", "--id", "agent-1", "--add-project", "339,0339", "--add-project", "42"]);
         assert_eq!(boards.2, Some(json!({"add_project_ids": [339, 42], "remove_project_ids": []})));
+        assert_eq!(boards.2.unwrap().to_string(), r#"{"add_project_ids":[339,42],"remove_project_ids":[]}"#);
         let mixed = [
             &["--visibility", "TEAM", "--add-project", "15"][..],
             &["--visibility", "PUBLIC"],

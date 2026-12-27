@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use clap::{Args, Subcommand};
 use ht_core::config::{config_path, private_options, write_private};
+use ht_core::http::serde::Serialize;
 use ht_core::query::encode;
 use ht_core::{Api, CliError, Method};
 use ring::digest::{Context, SHA256};
@@ -14,6 +15,18 @@ use serde_json::{Value, json};
 
 use super::idempotency::IdempotencyKey;
 use super::{missing, usage};
+
+/// Sent as `{}`. A unit struct would be sent as `null`.
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+struct HeartbeatRequest {}
+
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde", rename_all = "camelCase")]
+struct ChatReplyRequest<'a> {
+    text: &'a str,
+    reply_to_message_id: &'a str,
+}
 
 const TOKEN_REQUIRED: &str = "Agent Chat requires an authorized agent token";
 const ENDPOINT_MISSING: &str = concat!(
@@ -196,7 +209,7 @@ fn read_seen(path: &Path) -> io::Result<BTreeSet<String>> {
 }
 
 fn poll(api: &dyn Api, directory: &Path, out: &mut dyn Write) -> Result<(), CliError> {
-    checked(api, Method::Post, "/mcp/chat/heartbeat", Some(&json!({})))?;
+    checked(api, Method::Post, "/mcp/chat/heartbeat", Some(&ht_api::body(&HeartbeatRequest {})?))?;
     std::fs::create_dir_all(directory).map_err(|err| state_error(&err))?;
     let held = lock(&directory.join("listen.lock")).map_err(|err| state_error(&err))?;
     let seen_path = directory.join("seen");
@@ -244,7 +257,7 @@ pub fn reply(api: &dyn Api, args: &ReplyArgs) -> Result<String, CliError> {
         return Err(usage("this chat has no human message to reply to"));
     };
     let id = human["id"].as_str().ok_or_else(invalid_response)?;
-    let body = json!({"text": text, "replyToMessageId": id});
+    let body = ht_api::body(&ChatReplyRequest { text, reply_to_message_id: id })?;
     let (status, text) = IdempotencyKey::generate()?.send(api, &path, &body)?;
     accepted(status, text)
 }
@@ -383,6 +396,8 @@ mod tests {
         let path = "/mcp/chat/sessions/chat%2Fone%3F/messages";
         assert_eq!(api.lines(), [format!("GET {path}"), format!("POST {path}")]);
         assert_eq!(api.calls()[1].2, Some(json!({"text": "Reply \"now\"\nnext", "replyToMessageId": "new"})));
+        let wire = r#"{"text":"Reply \"now\"\nnext","replyToMessageId":"new"}"#;
+        assert_eq!(api.calls()[1].2.as_ref().unwrap().to_string(), wire);
     }
 
     #[test]

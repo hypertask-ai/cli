@@ -1,9 +1,10 @@
 use clap::Args;
 use ht_core::http::decode;
+use ht_core::http::serde::Serialize;
 use ht_core::{Api, CliError, Method};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
-use super::task::{insert_text, invalid};
+use super::task::invalid;
 use super::{integer, render, usage};
 
 const CATEGORIES: [&str; 7] =
@@ -12,6 +13,26 @@ const KINDS: [&str; 4] = ["bug", "friction", "missing", "idea"];
 const SURFACES: [&str; 2] = ["cli", "agent"];
 const LISTING_WORDS: [&str; 5] = ["list", "ls", "show", "get", "status"];
 const LIST_HINT: &str = "List filed feedback with: hypertask task list --project 15 --label ai-feedback";
+
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde", rename_all = "camelCase")]
+struct FeedbackRequest<'a> {
+    surface: &'a str,
+    client: &'a str,
+    category: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error_code: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<&'a str>,
+}
 
 #[derive(Args, Debug)]
 pub struct FeedbackArgs {
@@ -86,25 +107,21 @@ fn feedback_body(args: &FeedbackArgs) -> Result<Value, CliError> {
     if let Some(word) = listing {
         return Err(usage(format!("hypertask feedback has no {word} command; each call files one note.\n{LIST_HINT}")));
     }
-    let mut body = Map::new();
-    body.insert("surface".into(), surface.into());
-    body.insert("client".into(), "hypertask-cli".into());
-    body.insert("category".into(), category.into());
-    insert_text(&mut body, "kind", args.kind.as_deref());
-    if let Some(tool) = &args.tool {
-        body.insert("tool".into(), tool_slug(tool).into());
+    let status = args.status.as_deref().map(|status| integer(status, "status")).transpose()?;
+    if status.is_some_and(|status| !(100..=599).contains(&status)) {
+        return Err(usage("status must be an HTTP status from 100 to 599"));
     }
-    if let Some(status) = &args.status {
-        let status = integer(status, "status")?;
-        if !(100..=599).contains(&status) {
-            return Err(usage("status must be an HTTP status from 100 to 599"));
-        }
-        body.insert("status".into(), status.into());
-    }
-    insert_text(&mut body, "errorCode", args.error_code.as_deref());
-    insert_text(&mut body, "error", args.error.as_deref());
-    insert_text(&mut body, "note", args.note.as_deref());
-    Ok(body.into())
+    ht_api::body(&FeedbackRequest {
+        surface,
+        client: "hypertask-cli",
+        category,
+        kind: args.kind.as_deref(),
+        tool: args.tool.as_deref().map(tool_slug),
+        status,
+        error_code: args.error_code.as_deref(),
+        error: args.error.as_deref(),
+        note: args.note.as_deref(),
+    })
 }
 
 fn tool_slug(value: &str) -> String {
@@ -170,6 +187,11 @@ mod tests {
         body["error"] = json!("Unavailable");
         body["note"] = json!("Unexpected failure");
         assert_eq!(calls, [(Method::Post, "/mcp/feedback".to_owned(), Some(body))]);
+        let wire = r#"{"surface":"agent","client":"hypertask-cli","category":"other","kind":"bug","tool":"task-get","status":503,"errorCode":"up","error":"Unavailable","note":"Unexpected failure"}"#;
+        assert_eq!(calls[0].2.as_ref().unwrap().to_string(), wire);
+        let (_, calls) = run(&[], &[(200, FILED)]);
+        let least = r#"{"surface":"cli","client":"hypertask-cli","category":"other"}"#;
+        assert_eq!(calls[0].2.as_ref().unwrap().to_string(), least);
     }
 
     #[test]

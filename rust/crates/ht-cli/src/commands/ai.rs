@@ -1,7 +1,8 @@
 use clap::{Args, Subcommand};
 use ht_api::generated::ImproveTextRequest;
+use ht_core::http::serde::Serialize;
 use ht_core::{Api, CliError, Query};
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 
 use super::resolve::{self, TaskRef, board_number};
 use super::rich_text::improve_command;
@@ -9,6 +10,49 @@ use super::task::{invalid, positive_id};
 use super::{idempotency, missing, read_stdin, usage};
 
 const TEXT_LIMIT: usize = 2 * 1024 * 1024;
+
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+struct ComposeTaskRequest<'a> {
+    project_id: i64,
+    compose: bool,
+    prompt: &'a str,
+    custom_instructions: &'a str,
+}
+
+/// Every field is always sent, even when empty.
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+struct TaskWriterRequest<'a> {
+    project_id: i64,
+    prompt: &'a str,
+    mode: &'a str,
+    task_ids: Vec<i64>,
+    task_title: &'a str,
+    task_description: &'a str,
+    custom_instructions: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+struct ApplyCommentRequest<'a> {
+    task_id: i64,
+    text: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(crate = "ht_core::http::serde")]
+struct ApplyDraftRequest<'a> {
+    task_id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    priority: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    estimate: Option<i64>,
+}
 
 #[derive(Subcommand, Debug)]
 pub enum AiCommand {
@@ -103,9 +147,9 @@ fn create_from_prompt(api: &dyn Api, args: &WriteArgs) -> Result<Value, CliError
         return Err(usage("ai write --create files a new ticket; drop --task and --apply"));
     }
     let project = board_id(args.project.as_deref())?;
-    let extra = args.instructions.as_deref().unwrap_or("");
-    let body = json!({"project_id": project, "compose": true, "prompt": args.prompt, "custom_instructions": extra});
-    idempotency::create(api, "/mcp/tasks/create", &body)
+    let custom_instructions = args.instructions.as_deref().unwrap_or("");
+    let request = ComposeTaskRequest { project_id: project, compose: true, prompt: &args.prompt, custom_instructions };
+    idempotency::create(api, "/mcp/tasks/create", &ht_api::body(&request)?)
 }
 
 fn write(api: &dyn Api, args: &WriteArgs) -> Result<Value, CliError> {
@@ -121,15 +165,16 @@ fn write(api: &dyn Api, args: &WriteArgs) -> Result<Value, CliError> {
         (true, id) => id,
         (false, _) => None,
     };
-    let mut body = Map::new();
-    body.insert("project_id".into(), context.project.into());
-    body.insert("prompt".into(), args.prompt.clone().into());
-    body.insert("mode".into(), mode.into());
-    body.insert("task_ids".into(), context.id.into_iter().collect::<Vec<_>>().into());
-    body.insert("task_title".into(), context.title.into());
-    body.insert("task_description".into(), context.description.into());
-    body.insert("custom_instructions".into(), args.instructions.as_deref().unwrap_or("").into());
-    let generated = api.post("/mcp/ai/task-writer", Some(&body.into()))?;
+    let request = TaskWriterRequest {
+        project_id: context.project,
+        prompt: &args.prompt,
+        mode,
+        task_ids: context.id.into_iter().collect(),
+        task_title: &context.title,
+        task_description: &context.description,
+        custom_instructions: args.instructions.as_deref().unwrap_or(""),
+    };
+    let generated = api.post("/mcp/ai/task-writer", Some(&ht_api::body(&request)?))?;
     match apply_to {
         Some(task) => apply(api, generated, task, mode),
         None => Ok(generated),
@@ -159,24 +204,17 @@ fn apply(api: &dyn Api, mut generated: Value, task: i64, mode: &str) -> Result<V
         return Err(invalid("the AI writer answered in a different mode"));
     }
     let html = generated.get("html").and_then(Value::as_str).unwrap_or_default();
-    let mut body = Map::new();
-    body.insert("task_id".into(), task.into());
     if mode == "write_with_ai" {
-        body.insert("text".into(), html.into());
-        idempotency::create(api, "/mcp/comments", &body.into())?;
+        idempotency::create(api, "/mcp/comments", &ht_api::body(&ApplyCommentRequest { task_id: task, text: html })?)?;
     } else {
-        if !html.is_empty() {
-            body.insert("description".into(), html.into());
-        }
-        if let Some(title) = generated.get("title").and_then(Value::as_str) {
-            body.insert("title".into(), title.into());
-        }
-        for key in ["priority", "estimate"] {
-            if let Some(value) = generated.get(key).and_then(Value::as_i64) {
-                body.insert(key.into(), value.into());
-            }
-        }
-        api.post("/mcp/tasks/update", Some(&body.into()))?;
+        let request = ApplyDraftRequest {
+            task_id: task,
+            description: (!html.is_empty()).then_some(html),
+            title: generated.get("title").and_then(Value::as_str),
+            priority: generated.get("priority").and_then(Value::as_i64),
+            estimate: generated.get("estimate").and_then(Value::as_i64),
+        };
+        api.post("/mcp/tasks/update", Some(&ht_api::body(&request)?))?;
     }
     generated["applied"] = true.into();
     Ok(generated)
@@ -239,6 +277,8 @@ mod tests {
         body["task_description"] = json!("<p>Old</p>");
         body["custom_instructions"] = json!("Short");
         assert_eq!(calls[1], posted("/mcp/ai/task-writer", body));
+        let wire = r#"{"project_id":15,"prompt":"Tighten it","mode":"task_writer","task_ids":[49511],"task_title":"Old","task_description":"<p>Old</p>","custom_instructions":"Short"}"#;
+        assert_eq!(calls[1].2.as_ref().unwrap().to_string(), wire);
         let (result, calls) = run(&["write", "Idea", "--project", "15", "--mode", "write-with-ai"], &[]);
         result.unwrap();
         let mut body = json!({"project_id": 15, "prompt": "Idea", "mode": "write_with_ai", "task_ids": []});
@@ -255,6 +295,10 @@ mod tests {
         assert_eq!(result.unwrap()["applied"], true);
         let body = json!({"task_id": 49511, "description": "<p>New</p>", "title": "New", "priority": 2});
         assert_eq!(calls[2], posted("/mcp/tasks/update", body));
+        let draft = r#"{"mode":"task_writer","estimate":3,"priority":2,"title":"","html":"H"}"#;
+        let (_, calls) = run(&["write", "Fix", "--task", "HTPR-7", "--apply"], &[(200, TASK), (200, draft)]);
+        let wire = r#"{"task_id":49511,"description":"H","title":"","priority":2,"estimate":3}"#;
+        assert_eq!(calls[2].2.as_ref().unwrap().to_string(), wire);
         let comment = r#"{"mode":"write_with_ai","html":"<p>Hi</p>"}"#;
         let args = ["write", "Fix", "--task", "HTPR-7", "--apply", "--mode", "write-with-ai"];
         let (result, calls) = run(&args, &[(200, TASK), (200, comment)]);
@@ -270,6 +314,8 @@ mod tests {
         result.unwrap();
         let body = json!({"project_id": 15, "compose": true, "prompt": "Rough note", "custom_instructions": ""});
         assert_eq!(calls, [posted("/mcp/tasks/create", body)]);
+        let wire = r#"{"project_id":15,"compose":true,"prompt":"Rough note","custom_instructions":""}"#;
+        assert_eq!(calls[0].2.as_ref().unwrap().to_string(), wire);
     }
 
     #[test]
