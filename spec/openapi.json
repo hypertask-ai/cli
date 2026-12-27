@@ -158,7 +158,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "eyJpZCI6NDIwMX0"
           },
           {
             "name": "fields",
@@ -178,7 +179,8 @@
                   }
                 }
               ]
-            }
+            },
+            "example": "id,title"
           },
           {
             "name": "filter",
@@ -264,6 +266,9 @@
                     }
                   },
                   "additionalProperties": false
+                },
+                "example": {
+                  "section": "In progress"
                 }
               }
             }
@@ -274,7 +279,8 @@
             "description": "Maximum number of items to return",
             "schema": {
               "type": "integer"
-            }
+            },
+            "example": 20
           },
           {
             "name": "query",
@@ -283,7 +289,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "release notes"
           },
           {
             "name": "sort",
@@ -292,7 +299,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "createdAt:desc"
           }
         ],
         "responses": {
@@ -336,6 +344,18 @@
                   "required": [
                     "success",
                     "agents"
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "agents": [
+                    {
+                      "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "display_name": "Demo Agent",
+                      "photo_url": "https://example.com/demo",
+                      "revoked": false,
+                      "revoked_at": null
+                    }
                   ]
                 }
               }
@@ -407,6 +427,9 @@
                 "required": [
                   "display_name"
                 ]
+              },
+              "example": {
+                "display_name": "Demo Agent"
               }
             }
           }
@@ -449,6 +472,18 @@
                     "token",
                     "message"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "agent": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "display_name": "Demo Agent",
+                    "photo_url": "https://example.com/demo",
+                    "revoked": false,
+                    "revoked_at": null
+                  },
+                  "token": "example-token",
+                  "message": "Done"
                 }
               }
             }
@@ -516,6 +551,16 @@
                     "success",
                     "agent"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "agent": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "display_name": "Demo Agent",
+                    "photo_url": "https://example.com/demo",
+                    "revoked": false,
+                    "revoked_at": null
+                  }
                 }
               }
             }
@@ -553,9 +598,11 @@
           "name": "agentId",
           "in": "path",
           "required": true,
+          "description": "ID of the agent",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
         }
       ],
       "post": {
@@ -599,6 +646,11 @@
                     "token",
                     "message"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "token": "example-token",
+                  "message": "Done"
                 }
               }
             }
@@ -671,6 +723,10 @@
                     "success",
                     "connections"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "connections": []
                 }
               }
             }
@@ -750,6 +806,19 @@
                     "keys",
                     "teams"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "keys": [
+                    {
+                      "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "name": "Release notes",
+                      "start": "Example start",
+                      "enabled": true,
+                      "lastRequest": "2026-01-15T09:30:00.000Z"
+                    }
+                  ],
+                  "teams": []
                 }
               }
             }
@@ -787,6 +856,11 @@
         "tags": [
           "agents.manage"
         ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -822,6 +896,9 @@
                 "required": [
                   "name"
                 ]
+              },
+              "example": {
+                "name": "Release notes"
               }
             }
           }
@@ -864,6 +941,18 @@
                     "apiKey",
                     "warning"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "key": "example-key",
+                  "apiKey": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "name": "Release notes",
+                    "start": "Example start",
+                    "enabled": true,
+                    "lastRequest": "2026-01-15T09:30:00.000Z"
+                  },
+                  "warning": "Store this token now. It is shown once."
                 }
               }
             }
@@ -891,6 +980,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         }
       },
@@ -916,6 +1008,9 @@
                 "required": [
                   "keyId"
                 ]
+              },
+              "example": {
+                "keyId": "12"
               }
             }
           }
@@ -938,6 +1033,10 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SuccessResponse"
+                },
+                "example": {
+                  "success": true,
+                  "message": "Done"
                 }
               }
             }
@@ -1010,6 +1109,10 @@
                     "success",
                     "keys"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "keys": []
                 }
               }
             }
@@ -1095,6 +1198,14 @@
                 "required": [
                   "targets"
                 ]
+              },
+              "example": {
+                "targets": [
+                  {
+                    "teamId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "apiKey": "vck_example"
+                  }
+                ]
               }
             }
           }
@@ -1132,6 +1243,10 @@
                     "success",
                     "keys"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "keys": []
                 }
               }
             }
@@ -1186,6 +1301,9 @@
                   }
                 },
                 "additionalProperties": false
+              },
+              "example": {
+                "expires_in_days": 1
               }
             }
           }
@@ -1236,6 +1354,13 @@
                     "expires_at",
                     "warning"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "token": "example-token",
+                  "jti": "Example jti",
+                  "expires_at": "2026-01-15T09:30:00.000Z",
+                  "warning": "Store this token now. It is shown once."
                 }
               }
             }
@@ -1291,6 +1416,9 @@
                   }
                 },
                 "additionalProperties": false
+              },
+              "example": {
+                "token": "example-token"
               }
             }
           }
@@ -1327,6 +1455,10 @@
                   "required": [
                     "success"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "revoked_all": false
                 }
               }
             }
@@ -1374,7 +1506,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "eyJpZCI6NDIwMX0"
           },
           {
             "name": "fields",
@@ -1394,7 +1527,8 @@
                   }
                 }
               ]
-            }
+            },
+            "example": "id,title"
           },
           {
             "name": "filter",
@@ -1480,6 +1614,9 @@
                     }
                   },
                   "additionalProperties": false
+                },
+                "example": {
+                  "section": "In progress"
                 }
               }
             }
@@ -1490,7 +1627,8 @@
             "description": "Maximum number of items to return",
             "schema": {
               "type": "integer"
-            }
+            },
+            "example": 20
           },
           {
             "name": "query",
@@ -1499,7 +1637,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "release notes"
           },
           {
             "name": "sort",
@@ -1508,7 +1647,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "createdAt:desc"
           }
         ],
         "responses": {
@@ -1552,6 +1692,18 @@
                   "required": [
                     "success",
                     "agents"
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "agents": [
+                    {
+                      "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "display_name": "Demo Agent",
+                      "photo_url": "https://example.com/demo",
+                      "revoked": false,
+                      "revoked_at": null
+                    }
                   ]
                 }
               }
@@ -1601,7 +1753,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           },
           {
             "name": "since",
@@ -1609,7 +1762,8 @@
             "description": "Return only activity from this time on",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "2026-01-15T09:30:00.000Z"
           }
         ],
         "responses": {
@@ -1653,6 +1807,12 @@
                     "agentCount",
                     "fleet"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "projectId": 101,
+                  "agentCount": 1,
+                  "fleet": []
                 }
               }
             }
@@ -1715,6 +1875,10 @@
                   "reason"
                 ],
                 "additionalProperties": false
+              },
+              "example": {
+                "project_id": 101,
+                "reason": "Needed for the January release"
               }
             }
           }
@@ -1759,6 +1923,17 @@
                     "created",
                     "request"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "created": true,
+                  "request": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "status": "Normal",
+                    "expiresAt": "2026-01-15T09:30:00.000Z",
+                    "resolutionReason": "Example resolution reason",
+                    "canApprove": true
+                  }
                 }
               }
             }
@@ -1802,6 +1977,17 @@
                     "created",
                     "request"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "created": true,
+                  "request": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "status": "Normal",
+                    "expiresAt": "2026-01-15T09:30:00.000Z",
+                    "resolutionReason": "Example resolution reason",
+                    "canApprove": true
+                  }
                 }
               }
             }
@@ -1839,9 +2025,11 @@
           "name": "requestId",
           "in": "path",
           "required": true,
+          "description": "ID of the board access request",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
         }
       ],
       "get": {
@@ -1881,6 +2069,16 @@
                     "success",
                     "request"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "request": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "status": "Normal",
+                    "expiresAt": "2026-01-15T09:30:00.000Z",
+                    "resolutionReason": "Example resolution reason",
+                    "canApprove": true
+                  }
                 }
               }
             }
@@ -1958,6 +2156,9 @@
                 "required": [
                   "display_name"
                 ]
+              },
+              "example": {
+                "display_name": "Demo Agent"
               }
             }
           }
@@ -2000,6 +2201,18 @@
                     "token",
                     "message"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "agent": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "display_name": "Demo Agent",
+                    "photo_url": "https://example.com/demo",
+                    "revoked": false,
+                    "revoked_at": null
+                  },
+                  "token": "example-token",
+                  "message": "Done"
                 }
               }
             }
@@ -2049,7 +2262,8 @@
             "description": "ID of the team",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
           }
         ],
         "responses": {
@@ -2084,6 +2298,15 @@
                   "required": [
                     "success",
                     "agents"
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "agents": [
+                    {
+                      "status": "Normal",
+                      "lastSeenAt": "2026-01-15T09:30:00.000Z"
+                    }
                   ]
                 }
               }
@@ -2139,6 +2362,9 @@
                 "required": [
                   "agent_id"
                 ]
+              },
+              "example": {
+                "agent_id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
               }
             }
           }
@@ -2173,6 +2399,16 @@
                     "success",
                     "agent"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "agent": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "display_name": "Demo Agent",
+                    "photo_url": "https://example.com/demo",
+                    "revoked": false,
+                    "revoked_at": null
+                  }
                 }
               }
             }
@@ -2227,6 +2463,9 @@
                 "required": [
                   "agent_id"
                 ]
+              },
+              "example": {
+                "agent_id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
               }
             }
           }
@@ -2265,6 +2504,11 @@
                     "token",
                     "message"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "token": "example-token",
+                  "message": "Done"
                 }
               }
             }
@@ -2302,9 +2546,11 @@
           "name": "id",
           "in": "path",
           "required": true,
+          "description": "ID of the agent run",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
         }
       ],
       "get": {
@@ -2344,6 +2590,16 @@
                     "success",
                     "run"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "run": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "agentId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "taskId": 4201,
+                    "chatSessionId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "trigger": "chat"
+                  }
                 }
               }
             }
@@ -2381,9 +2637,11 @@
           "name": "id",
           "in": "path",
           "required": true,
+          "description": "ID of the agent run",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
         }
       ],
       "get": {
@@ -2425,6 +2683,18 @@
                   "required": [
                     "success",
                     "activities"
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "activities": [
+                    {
+                      "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "runId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "type": "Comment",
+                      "text": "Ready for review.",
+                      "link": "https://example.com/demo"
+                    }
                   ]
                 }
               }
@@ -2482,6 +2752,10 @@
                   "replyToMessageId": {}
                 },
                 "additionalProperties": {}
+              },
+              "example": {
+                "type": "action",
+                "text": "Opened a pull request"
               }
             }
           }
@@ -2520,6 +2794,17 @@
                     "activity",
                     "duplicate"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "activity": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "runId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "type": "Comment",
+                    "text": "Ready for review.",
+                    "link": "https://example.com/demo"
+                  },
+                  "duplicate": false
                 }
               }
             }
@@ -2560,17 +2845,21 @@
           "name": "id",
           "in": "path",
           "required": true,
+          "description": "ID of the agent run",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
         },
         {
           "name": "activityId",
           "in": "path",
           "required": true,
+          "description": "ID of the agent run activity",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
         }
       ],
       "post": {
@@ -2595,6 +2884,9 @@
                   "value"
                 ],
                 "additionalProperties": false
+              },
+              "example": {
+                "value": "Ship now"
               }
             }
           }
@@ -2633,6 +2925,17 @@
                     "activity",
                     "duplicate"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "activity": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "runId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "type": "Comment",
+                    "text": "Ready for review.",
+                    "link": "https://example.com/demo"
+                  },
+                  "duplicate": false
                 }
               }
             }
@@ -2670,9 +2973,11 @@
           "name": "id",
           "in": "path",
           "required": true,
+          "description": "ID of the agent run",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
         }
       ],
       "post": {
@@ -2699,6 +3004,9 @@
                   }
                 },
                 "additionalProperties": false
+              },
+              "example": {
+                "status": "done"
               }
             }
           }
@@ -2733,6 +3041,16 @@
                     "success",
                     "run"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "run": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "agentId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "taskId": 4201,
+                    "chatSessionId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "trigger": "chat"
+                  }
                 }
               }
             }
@@ -2791,6 +3109,11 @@
                   "source_sections": {}
                 },
                 "additionalProperties": {}
+              },
+              "example": {
+                "sequence": 1,
+                "worker_id": "worker-1",
+                "cadence_seconds": 30
               }
             }
           }
@@ -2826,6 +3149,10 @@
                     "success",
                     "heartbeat_at"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "heartbeat_at": "2026-01-15T09:30:00.000Z"
                 }
               }
             }
@@ -2863,9 +3190,11 @@
           "name": "agentId",
           "in": "path",
           "required": true,
+          "description": "ID of the agent",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
         }
       ],
       "post": {
@@ -2933,6 +3262,10 @@
                   "source"
                 ],
                 "additionalProperties": false
+              },
+              "example": {
+                "taskId": 4201,
+                "source": "runtime"
               }
             }
           }
@@ -2967,6 +3300,16 @@
                     "success",
                     "run"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "run": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "agentId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "taskId": 4201,
+                    "chatSessionId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "trigger": "chat"
+                  }
                 }
               }
             }
@@ -3071,6 +3414,9 @@
                     }
                   }
                 }
+              },
+              "example": {
+                "display_name": "Demo Agent"
               }
             }
           }
@@ -3120,6 +3466,16 @@
                     "success",
                     "agent"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "agent": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "display_name": "Demo Agent",
+                    "photo_url": "https://example.com/demo",
+                    "revoked": false,
+                    "revoked_at": null
+                  }
                 }
               }
             }
@@ -3191,6 +3547,17 @@
                     "agent",
                     "cleanup"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "agent": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "display_name": "Demo Agent",
+                    "photo_url": "https://example.com/demo",
+                    "revoked": false,
+                    "revoked_at": null
+                  },
+                  "cleanup": {}
                 }
               }
             }
@@ -3228,9 +3595,11 @@
           "name": "agentId",
           "in": "path",
           "required": true,
+          "description": "ID of the agent",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
         }
       ],
       "post": {
@@ -3270,6 +3639,16 @@
                     "success",
                     "agent"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "agent": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "display_name": "Demo Agent",
+                    "photo_url": "https://example.com/demo",
+                    "revoked": false,
+                    "revoked_at": null
+                  }
                 }
               }
             }
@@ -3357,6 +3736,11 @@
                   "text"
                 ],
                 "additionalProperties": false
+              },
+              "example": {
+                "task_id": 4201,
+                "project_id": 101,
+                "text": "Ready for review."
               }
             }
           }
@@ -3399,6 +3783,12 @@
                     "command",
                     "model"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "html": "<p>Ready for review.</p>",
+                  "command": "ImproveReadability",
+                  "model": "claude-haiku-5.5"
                 }
               }
             }
@@ -3445,7 +3835,8 @@
             "description": "ID of the team",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
           }
         ],
         "responses": {
@@ -3485,6 +3876,11 @@
                     "models",
                     "settings"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "models": [],
+                  "settings": {}
                 }
               }
             }
@@ -3531,7 +3927,8 @@
             "description": "Maximum number of items to return",
             "schema": {
               "type": "integer"
-            }
+            },
+            "example": 20
           },
           {
             "name": "offset",
@@ -3539,7 +3936,8 @@
             "description": "Number of items to skip before the first result",
             "schema": {
               "type": "integer"
-            }
+            },
+            "example": 0
           },
           {
             "name": "session_id",
@@ -3547,7 +3945,8 @@
             "description": "ID of the session to return",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
           }
         ],
         "responses": {
@@ -3602,6 +4001,18 @@
                   },
                   "required": [
                     "success"
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "sessions": [
+                    {
+                      "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "project_id": 101,
+                      "task_id": 4201,
+                      "title": "Publish release notes",
+                      "created_at": "2026-01-15T09:30:00.000Z"
+                    }
                   ]
                 }
               }
@@ -3673,6 +4084,9 @@
                 "required": [
                   "id"
                 ]
+              },
+              "example": {
+                "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
               }
             }
           }
@@ -3707,6 +4121,16 @@
                     "success",
                     "session"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "session": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "project_id": 101,
+                    "task_id": 4201,
+                    "title": "Publish release notes",
+                    "created_at": "2026-01-15T09:30:00.000Z"
+                  }
                 }
               }
             }
@@ -3744,9 +4168,11 @@
           "name": "sessionId",
           "in": "path",
           "required": true,
+          "description": "ID of the chat session",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
         }
       ],
       "patch": {
@@ -3772,6 +4198,9 @@
                 "required": [
                   "title"
                 ]
+              },
+              "example": {
+                "title": "Publish release notes"
               }
             }
           }
@@ -3806,6 +4235,16 @@
                     "success",
                     "session"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "session": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "project_id": 101,
+                    "task_id": 4201,
+                    "title": "Publish release notes",
+                    "created_at": "2026-01-15T09:30:00.000Z"
+                  }
                 }
               }
             }
@@ -3877,6 +4316,11 @@
                     "deleted",
                     "id"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "deleted": true,
+                  "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
                 }
               }
             }
@@ -3967,6 +4411,10 @@
                   "prompt"
                 ],
                 "additionalProperties": false
+              },
+              "example": {
+                "project_id": 101,
+                "prompt": "Write a task for the January release notes"
               }
             }
           }
@@ -4040,6 +4488,13 @@
                     "model",
                     "provider"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "html": "<p>Ready for review.</p>",
+                  "mode": "task_writer",
+                  "model": "claude-haiku-5.5",
+                  "provider": "anthropic"
                 }
               }
             }
@@ -4086,7 +4541,8 @@
             "description": "Dimension used to group the results",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "model"
           },
           {
             "name": "project_id",
@@ -4096,7 +4552,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           },
           {
             "name": "since",
@@ -4104,7 +4561,8 @@
             "description": "Return only activity from this time on",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "2026-01-15T09:30:00.000Z"
           },
           {
             "name": "team_id",
@@ -4112,7 +4570,8 @@
             "description": "ID of the team",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
           }
         ],
         "responses": {
@@ -4184,6 +4643,10 @@
                   "required": [
                     "success"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "projectId": 101
                 }
               }
             }
@@ -4276,6 +4739,11 @@
                     "type": "boolean"
                   }
                 }
+              },
+              "example": {
+                "task_id": 4201,
+                "user_id": 7,
+                "intent": "assign"
               }
             }
           }
@@ -4323,6 +4791,11 @@
                     "assignees",
                     "assignStatus"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "assignees": [],
+                  "assignStatus": "Assigned"
                 }
               }
             }
@@ -4381,6 +4854,10 @@
                   "text",
                   "clientMessageId"
                 ]
+              },
+              "example": {
+                "text": "Ready for review.",
+                "clientMessageId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
               }
             }
           }
@@ -4415,6 +4892,10 @@
                     "success",
                     "duplicate"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "duplicate": false
                 }
               }
             }
@@ -4462,7 +4943,8 @@
                 "type": "object",
                 "properties": {},
                 "additionalProperties": false
-              }
+              },
+              "example": {}
             }
           }
         },
@@ -4497,6 +4979,10 @@
                     "success",
                     "heartbeat_at"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "heartbeat_at": "2026-01-15T09:30:00.000Z"
                 }
               }
             }
@@ -4543,7 +5029,8 @@
             "description": "Set to true to return only unanswered items",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "true"
           }
         ],
         "responses": {
@@ -4578,6 +5065,18 @@
                   "required": [
                     "success",
                     "messages"
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "messages": [
+                    {
+                      "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "sessionId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "roomId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "role": "assistant",
+                      "content": "Ready for review."
+                    }
                   ]
                 }
               }
@@ -4616,9 +5115,11 @@
           "name": "messageId",
           "in": "path",
           "required": true,
+          "description": "ID of the chat room message",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
         }
       ],
       "post": {
@@ -4646,6 +5147,10 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SuccessResponse"
+                },
+                "example": {
+                  "success": true,
+                  "message": "Done"
                 }
               }
             }
@@ -4718,6 +5223,18 @@
                     "success",
                     "messages"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "messages": [
+                    {
+                      "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "sessionId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "roomId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "role": "assistant",
+                      "content": "Ready for review."
+                    }
+                  ]
                 }
               }
             }
@@ -4755,9 +5272,11 @@
           "name": "roomId",
           "in": "path",
           "required": true,
+          "description": "ID of the chat room",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
         }
       ],
       "get": {
@@ -4815,6 +5334,27 @@
                     "messages",
                     "budget"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "room": {},
+                  "agents": [
+                    {
+                      "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "displayName": "Demo User",
+                      "photoURL": "https://example.com/demo"
+                    }
+                  ],
+                  "messages": [
+                    {
+                      "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "sessionId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "roomId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "role": "assistant",
+                      "content": "Ready for review."
+                    }
+                  ],
+                  "budget": {}
                 }
               }
             }
@@ -4874,6 +5414,9 @@
                     "type": "string"
                   }
                 }
+              },
+              "example": {
+                "text": "Ready for review."
               }
             }
           }
@@ -4915,6 +5458,17 @@
                     "message",
                     "duplicate"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "message": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "sessionId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "roomId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "role": "assistant",
+                    "content": "Ready for review."
+                  },
+                  "duplicate": false
                 }
               }
             }
@@ -4955,9 +5509,11 @@
           "name": "sessionId",
           "in": "path",
           "required": true,
+          "description": "ID of the chat session",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
         }
       ],
       "get": {
@@ -5003,6 +5559,19 @@
                     "success",
                     "session",
                     "messages"
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "session": {},
+                  "messages": [
+                    {
+                      "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "sessionId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "roomId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "role": "assistant",
+                      "content": "Ready for review."
+                    }
                   ]
                 }
               }
@@ -5066,6 +5635,9 @@
                 "required": [
                   "text"
                 ]
+              },
+              "example": {
+                "text": "Ready for review."
               }
             }
           }
@@ -5103,6 +5675,16 @@
                     "success",
                     "message"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "message": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "sessionId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "roomId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "role": "assistant",
+                    "content": "Ready for review."
+                  }
                 }
               }
             }
@@ -5153,7 +5735,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "eyJpZCI6NDIwMX0"
           },
           {
             "name": "fields",
@@ -5173,7 +5756,8 @@
                   }
                 }
               ]
-            }
+            },
+            "example": "id,title"
           },
           {
             "name": "filter",
@@ -5259,6 +5843,9 @@
                     }
                   },
                   "additionalProperties": false
+                },
+                "example": {
+                  "section": "In progress"
                 }
               }
             }
@@ -5269,7 +5856,8 @@
             "description": "Include task activity history such as label, move, assignment, and priority changes. Defaults to false.",
             "schema": {
               "type": "boolean"
-            }
+            },
+            "example": true
           },
           {
             "name": "limit",
@@ -5279,7 +5867,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 100
-            }
+            },
+            "example": 20
           },
           {
             "name": "offset",
@@ -5289,7 +5878,8 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 0
           },
           {
             "name": "project_id",
@@ -5299,7 +5889,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           },
           {
             "name": "query",
@@ -5308,7 +5899,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "release notes"
           },
           {
             "name": "sort",
@@ -5317,7 +5909,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "createdAt:desc"
           },
           {
             "name": "sort_order",
@@ -5329,7 +5922,8 @@
                 "asc",
                 "desc"
               ]
-            }
+            },
+            "example": "asc"
           },
           {
             "name": "task_id",
@@ -5339,7 +5933,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 4201
           },
           {
             "name": "ticket_number",
@@ -5350,7 +5945,8 @@
               "minLength": 1,
               "maxLength": 50,
               "pattern": "^[a-zA-Z0-9_-]+$"
-            }
+            },
+            "example": "DEMO-42"
           },
           {
             "name": "unique_index",
@@ -5360,7 +5956,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 42
           }
         ],
         "responses": {
@@ -5423,6 +6020,21 @@
                     "limit",
                     "offset"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "comments": [
+                    {
+                      "id": 501,
+                      "text": "<p>Ready for review.</p>",
+                      "type": "Comment",
+                      "creatorId": 7,
+                      "createdAt": "2026-01-15T09:30:00.000Z"
+                    }
+                  ],
+                  "total": 1,
+                  "limit": 20,
+                  "offset": 0
                 }
               }
             }
@@ -5780,6 +6392,17 @@
                       "additionalProperties": {}
                     }
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "routedTo": "comments",
+                  "visibleToPeople": true,
+                  "url": "https://example.com/demo",
+                  "comment": {
+                    "id": 101,
+                    "text": "Ready for review.",
+                    "kind": "question"
+                  }
                 }
               }
             }
@@ -5820,9 +6443,11 @@
           "name": "comment_id",
           "in": "path",
           "required": true,
+          "description": "Numeric ID of the comment",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "501"
         }
       ],
       "patch": {
@@ -5890,6 +6515,9 @@
                 "required": [
                   "text"
                 ]
+              },
+              "example": {
+                "text": "Ready for review."
               }
             }
           }
@@ -5924,6 +6552,16 @@
                     "success",
                     "comment"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "comment": {
+                    "id": 501,
+                    "text": "<p>Ready for review.</p>",
+                    "type": "Comment",
+                    "creatorId": 7,
+                    "createdAt": "2026-01-15T09:30:00.000Z"
+                  }
                 }
               }
             }
@@ -5979,6 +6617,10 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SuccessResponse"
+                },
+                "example": {
+                  "success": true,
+                  "message": "Done"
                 }
               }
             }
@@ -6016,9 +6658,11 @@
           "name": "comment_id",
           "in": "path",
           "required": true,
+          "description": "Numeric ID of the comment",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "501"
         }
       ],
       "post": {
@@ -6049,6 +6693,10 @@
                   "emoji",
                   "active"
                 ]
+              },
+              "example": {
+                "emoji": "👍",
+                "active": true
               }
             }
           }
@@ -6105,6 +6753,27 @@
                     "reaction",
                     "reactions"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "active": true,
+                  "changed": true,
+                  "reaction": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "emoji": "👍",
+                    "userId": 7,
+                    "createdAt": "2026-01-15T09:30:00.000Z",
+                    "isAgent": true
+                  },
+                  "reactions": [
+                    {
+                      "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "emoji": "👍",
+                      "userId": 7,
+                      "createdAt": "2026-01-15T09:30:00.000Z",
+                      "isAgent": true
+                    }
+                  ]
                 }
               }
             }
@@ -6153,7 +6822,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           }
         ],
         "responses": {
@@ -6193,6 +6863,19 @@
                     "success",
                     "projectId",
                     "customFields"
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "projectId": 101,
+                  "customFields": [
+                    {
+                      "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "projectId": 101,
+                      "name": "Release notes",
+                      "type": "Comment",
+                      "ranking": "Example ranking"
+                    }
                   ]
                 }
               }
@@ -6289,6 +6972,10 @@
                   "project_id",
                   "name"
                 ]
+              },
+              "example": {
+                "project_id": 101,
+                "name": "Release notes"
               }
             }
           }
@@ -6328,6 +7015,17 @@
                     "customField",
                     "message"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "customField": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "projectId": 101,
+                    "name": "Release notes",
+                    "type": "Comment",
+                    "ranking": "Example ranking"
+                  },
+                  "message": "Done"
                 }
               }
             }
@@ -6406,6 +7104,11 @@
                   "task_id",
                   "value"
                 ]
+              },
+              "example": {
+                "task_id": 4201,
+                "field_name": "Budget",
+                "value": 1200
               }
             }
           }
@@ -6479,6 +7182,16 @@
                     "customField",
                     "customFieldValue"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "taskId": 4201,
+                  "customField": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "name": "Release notes",
+                    "type": "Comment"
+                  },
+                  "customFieldValue": {}
                 }
               }
             }
@@ -6516,9 +7229,11 @@
           "name": "fieldId",
           "in": "path",
           "required": true,
+          "description": "ID of the custom field",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
         }
       ],
       "delete": {
@@ -6562,6 +7277,11 @@
                     "deletedValues",
                     "message"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "deletedValues": 1,
+                  "message": "Done"
                 }
               }
             }
@@ -6610,7 +7330,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           },
           {
             "name": "status",
@@ -6623,7 +7344,8 @@
                 "answered",
                 "cancelled"
               ]
-            }
+            },
+            "example": "pending"
           },
           {
             "name": "task_id",
@@ -6633,7 +7355,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 4201
           },
           {
             "name": "ticket_number",
@@ -6644,7 +7367,8 @@
               "minLength": 1,
               "maxLength": 50,
               "pattern": "^[a-zA-Z0-9_-]+$"
-            }
+            },
+            "example": "DEMO-42"
           },
           {
             "name": "unique_index",
@@ -6654,7 +7378,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 42
           }
         ],
         "responses": {
@@ -6690,6 +7415,26 @@
                   "required": [
                     "success",
                     "decision_requests"
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "decision_requests": [
+                    {
+                      "id": 101,
+                      "taskId": 4201,
+                      "question": "Ship the release today?",
+                      "options": [
+                        "Ship now",
+                        "Wait"
+                      ],
+                      "status": "pending",
+                      "answer": "Ship now",
+                      "answerNote": "Checked with the team.",
+                      "createdAt": "2026-01-15T09:30:00.000Z",
+                      "answeredAt": null,
+                      "commentId": 101
+                    }
                   ]
                 }
               }
@@ -6807,6 +7552,14 @@
                   "question",
                   "options"
                 ]
+              },
+              "example": {
+                "task_id": 4201,
+                "question": "Ship the release today?",
+                "options": [
+                  "Ship now",
+                  "Wait"
+                ]
               }
             }
           }
@@ -6846,6 +7599,25 @@
                     "decision_request",
                     "comment_id"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "decision_request": {
+                    "id": 101,
+                    "taskId": 4201,
+                    "question": "Ship the release today?",
+                    "options": [
+                      "Ship now",
+                      "Wait"
+                    ],
+                    "status": "pending",
+                    "answer": "Ship now",
+                    "answerNote": "Checked with the team.",
+                    "createdAt": "2026-01-15T09:30:00.000Z",
+                    "answeredAt": null,
+                    "commentId": 101
+                  },
+                  "comment_id": 501
                 }
               }
             }
@@ -6886,9 +7658,11 @@
           "name": "id",
           "in": "path",
           "required": true,
+          "description": "ID of the decision request",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
         }
       ],
       "get": {
@@ -6929,6 +7703,24 @@
                     "success",
                     "decision_request"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "decision_request": {
+                    "id": 101,
+                    "taskId": 4201,
+                    "question": "Ship the release today?",
+                    "options": [
+                      "Ship now",
+                      "Wait"
+                    ],
+                    "status": "pending",
+                    "answer": "Ship now",
+                    "answerNote": "Checked with the team.",
+                    "createdAt": "2026-01-15T09:30:00.000Z",
+                    "answeredAt": null,
+                    "commentId": 101
+                  }
                 }
               }
             }
@@ -6994,6 +7786,10 @@
                 "required": [
                   "action"
                 ]
+              },
+              "example": {
+                "action": "answer",
+                "selected_option": "Ship now"
               }
             }
           }
@@ -7029,6 +7825,24 @@
                     "success",
                     "decision_request"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "decision_request": {
+                    "id": 101,
+                    "taskId": 4201,
+                    "question": "Ship the release today?",
+                    "options": [
+                      "Ship now",
+                      "Wait"
+                    ],
+                    "status": "pending",
+                    "answer": "Ship now",
+                    "answerNote": "Checked with the team.",
+                    "createdAt": "2026-01-15T09:30:00.000Z",
+                    "answeredAt": null,
+                    "commentId": 101
+                  }
                 }
               }
             }
@@ -7077,7 +7891,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           },
           {
             "name": "task_id",
@@ -7087,7 +7902,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 4201
           },
           {
             "name": "ticket_number",
@@ -7098,7 +7914,8 @@
               "minLength": 1,
               "maxLength": 50,
               "pattern": "^[a-zA-Z0-9_-]+$"
-            }
+            },
+            "example": "DEMO-42"
           },
           {
             "name": "unique_index",
@@ -7108,7 +7925,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 42
           }
         ],
         "responses": {
@@ -7144,6 +7962,18 @@
                   "required": [
                     "success",
                     "drafts"
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "drafts": [
+                    {
+                      "id": 101,
+                      "taskId": 4201,
+                      "ticketNumber": "DEMO-42",
+                      "draftType": "comment",
+                      "text": "Ready for review."
+                    }
                   ]
                 }
               }
@@ -7230,6 +8060,11 @@
                   "draft_type",
                   "text"
                 ]
+              },
+              "example": {
+                "task_id": 4201,
+                "draft_type": "comment",
+                "text": "Ready for review."
               }
             }
           }
@@ -7269,6 +8104,17 @@
                     "draft",
                     "message"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "draft": {
+                    "id": 101,
+                    "taskId": 4201,
+                    "ticketNumber": "DEMO-42",
+                    "draftType": "comment",
+                    "text": "Ready for review."
+                  },
+                  "message": "Done"
                 }
               }
             }
@@ -7307,6 +8153,17 @@
                     "draft",
                     "message"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "draft": {
+                    "id": 101,
+                    "taskId": 4201,
+                    "ticketNumber": "DEMO-42",
+                    "draftType": "comment",
+                    "text": "Ready for review."
+                  },
+                  "message": "Done"
                 }
               }
             }
@@ -7347,9 +8204,11 @@
           "name": "draft_id",
           "in": "path",
           "required": true,
+          "description": "Numeric ID of the draft",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "701"
         }
       ],
       "patch": {
@@ -7373,6 +8232,9 @@
                 "required": [
                   "text"
                 ]
+              },
+              "example": {
+                "text": "Ready for review."
               }
             }
           }
@@ -7412,6 +8274,17 @@
                     "draft",
                     "message"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "draft": {
+                    "id": 101,
+                    "taskId": 4201,
+                    "ticketNumber": "DEMO-42",
+                    "draftType": "comment",
+                    "text": "Ready for review."
+                  },
+                  "message": "Done"
                 }
               }
             }
@@ -7480,6 +8353,10 @@
                     "success",
                     "message"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "message": "Done"
                 }
               }
             }
@@ -7517,9 +8394,11 @@
           "name": "draft_id",
           "in": "path",
           "required": true,
+          "description": "Numeric ID of the draft",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "701"
         }
       ],
       "post": {
@@ -7560,6 +8439,10 @@
                     "success",
                     "message"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "message": "Done"
                 }
               }
             }
@@ -7636,6 +8519,11 @@
                     "scope",
                     "features"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "scope": "user",
+                  "features": []
                 }
               }
             }
@@ -7750,6 +8638,11 @@
                   "surface"
                 ],
                 "additionalProperties": false
+              },
+              "example": {
+                "surface": "api",
+                "kind": "friction",
+                "note": "The error did not name the missing field."
               }
             }
           }
@@ -7801,6 +8694,10 @@
                   "required": [
                     "success"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "ticketNumber": "DEMO-42"
                 }
               }
             }
@@ -7904,6 +8801,27 @@
                     "conventions",
                     "conventionsTruncated"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "user": {
+                    "id": 101,
+                    "email": "demo@example.com",
+                    "displayName": "Demo User"
+                  },
+                  "boards": [
+                    {
+                      "id": 101,
+                      "name": "Release notes",
+                      "title": "Publish release notes"
+                    }
+                  ],
+                  "boardsTotal": 1,
+                  "boardsTruncated": false,
+                  "urlFormats": {},
+                  "capabilities": {},
+                  "conventions": [],
+                  "conventionsTruncated": false
                 }
               }
             }
@@ -8005,6 +8923,27 @@
                     "conventions",
                     "conventionsTruncated"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "user": {
+                    "id": 101,
+                    "email": "demo@example.com",
+                    "displayName": "Demo User"
+                  },
+                  "boards": [
+                    {
+                      "id": 101,
+                      "name": "Release notes",
+                      "title": "Publish release notes"
+                    }
+                  ],
+                  "boardsTotal": 1,
+                  "boardsTruncated": false,
+                  "urlFormats": {},
+                  "capabilities": {},
+                  "conventions": [],
+                  "conventionsTruncated": false
                 }
               }
             }
@@ -8063,6 +9002,11 @@
                 },
                 "required": [
                   "notification_ids"
+                ]
+              },
+              "example": {
+                "notification_ids": [
+                  601
                 ]
               }
             }
@@ -8135,6 +9079,10 @@
                       ]
                     }
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "archived_count": 1
                 }
               }
             }
@@ -8183,7 +9131,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           }
         ],
         "responses": {
@@ -8223,6 +9172,15 @@
                     "project",
                     "users"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "project": {
+                    "id": 101,
+                    "name": "Release notes",
+                    "title": "Publish release notes"
+                  },
+                  "users": []
                 }
               }
             }
@@ -8270,7 +9228,8 @@
             "schema": {
               "type": "string",
               "const": "true"
-            }
+            },
+            "example": "true"
           },
           {
             "name": "project",
@@ -8278,7 +9237,8 @@
             "description": "ID of the board to match",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "101"
           },
           {
             "name": "projectId",
@@ -8286,7 +9246,8 @@
             "description": "ID of the board",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "101"
           },
           {
             "name": "project_id",
@@ -8296,7 +9257,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           },
           {
             "name": "state",
@@ -8304,7 +9266,8 @@
             "description": "Match items in this state",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "waiting"
           },
           {
             "name": "task_id",
@@ -8314,7 +9277,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 4201
           },
           {
             "name": "waiting_on",
@@ -8322,7 +9286,8 @@
             "description": "Return open questions waiting on this user or agent ID, or me",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "me"
           }
         ],
         "responses": {
@@ -8442,6 +9407,19 @@
                       ]
                     }
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "agent_invocations": [
+                    {
+                      "id": 101,
+                      "task_id": 4201,
+                      "project_id": 101,
+                      "comment_id": 501,
+                      "from_user_id": 7,
+                      "created_at": "2026-01-15T09:30:00.000Z"
+                    }
+                  ]
                 }
               }
             }
@@ -8519,6 +9497,10 @@
                 "required": [
                   "user_id"
                 ]
+              },
+              "example": {
+                "task_id": 4201,
+                "user_id": 7
               }
             }
           }
@@ -8561,6 +9543,12 @@
                     "taskId",
                     "userId"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "message": "Done",
+                  "taskId": 4201,
+                  "userId": 7
                 }
               }
             }
@@ -8620,6 +9608,11 @@
                 "required": [
                   "notification_ids"
                 ]
+              },
+              "example": {
+                "notification_ids": [
+                  601
+                ]
               }
             }
           }
@@ -8655,6 +9648,10 @@
                     "success",
                     "seen_count"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "seen_count": 1
                 }
               }
             }
@@ -8714,6 +9711,11 @@
                 "required": [
                   "notification_ids"
                 ]
+              },
+              "example": {
+                "notification_ids": [
+                  601
+                ]
               }
             }
           }
@@ -8749,6 +9751,10 @@
                     "success",
                     "unarchived_count"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "unarchived_count": 1
                 }
               }
             }
@@ -8824,6 +9830,9 @@
                     ]
                   }
                 }
+              },
+              "example": {
+                "page_id": 201
               }
             }
           }
@@ -8854,6 +9863,9 @@
                   "required": [
                     "ok"
                   ]
+                },
+                "example": {
+                  "ok": true
                 }
               }
             }
@@ -8950,6 +9962,10 @@
                 "required": [
                   "content"
                 ]
+              },
+              "example": {
+                "task_id": 4201,
+                "content": "Ready for review."
               }
             }
           }
@@ -8986,6 +10002,15 @@
                   "required": [
                     "page"
                   ]
+                },
+                "example": {
+                  "page": {
+                    "id": 101,
+                    "publicId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "title": "Publish release notes",
+                    "projectId": 101,
+                    "parentPageId": 101
+                  }
                 }
               }
             }
@@ -9039,7 +10064,8 @@
                 "markdown",
                 "html"
               ]
-            }
+            },
+            "example": "markdown"
           },
           {
             "name": "id",
@@ -9058,7 +10084,8 @@
                   "maxLength": 100
                 }
               ]
-            }
+            },
+            "example": 101
           },
           {
             "name": "page_id",
@@ -9077,7 +10104,8 @@
                   "maxLength": 100
                 }
               ]
-            }
+            },
+            "example": 201
           }
         ],
         "responses": {
@@ -9106,6 +10134,15 @@
                   "required": [
                     "page"
                   ]
+                },
+                "example": {
+                  "page": {
+                    "id": 101,
+                    "publicId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "title": "Publish release notes",
+                    "projectId": 101,
+                    "parentPageId": 101
+                  }
                 }
               }
             }
@@ -9154,7 +10191,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           },
           {
             "name": "task_id",
@@ -9164,7 +10202,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 4201
           },
           {
             "name": "ticket_number",
@@ -9175,7 +10214,8 @@
               "minLength": 1,
               "maxLength": 50,
               "pattern": "^[a-zA-Z0-9_-]+$"
-            }
+            },
+            "example": "DEMO-42"
           },
           {
             "name": "unique_index",
@@ -9185,7 +10225,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 42
           }
         ],
         "responses": {
@@ -9216,6 +10257,17 @@
                   },
                   "required": [
                     "pages"
+                  ]
+                },
+                "example": {
+                  "pages": [
+                    {
+                      "id": 101,
+                      "publicId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "title": "Publish release notes",
+                      "projectId": 101,
+                      "parentPageId": 101
+                    }
                   ]
                 }
               }
@@ -9301,6 +10353,10 @@
                 "required": [
                   "version_id"
                 ]
+              },
+              "example": {
+                "page_id": 201,
+                "version_id": 12
               }
             }
           }
@@ -9347,6 +10403,13 @@
                   "required": [
                     "page"
                   ]
+                },
+                "example": {
+                  "page": {
+                    "publicId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "id": 101,
+                    "version": 3
+                  }
                 }
               }
             }
@@ -9395,7 +10458,8 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 200
-            }
+            },
+            "example": "release notes"
           }
         ],
         "responses": {
@@ -9436,6 +10500,13 @@
                   },
                   "required": [
                     "pages"
+                  ]
+                },
+                "example": {
+                  "pages": [
+                    {
+                      "snippet": "Covers every change"
+                    }
                   ]
                 }
               }
@@ -9531,6 +10602,10 @@
                     "maxLength": 1000
                   }
                 }
+              },
+              "example": {
+                "page_id": 201,
+                "title": "Publish release notes"
               }
             }
           }
@@ -9561,6 +10636,15 @@
                   "required": [
                     "page"
                   ]
+                },
+                "example": {
+                  "page": {
+                    "id": 101,
+                    "publicId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "title": "Publish release notes",
+                    "projectId": 101,
+                    "parentPageId": 101
+                  }
                 }
               }
             }
@@ -9618,7 +10702,8 @@
                   "maxLength": 100
                 }
               ]
-            }
+            },
+            "example": 101
           },
           {
             "name": "page_id",
@@ -9637,7 +10722,8 @@
                   "maxLength": 100
                 }
               ]
-            }
+            },
+            "example": 201
           }
         ],
         "responses": {
@@ -9669,6 +10755,9 @@
                   "required": [
                     "versions"
                   ]
+                },
+                "example": {
+                  "versions": []
                 }
               }
             }
@@ -9716,7 +10805,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "eyJpZCI6NDIwMX0"
           },
           {
             "name": "fields",
@@ -9736,7 +10826,8 @@
                   }
                 }
               ]
-            }
+            },
+            "example": "id,title"
           },
           {
             "name": "filter",
@@ -9818,6 +10909,9 @@
                     }
                   },
                   "additionalProperties": false
+                },
+                "example": {
+                  "section": "In progress"
                 }
               }
             }
@@ -9830,7 +10924,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 100
-            }
+            },
+            "example": 20
           },
           {
             "name": "offset",
@@ -9840,7 +10935,8 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 0
           },
           {
             "name": "query",
@@ -9849,7 +10945,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "release notes"
           },
           {
             "name": "search",
@@ -9858,7 +10955,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "release notes"
           },
           {
             "name": "sort",
@@ -9867,7 +10965,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "createdAt:desc"
           },
           {
             "name": "sort_by",
@@ -9879,7 +10978,8 @@
                 "createdAt",
                 "title"
               ]
-            }
+            },
+            "example": "createdAt"
           },
           {
             "name": "sort_order",
@@ -9891,7 +10991,8 @@
                 "asc",
                 "desc"
               ]
-            }
+            },
+            "example": "asc"
           },
           {
             "name": "status",
@@ -9904,7 +11005,8 @@
                 "Archive",
                 "Deleted"
               ]
-            }
+            },
+            "example": "Normal"
           }
         ],
         "responses": {
@@ -9958,6 +11060,25 @@
                     "limit",
                     "offset"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "projects": [
+                    {
+                      "id": 101,
+                      "title": "Demo board",
+                      "name": "Demo board",
+                      "uniqueIdentifier": "DEMO",
+                      "ownerId": 7,
+                      "memberCount": 3,
+                      "taskCount": 42,
+                      "status": "Normal",
+                      "createdAt": "2026-01-15T09:30:00.000Z"
+                    }
+                  ],
+                  "total": 1,
+                  "limit": 20,
+                  "offset": 0
                 }
               }
             }
@@ -10020,6 +11141,9 @@
                 "required": [
                   "project_id"
                 ]
+              },
+              "example": {
+                "project_id": 101
               }
             }
           }
@@ -10054,6 +11178,20 @@
                     }
                   },
                   "required": []
+                },
+                "example": {
+                  "success": true,
+                  "project": {
+                    "id": 101,
+                    "title": "Demo board",
+                    "name": "Demo board",
+                    "uniqueIdentifier": "DEMO",
+                    "ownerId": 7,
+                    "memberCount": 3,
+                    "taskCount": 42,
+                    "status": "Normal",
+                    "createdAt": "2026-01-15T09:30:00.000Z"
+                  }
                 }
               }
             }
@@ -10091,9 +11229,11 @@
           "name": "projectId",
           "in": "path",
           "required": true,
+          "description": "Numeric ID of the board",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "101"
         }
       ],
       "patch": {
@@ -10119,6 +11259,9 @@
                 "required": [
                   "title"
                 ]
+              },
+              "example": {
+                "title": "Publish release notes"
               }
             }
           }
@@ -10153,6 +11296,20 @@
                     "success",
                     "project"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "project": {
+                    "id": 101,
+                    "title": "Demo board",
+                    "name": "Demo board",
+                    "uniqueIdentifier": "DEMO",
+                    "ownerId": 7,
+                    "memberCount": 3,
+                    "taskCount": 42,
+                    "status": "Normal",
+                    "createdAt": "2026-01-15T09:30:00.000Z"
+                  }
                 }
               }
             }
@@ -10190,9 +11347,11 @@
           "name": "projectId",
           "in": "path",
           "required": true,
+          "description": "Numeric ID of the board",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "101"
         }
       ],
       "get": {
@@ -10261,6 +11420,15 @@
                     "connected",
                     "available"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "projectId": 101,
+                  "version": "1.4.0",
+                  "canConnect": true,
+                  "installations": [],
+                  "connected": [],
+                  "available": []
                 }
               }
             }
@@ -10324,6 +11492,12 @@
                   "repositoryIds",
                   "version"
                 ]
+              },
+              "example": {
+                "repositoryIds": [
+                  "123456"
+                ],
+                "version": "1.4.0"
               }
             }
           }
@@ -10387,6 +11561,15 @@
                     "connected",
                     "available"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "projectId": 101,
+                  "version": "1.4.0",
+                  "canConnect": true,
+                  "installations": [],
+                  "connected": [],
+                  "available": []
                 }
               }
             }
@@ -10424,9 +11607,11 @@
           "name": "projectId",
           "in": "path",
           "required": true,
+          "description": "Numeric ID of the board",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "101"
         }
       ],
       "get": {
@@ -10473,6 +11658,16 @@
                     "success",
                     "instruction"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "instruction": {
+                    "id": 101,
+                    "projectId": 101,
+                    "visibility": "Public",
+                    "customInstruction": "Write short release notes.",
+                    "source_selected": "Example source selected"
+                  }
                 }
               }
             }
@@ -10527,6 +11722,9 @@
                 "required": [
                   "custom_instruction"
                 ]
+              },
+              "example": {
+                "custom_instruction": "Write short release notes."
               }
             }
           }
@@ -10568,6 +11766,16 @@
                     "success",
                     "instruction"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "instruction": {
+                    "id": 101,
+                    "projectId": 101,
+                    "visibility": "Public",
+                    "customInstruction": "Write short release notes.",
+                    "source_selected": "Example source selected"
+                  }
                 }
               }
             }
@@ -10605,9 +11813,11 @@
           "name": "projectId",
           "in": "path",
           "required": true,
+          "description": "Numeric ID of the board",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "101"
         }
       ],
       "get": {
@@ -10625,7 +11835,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "eyJpZCI6NDIwMX0"
           },
           {
             "name": "fields",
@@ -10645,7 +11856,8 @@
                   }
                 }
               ]
-            }
+            },
+            "example": "id,title"
           },
           {
             "name": "filter",
@@ -10731,6 +11943,9 @@
                     }
                   },
                   "additionalProperties": false
+                },
+                "example": {
+                  "section": "In progress"
                 }
               }
             }
@@ -10741,7 +11956,8 @@
             "description": "Maximum number of items to return",
             "schema": {
               "type": "integer"
-            }
+            },
+            "example": 20
           },
           {
             "name": "query",
@@ -10750,7 +11966,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "release notes"
           },
           {
             "name": "sort",
@@ -10759,7 +11976,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "createdAt:desc"
           }
         ],
         "responses": {
@@ -10807,6 +12025,18 @@
                     "labels",
                     "nextCursor"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "projectId": 101,
+                  "labels": [
+                    {
+                      "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "name": "Release notes",
+                      "color": "#2563eb"
+                    }
+                  ],
+                  "nextCursor": null
                 }
               }
             }
@@ -10863,6 +12093,9 @@
                 "required": [
                   "name"
                 ]
+              },
+              "example": {
+                "name": "Release notes"
               }
             }
           }
@@ -10914,6 +12147,14 @@
                     "label",
                     "message"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "label": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "name": "Release notes"
+                  },
+                  "message": "Done"
                 }
               }
             }
@@ -10954,9 +12195,11 @@
           "name": "projectId",
           "in": "path",
           "required": true,
+          "description": "Numeric ID of the board",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "101"
         }
       ],
       "get": {
@@ -10973,7 +12216,8 @@
             "description": "Extra data to include, such as hygiene",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "hygiene"
           }
         ],
         "responses": {
@@ -11024,6 +12268,13 @@
                     "columns",
                     "transitions"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "projectId": 101,
+                  "boardTitle": "Demo board",
+                  "columns": [],
+                  "transitions": "Example transitions"
                 }
               }
             }
@@ -11061,9 +12312,11 @@
           "name": "projectId",
           "in": "path",
           "required": true,
+          "description": "Numeric ID of the board",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "101"
         }
       ],
       "get": {
@@ -11110,6 +12363,11 @@
                     "projectId",
                     "members"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "projectId": 101,
+                  "members": []
                 }
               }
             }
@@ -11172,6 +12430,9 @@
                 "required": [
                   "userToAdd"
                 ]
+              },
+              "example": {
+                "userToAdd": 7
               }
             }
           }
@@ -11222,6 +12483,11 @@
                     "projectId",
                     "status"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "projectId": 101,
+                  "status": "Normal"
                 }
               }
             }
@@ -11259,9 +12525,11 @@
           "name": "projectId",
           "in": "path",
           "required": true,
+          "description": "Numeric ID of the board",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "101"
         }
       ],
       "get": {
@@ -11308,6 +12576,11 @@
                     "projectId",
                     "playbook"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "projectId": 101,
+                  "playbook": {}
                 }
               }
             }
@@ -11369,6 +12642,11 @@
                     "maxLength": 5000
                   }
                 }
+              },
+              "example": {
+                "definition_of_done": [
+                  "Release notes are published"
+                ]
               }
             }
           }
@@ -11410,6 +12688,11 @@
                     "projectId",
                     "playbook"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "projectId": 101,
+                  "playbook": {}
                 }
               }
             }
@@ -11447,9 +12730,11 @@
           "name": "projectId",
           "in": "path",
           "required": true,
+          "description": "Numeric ID of the board",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "101"
         }
       ],
       "get": {
@@ -11467,7 +12752,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "eyJpZCI6NDIwMX0"
           },
           {
             "name": "fields",
@@ -11487,7 +12773,8 @@
                   }
                 }
               ]
-            }
+            },
+            "example": "id,title"
           },
           {
             "name": "filter",
@@ -11573,6 +12860,9 @@
                     }
                   },
                   "additionalProperties": false
+                },
+                "example": {
+                  "section": "In progress"
                 }
               }
             }
@@ -11583,7 +12873,8 @@
             "description": "Set to true to include hidden items",
             "schema": {
               "type": "boolean"
-            }
+            },
+            "example": true
           },
           {
             "name": "limit",
@@ -11593,7 +12884,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 100
-            }
+            },
+            "example": 20
           },
           {
             "name": "query",
@@ -11602,7 +12894,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "release notes"
           },
           {
             "name": "sort",
@@ -11611,7 +12904,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "createdAt:desc"
           }
         ],
         "responses": {
@@ -11657,6 +12951,19 @@
                     "sections",
                     "projectId"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "sections": [
+                    {
+                      "id": 101,
+                      "section_title": "In progress",
+                      "name": "Release notes",
+                      "projectId": 101,
+                      "visibility": true
+                    }
+                  ],
+                  "projectId": 101
                 }
               }
             }
@@ -11718,6 +13025,9 @@
                 "required": [
                   "title"
                 ]
+              },
+              "example": {
+                "title": "Publish release notes"
               }
             }
           }
@@ -11756,6 +13066,16 @@
                     "success",
                     "section"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "section": {
+                    "id": 101,
+                    "section_title": "In progress",
+                    "name": "Release notes",
+                    "projectId": 101,
+                    "visibility": true
+                  }
                 }
               }
             }
@@ -11796,17 +13116,21 @@
           "name": "projectId",
           "in": "path",
           "required": true,
+          "description": "Numeric ID of the board",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "101"
         },
         {
           "name": "sectionId",
           "in": "path",
           "required": true,
+          "description": "Numeric ID of the board section",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "301"
         }
       ],
       "patch": {
@@ -11864,6 +13188,9 @@
                     ]
                   }
                 }
+              },
+              "example": {
+                "title": "Publish release notes"
               }
             }
           }
@@ -11902,6 +13229,17 @@
                     "section",
                     "message"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "section": {
+                    "id": 101,
+                    "section_title": "In progress",
+                    "name": "Release notes",
+                    "projectId": 101,
+                    "visibility": true
+                  },
+                  "message": "Done"
                 }
               }
             }
@@ -11957,6 +13295,10 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SuccessResponse"
+                },
+                "example": {
+                  "success": true,
+                  "message": "Done"
                 }
               }
             }
@@ -12040,6 +13382,12 @@
                   "title",
                   "body_html"
                 ]
+              },
+              "example": {
+                "project_id": 101,
+                "slug": "weekly-status",
+                "title": "Publish release notes",
+                "body_html": "<p>All work is on track.</p>"
               }
             }
           }
@@ -12074,6 +13422,16 @@
                     "success",
                     "report"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "report": {
+                    "id": 101,
+                    "project_id": 101,
+                    "slug": "weekly-status",
+                    "title": "Publish release notes",
+                    "description": "Covers every change since the last release."
+                  }
                 }
               }
             }
@@ -12136,6 +13494,10 @@
                   "project_id",
                   "slug"
                 ]
+              },
+              "example": {
+                "project_id": 101,
+                "slug": "weekly-status"
               }
             }
           }
@@ -12195,6 +13557,16 @@
                     "success",
                     "report"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "report": {
+                    "id": 101,
+                    "project_id": 101,
+                    "slug": "weekly-status",
+                    "title": "Publish release notes",
+                    "url": "https://example.com/demo"
+                  }
                 }
               }
             }
@@ -12243,7 +13615,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           },
           {
             "name": "slug",
@@ -12251,7 +13624,8 @@
             "description": "URL slug of the report",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "weekly-status"
           }
         ],
         "responses": {
@@ -12328,6 +13702,20 @@
                     "success",
                     "report"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "report": {
+                    "id": 101,
+                    "project_id": 101,
+                    "slug": "weekly-status",
+                    "title": "Publish release notes",
+                    "description": "Covers every change since the last release.",
+                    "body_html": "<p>All work is on track.</p>",
+                    "created_at": "2026-01-15T09:30:00.000Z",
+                    "updated_at": "2026-01-15T09:30:00.000Z",
+                    "url": "https://example.com/demo"
+                  }
                 }
               }
             }
@@ -12376,7 +13764,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           }
         ],
         "responses": {
@@ -12452,6 +13841,21 @@
                     "success",
                     "reports"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "reports": [
+                    {
+                      "id": 101,
+                      "project_id": 101,
+                      "slug": "weekly-status",
+                      "title": "Publish release notes",
+                      "description": "Covers every change since the last release.",
+                      "created_at": "2026-01-15T09:30:00.000Z",
+                      "updated_at": "2026-01-15T09:30:00.000Z",
+                      "url": "https://example.com/demo"
+                    }
+                  ]
                 }
               }
             }
@@ -12514,6 +13918,9 @@
                 "required": [
                   "project_id"
                 ]
+              },
+              "example": {
+                "project_id": 101
               }
             }
           }
@@ -12557,6 +13964,12 @@
                     "headline",
                     "title"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "url": "https://example.com/demo",
+                  "headline": "1 task finished this week",
+                  "title": "Publish release notes"
                 }
               }
             }
@@ -12633,6 +14046,10 @@
                   "project_id",
                   "slug"
                 ]
+              },
+              "example": {
+                "project_id": 101,
+                "slug": "weekly-status"
               }
             }
           }
@@ -12667,6 +14084,16 @@
                     "success",
                     "report"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "report": {
+                    "id": 101,
+                    "project_id": 101,
+                    "slug": "weekly-status",
+                    "title": "Publish release notes",
+                    "description": "Covers every change since the last release."
+                  }
                 }
               }
             }
@@ -12715,7 +14142,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           },
           {
             "name": "range",
@@ -12726,7 +14154,8 @@
                 "string",
                 "null"
               ]
-            }
+            },
+            "example": "7d"
           }
         ],
         "responses": {
@@ -12760,6 +14189,10 @@
                     "success",
                     "report"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "report": {}
                 }
               }
             }
@@ -12808,7 +14241,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           }
         ],
         "responses": {
@@ -12849,6 +14283,19 @@
                     "skills",
                     "total"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "skills": [
+                    {
+                      "id": 101,
+                      "projectId": 101,
+                      "userId": 7,
+                      "slug": "weekly-status",
+                      "name": "Release notes"
+                    }
+                  ],
+                  "total": 1
                 }
               }
             }
@@ -12945,6 +14392,12 @@
                     "type": "boolean"
                   }
                 }
+              },
+              "example": {
+                "scope": "project",
+                "project_id": 101,
+                "name": "Release notes",
+                "body": "List every change since the last release."
               }
             }
           }
@@ -12980,6 +14433,16 @@
                     "success",
                     "skill"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "skill": {
+                    "id": 101,
+                    "projectId": 101,
+                    "userId": 7,
+                    "slug": "weekly-status",
+                    "name": "Release notes"
+                  }
                 }
               }
             }
@@ -13061,6 +14524,10 @@
                   "url",
                   "scope"
                 ]
+              },
+              "example": {
+                "url": "https://example.com/demo",
+                "scope": "user"
               }
             }
           }
@@ -13102,6 +14569,18 @@
                     "success",
                     "skills"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "skills": [
+                    {
+                      "id": 101,
+                      "projectId": 101,
+                      "userId": 7,
+                      "slug": "weekly-status",
+                      "name": "Release notes"
+                    }
+                  ]
                 }
               }
             }
@@ -13139,9 +14618,11 @@
           "name": "skill_id",
           "in": "path",
           "required": true,
+          "description": "Numeric ID of the skill",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "801"
         }
       ],
       "get": {
@@ -13182,6 +14663,16 @@
                     "success",
                     "skill"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "skill": {
+                    "id": 101,
+                    "projectId": 101,
+                    "userId": 7,
+                    "slug": "weekly-status",
+                    "name": "Release notes"
+                  }
                 }
               }
             }
@@ -13258,6 +14749,9 @@
                     "type": "boolean"
                   }
                 }
+              },
+              "example": {
+                "markdown": "---\nname: Release notes\n---\nList every change since the last release."
               }
             }
           }
@@ -13293,6 +14787,16 @@
                     "success",
                     "skill"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "skill": {
+                    "id": 101,
+                    "projectId": 101,
+                    "userId": 7,
+                    "slug": "weekly-status",
+                    "name": "Release notes"
+                  }
                 }
               }
             }
@@ -13357,6 +14861,9 @@
                   "required": [
                     "success"
                   ]
+                },
+                "example": {
+                  "success": true
                 }
               }
             }
@@ -13425,7 +14932,8 @@
                   }
                 }
               ]
-            }
+            },
+            "example": "me"
           },
           {
             "name": "boardId",
@@ -13433,7 +14941,8 @@
             "description": "ID of the board to match",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "101"
           },
           {
             "name": "board_id",
@@ -13441,7 +14950,8 @@
             "description": "ID of the board to match",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "101"
           },
           {
             "name": "created_by",
@@ -13451,7 +14961,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 7
           },
           {
             "name": "created_since",
@@ -13461,7 +14972,8 @@
               "type": "string",
               "format": "date-time",
               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-            }
+            },
+            "example": "2026-01-15T09:30:00.000Z"
           },
           {
             "name": "cursor",
@@ -13470,7 +14982,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "eyJpZCI6NDIwMX0"
           },
           {
             "name": "due_date_after",
@@ -13480,7 +14993,8 @@
               "type": "string",
               "format": "date-time",
               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-            }
+            },
+            "example": "2026-01-15T09:30:00.000Z"
           },
           {
             "name": "due_date_before",
@@ -13490,7 +15004,8 @@
               "type": "string",
               "format": "date-time",
               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-            }
+            },
+            "example": "2026-01-15T09:30:00.000Z"
           },
           {
             "name": "fields",
@@ -13510,7 +15025,8 @@
                   }
                 }
               ]
-            }
+            },
+            "example": "id,title"
           },
           {
             "name": "filter",
@@ -13596,6 +15112,9 @@
                     }
                   },
                   "additionalProperties": false
+                },
+                "example": {
+                  "section": "In progress"
                 }
               }
             }
@@ -13606,7 +15125,8 @@
             "description": "Filter on attachments: true for tasks with, false for tasks without",
             "schema": {
               "type": "boolean"
-            }
+            },
+            "example": true
           },
           {
             "name": "has_comments",
@@ -13614,7 +15134,8 @@
             "description": "Filter on comments: true for tasks with, false for tasks without",
             "schema": {
               "type": "boolean"
-            }
+            },
+            "example": true
           },
           {
             "name": "has_due_date",
@@ -13622,7 +15143,8 @@
             "description": "Filter on due date: true for tasks with, false for tasks without",
             "schema": {
               "type": "boolean"
-            }
+            },
+            "example": true
           },
           {
             "name": "labels",
@@ -13654,7 +15176,8 @@
                   }
                 }
               ]
-            }
+            },
+            "example": "bug"
           },
           {
             "name": "limit",
@@ -13664,7 +15187,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 100
-            }
+            },
+            "example": 20
           },
           {
             "name": "offset",
@@ -13674,7 +15198,8 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 0
           },
           {
             "name": "priority",
@@ -13704,7 +15229,8 @@
                   }
                 }
               ]
-            }
+            },
+            "example": "Urgent"
           },
           {
             "name": "project",
@@ -13712,7 +15238,8 @@
             "description": "ID of the board to match",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "101"
           },
           {
             "name": "projectId",
@@ -13720,7 +15247,8 @@
             "description": "ID of the board",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "101"
           },
           {
             "name": "project_id",
@@ -13730,7 +15258,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           },
           {
             "name": "query",
@@ -13739,7 +15268,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "release notes"
           },
           {
             "name": "search",
@@ -13748,7 +15278,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "release notes"
           },
           {
             "name": "section",
@@ -13757,7 +15288,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "In progress"
           },
           {
             "name": "section_id",
@@ -13767,7 +15299,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 301
           },
           {
             "name": "sort",
@@ -13776,7 +15309,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "createdAt:desc"
           },
           {
             "name": "sort_by",
@@ -13792,7 +15326,8 @@
                 "title",
                 "lastUsedAt"
               ]
-            }
+            },
+            "example": "createdAt"
           },
           {
             "name": "sort_order",
@@ -13804,7 +15339,8 @@
                 "asc",
                 "desc"
               ]
-            }
+            },
+            "example": "asc"
           },
           {
             "name": "status",
@@ -13817,7 +15353,8 @@
                 "Archive",
                 "Deleted"
               ]
-            }
+            },
+            "example": "Normal"
           },
           {
             "name": "task_id",
@@ -13827,7 +15364,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 4201
           },
           {
             "name": "ticket_number",
@@ -13838,7 +15376,8 @@
               "minLength": 1,
               "maxLength": 50,
               "pattern": "^[a-zA-Z0-9_-]+$"
-            }
+            },
+            "example": "DEMO-42"
           },
           {
             "name": "unique_index",
@@ -13848,7 +15387,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 42
           },
           {
             "name": "updated_since",
@@ -13858,7 +15398,8 @@
               "type": "string",
               "format": "date-time",
               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-            }
+            },
+            "example": "2026-01-15T09:30:00.000Z"
           }
         ],
         "responses": {
@@ -13948,6 +15489,26 @@
                       "additionalProperties": {}
                     }
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "tasks": [
+                    {
+                      "id": 4201,
+                      "ticketNumber": "DEMO-42",
+                      "uniqueIndex": 42,
+                      "title": "Publish release notes",
+                      "section": "In progress",
+                      "projectId": 101,
+                      "status": "Normal",
+                      "priority": "High",
+                      "createdAt": "2026-01-15T09:30:00.000Z"
+                    }
+                  ],
+                  "total": 1,
+                  "limit": 20,
+                  "offset": 0,
+                  "nextCursor": null
                 }
               }
             }
@@ -14016,6 +15577,9 @@
                     "maximum": 9007199254740991
                   }
                 }
+              },
+              "example": {
+                "task_id": 4201
               }
             }
           }
@@ -14057,6 +15621,16 @@
                     "success",
                     "task"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "task": {
+                    "id": 101,
+                    "ticketNumber": "DEMO-42",
+                    "projectId": 101,
+                    "status": "Normal",
+                    "archivedAt": null
+                  }
                 }
               }
             }
@@ -14105,7 +15679,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           },
           {
             "name": "task_id",
@@ -14115,7 +15690,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 4201
           }
         ],
         "responses": {
@@ -14255,6 +15831,16 @@
                 "required": [
                   "files"
                 ]
+              },
+              "example": {
+                "task_id": 4201,
+                "files": [
+                  {
+                    "filename": "notes.txt",
+                    "content_type": "text/plain",
+                    "data": "UmVhZHkgZm9yIHJldmlldy4="
+                  }
+                ]
               }
             }
           }
@@ -14320,6 +15906,18 @@
                     "success",
                     "attachment_status",
                     "attachments"
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "attachment_status": "complete",
+                  "attachments": [
+                    {
+                      "id": 101,
+                      "fileName": "notes.txt",
+                      "fileType": "text/plain",
+                      "url": "https://example.com/demo"
+                    }
                   ]
                 }
               }
@@ -14497,6 +16095,13 @@
                   "op"
                 ],
                 "additionalProperties": {}
+              },
+              "example": {
+                "op": "get",
+                "task_ids": [
+                  4201,
+                  4202
+                ]
               }
             }
           }
@@ -14550,6 +16155,18 @@
                   },
                   "required": [
                     "success"
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "tasks": [
+                    {
+                      "id": 101,
+                      "ticketNumber": "DEMO-42",
+                      "title": "Publish release notes",
+                      "description": "Covers every change since the last release.",
+                      "section": "In progress"
+                    }
                   ]
                 }
               }
@@ -14624,6 +16241,12 @@
                   "action",
                   "active"
                 ]
+              },
+              "example": {
+                "task_id": 4201,
+                "project_id": 101,
+                "action": "star",
+                "active": true
               }
             }
           }
@@ -14668,6 +16291,11 @@
                     "action",
                     "active"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "action": "star",
+                  "active": true
                 }
               }
             }
@@ -14716,7 +16344,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           },
           {
             "name": "summary",
@@ -14724,7 +16353,8 @@
             "description": "Set to true to return a shorter summary",
             "schema": {
               "type": "boolean"
-            }
+            },
+            "example": true
           },
           {
             "name": "task_id",
@@ -14734,7 +16364,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 4201
           },
           {
             "name": "ticket_number",
@@ -14745,7 +16376,8 @@
               "minLength": 1,
               "maxLength": 50,
               "pattern": "^[a-zA-Z0-9_-]+$"
-            }
+            },
+            "example": "DEMO-42"
           },
           {
             "name": "unique_index",
@@ -14755,7 +16387,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 42
           }
         ],
         "responses": {
@@ -14861,6 +16494,47 @@
                     "commentCount",
                     "truncated"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "task": {
+                    "id": 101,
+                    "ticketNumber": "DEMO-42",
+                    "title": "Publish release notes",
+                    "description": "Covers every change since the last release.",
+                    "section": "In progress"
+                  },
+                  "parent": {
+                    "id": 101,
+                    "ticketNumber": "DEMO-42",
+                    "title": "Publish release notes",
+                    "projectId": 101,
+                    "uniqueIndex": 42
+                  },
+                  "subtasks": [
+                    {
+                      "id": 101,
+                      "ticketNumber": "DEMO-42",
+                      "title": "Publish release notes",
+                      "projectId": 101,
+                      "uniqueIndex": 42
+                    }
+                  ],
+                  "relatedTasks": [],
+                  "comments": [
+                    {
+                      "id": 501,
+                      "text": "<p>Ready for review.</p>",
+                      "type": "Comment",
+                      "creatorId": 7,
+                      "createdAt": "2026-01-15T09:30:00.000Z"
+                    }
+                  ],
+                  "pullRequests": [],
+                  "linkedPRs": [],
+                  "linkedPRsTruncated": false,
+                  "commentCount": 1,
+                  "truncated": false
                 }
               }
             }
@@ -15106,6 +16780,16 @@
                       ]
                     }
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "task": {
+                    "id": 101,
+                    "ticketNumber": "DEMO-42",
+                    "title": "Publish release notes",
+                    "description": "Covers every change since the last release.",
+                    "section": "In progress"
+                  }
                 }
               }
             }
@@ -15177,6 +16861,9 @@
                     "maximum": 9007199254740991
                   }
                 }
+              },
+              "example": {
+                "task_id": 4201
               }
             }
           }
@@ -15218,6 +16905,16 @@
                     "success",
                     "task"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "task": {
+                    "id": 101,
+                    "ticketNumber": "DEMO-42",
+                    "projectId": 101,
+                    "status": "Normal",
+                    "archivedAt": null
+                  }
                 }
               }
             }
@@ -15293,6 +16990,10 @@
                 "required": [
                   "version_id"
                 ]
+              },
+              "example": {
+                "task_id": 4201,
+                "version_id": 12
               }
             }
           }
@@ -15327,6 +17028,10 @@
                     "ok",
                     "restored_from_version"
                   ]
+                },
+                "example": {
+                  "ok": true,
+                  "restored_from_version": 1
                 }
               }
             }
@@ -15375,7 +17080,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           },
           {
             "name": "task_id",
@@ -15385,7 +17091,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 4201
           },
           {
             "name": "ticket_number",
@@ -15396,7 +17103,8 @@
               "minLength": 1,
               "maxLength": 50,
               "pattern": "^[a-zA-Z0-9_-]+$"
-            }
+            },
+            "example": "DEMO-42"
           },
           {
             "name": "unique_index",
@@ -15406,7 +17114,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 42
           }
         ],
         "responses": {
@@ -15438,6 +17147,9 @@
                   "required": [
                     "versions"
                   ]
+                },
+                "example": {
+                  "versions": []
                 }
               }
             }
@@ -15506,6 +17218,10 @@
                   "reason": {},
                   "attempts_summary": {}
                 }
+              },
+              "example": {
+                "task_id": 4201,
+                "reason": "Needs a product decision"
               }
             }
           }
@@ -15548,6 +17264,12 @@
                     "taskId",
                     "commentId"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "escalated": true,
+                  "taskId": 4201,
+                  "commentId": 101
                 }
               }
             }
@@ -15599,7 +17321,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           },
           {
             "name": "task_id",
@@ -15609,7 +17332,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 4201
           },
           {
             "name": "ticket_number",
@@ -15620,7 +17344,8 @@
               "minLength": 1,
               "maxLength": 50,
               "pattern": "^[a-zA-Z0-9_-]+$"
-            }
+            },
+            "example": "DEMO-42"
           },
           {
             "name": "unique_index",
@@ -15630,7 +17355,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 42
           }
         ],
         "responses": {
@@ -15670,6 +17396,19 @@
                     "taskId",
                     "evidence"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "taskId": 4201,
+                  "evidence": [
+                    {
+                      "id": 101,
+                      "type": "Comment",
+                      "title": "Publish release notes",
+                      "url": "https://example.com/demo",
+                      "summary": "All release checks passed"
+                    }
+                  ]
                 }
               }
             }
@@ -15707,6 +17446,11 @@
         "tags": [
           "tasks.context"
         ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
         "requestBody": {
           "required": false,
           "content": {
@@ -15724,6 +17468,11 @@
                   "summary": {}
                 },
                 "additionalProperties": {}
+              },
+              "example": {
+                "task_id": 4201,
+                "type": "TestRun",
+                "title": "Release checks passed"
               }
             }
           }
@@ -15758,6 +17507,16 @@
                     "success",
                     "evidence"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "evidence": {
+                    "id": 101,
+                    "type": "Comment",
+                    "title": "Publish release notes",
+                    "url": "https://example.com/demo",
+                    "summary": "All release checks passed"
+                  }
                 }
               }
             }
@@ -15785,6 +17544,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         }
       }
@@ -15831,6 +17593,10 @@
                   "action",
                   "taskId"
                 ]
+              },
+              "example": {
+                "action": "follow",
+                "taskId": 4201
               }
             }
           }
@@ -15892,6 +17658,15 @@
                     "remindAt",
                     "reminderId"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "taskId": 4201,
+                  "action": "star",
+                  "following": true,
+                  "starred": true,
+                  "remindAt": "2026-01-15T09:30:00.000Z",
+                  "reminderId": 101
                 }
               }
             }
@@ -15960,6 +17735,9 @@
                 "required": [
                   "task_id"
                 ]
+              },
+              "example": {
+                "task_id": 4201
               }
             }
           }
@@ -15994,6 +17772,16 @@
                     "success",
                     "lease"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "lease": {
+                    "taskId": 4201,
+                    "holder": "Demo Agent",
+                    "agentId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "leaseToken": "example-lease-token",
+                    "expiresAt": "2026-01-15T09:30:00.000Z"
+                  }
                 }
               }
             }
@@ -16053,6 +17841,9 @@
                 "required": [
                   "task_id"
                 ]
+              },
+              "example": {
+                "task_id": 4201
               }
             }
           }
@@ -16087,6 +17878,16 @@
                     "success",
                     "lease"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "lease": {
+                    "taskId": 4201,
+                    "holder": "Demo Agent",
+                    "agentId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "leaseToken": "example-lease-token",
+                    "expiresAt": "2026-01-15T09:30:00.000Z"
+                  }
                 }
               }
             }
@@ -16143,6 +17944,9 @@
                 "required": [
                   "task_id"
                 ]
+              },
+              "example": {
+                "task_id": 4201
               }
             }
           }
@@ -16181,6 +17985,11 @@
                     "taskId",
                     "released"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "taskId": 4201,
+                  "released": true
                 }
               }
             }
@@ -16227,7 +18036,8 @@
             "description": "Set to true to include tasks in the response",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "true"
           },
           {
             "name": "limit",
@@ -16235,7 +18045,8 @@
             "description": "Maximum number of items to return",
             "schema": {
               "type": "integer"
-            }
+            },
+            "example": 20
           },
           {
             "name": "overdue_only",
@@ -16243,7 +18054,8 @@
             "description": "Set to true to return only overdue tasks",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "true"
           },
           {
             "name": "project_id",
@@ -16253,7 +18065,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           }
         ],
         "responses": {
@@ -16309,6 +18122,15 @@
                     "truncated",
                     "boards"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "total": 1,
+                  "overdue_total": 1,
+                  "board_count": 1,
+                  "returned": 1,
+                  "truncated": false,
+                  "boards": []
                 }
               }
             }
@@ -16397,6 +18219,10 @@
                 "required": [
                   "target_project_id"
                 ]
+              },
+              "example": {
+                "task_id": 4201,
+                "target_project_id": 102
               }
             }
           }
@@ -16438,6 +18264,17 @@
                     "task",
                     "message"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "task": {
+                    "id": 101,
+                    "ticketNumber": "DEMO-42",
+                    "title": "Publish release notes",
+                    "description": "Covers every change since the last release.",
+                    "section": "In progress"
+                  },
+                  "message": "Done"
                 }
               }
             }
@@ -16487,7 +18324,8 @@
             "description": "Set to true to leave out blocked tasks",
             "schema": {
               "type": "boolean"
-            }
+            },
+            "example": true
           },
           {
             "name": "labels",
@@ -16496,7 +18334,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "bug"
           },
           {
             "name": "limit",
@@ -16506,7 +18345,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 20
           },
           {
             "name": "project_id",
@@ -16516,7 +18356,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           },
           {
             "name": "section",
@@ -16525,7 +18366,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "In progress"
           }
         ],
         "responses": {
@@ -16565,6 +18407,23 @@
                     "tasks",
                     "total"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "tasks": [
+                    {
+                      "id": 4201,
+                      "ticketNumber": "DEMO-42",
+                      "uniqueIndex": 42,
+                      "title": "Publish release notes",
+                      "section": "In progress",
+                      "projectId": 101,
+                      "status": "Normal",
+                      "priority": "High",
+                      "createdAt": "2026-01-15T09:30:00.000Z"
+                    }
+                  ],
+                  "total": 1
                 }
               }
             }
@@ -16613,7 +18472,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 20
           },
           {
             "name": "project_id",
@@ -16623,7 +18483,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           },
           {
             "name": "task_id",
@@ -16633,7 +18494,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 4201
           },
           {
             "name": "ticket_number",
@@ -16644,7 +18506,8 @@
               "minLength": 1,
               "maxLength": 50,
               "pattern": "^[a-zA-Z0-9_-]+$"
-            }
+            },
+            "example": "DEMO-42"
           },
           {
             "name": "unique_index",
@@ -16654,7 +18517,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 42
           }
         ],
         "responses": {
@@ -16689,6 +18553,18 @@
                   "required": [
                     "success",
                     "related"
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "related": [
+                    {
+                      "id": 101,
+                      "ticketNumber": "DEMO-42",
+                      "title": "Publish release notes",
+                      "projectId": 101,
+                      "uniqueIndex": 42
+                    }
                   ]
                 }
               }
@@ -16766,6 +18642,10 @@
                     "maximum": 9007199254740991
                   }
                 }
+              },
+              "example": {
+                "task_id": 4201,
+                "limit": 10
               }
             }
           }
@@ -16802,6 +18682,18 @@
                   "required": [
                     "success",
                     "related"
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "related": [
+                    {
+                      "id": 101,
+                      "ticketNumber": "DEMO-42",
+                      "title": "Publish release notes",
+                      "projectId": 101,
+                      "uniqueIndex": 42
+                    }
                   ]
                 }
               }
@@ -16851,7 +18743,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           },
           {
             "name": "task_id",
@@ -16861,7 +18754,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 4201
           },
           {
             "name": "ticket_number",
@@ -16872,7 +18766,8 @@
               "minLength": 1,
               "maxLength": 50,
               "pattern": "^[a-zA-Z0-9_-]+$"
-            }
+            },
+            "example": "DEMO-42"
           },
           {
             "name": "unique_index",
@@ -16882,7 +18777,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 42
           }
         ],
         "responses": {
@@ -16918,6 +18814,10 @@
                     "success",
                     "relations"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "relations": []
                 }
               }
             }
@@ -17018,6 +18918,11 @@
                 "required": [
                   "relation_type"
                 ]
+              },
+              "example": {
+                "relation_type": "BlockedBy",
+                "source_task_id": 4201,
+                "target_task_id": 4202
               }
             }
           }
@@ -17052,6 +18957,10 @@
                     "success",
                     "relation"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "relation": {}
                 }
               }
             }
@@ -17140,6 +19049,11 @@
                     "maximum": 9007199254740991
                   }
                 }
+              },
+              "example": {
+                "relation_type": "BlockedBy",
+                "source_task_id": 4201,
+                "target_task_id": 4202
               }
             }
           }
@@ -17174,6 +19088,10 @@
                     "success",
                     "deleted"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "deleted": 1
                 }
               }
             }
@@ -17234,7 +19152,8 @@
                   "maximum": 9007199254740991
                 }
               ]
-            }
+            },
+            "example": "me"
           },
           {
             "name": "board_id",
@@ -17244,7 +19163,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           },
           {
             "name": "cursor",
@@ -17253,7 +19173,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "eyJpZCI6NDIwMX0"
           },
           {
             "name": "fields",
@@ -17273,7 +19194,8 @@
                   }
                 }
               ]
-            }
+            },
+            "example": "id,title"
           },
           {
             "name": "filter",
@@ -17359,6 +19281,9 @@
                     }
                   },
                   "additionalProperties": false
+                },
+                "example": {
+                  "section": "In progress"
                 }
               }
             }
@@ -17369,7 +19294,8 @@
             "description": "Filter on due date: true for tasks with, false for tasks without",
             "schema": {
               "type": "boolean"
-            }
+            },
+            "example": true
           },
           {
             "name": "limit",
@@ -17379,7 +19305,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 50
-            }
+            },
+            "example": 20
           },
           {
             "name": "priority",
@@ -17411,7 +19338,8 @@
                   }
                 }
               ]
-            }
+            },
+            "example": "None"
           },
           {
             "name": "project_id",
@@ -17421,7 +19349,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           },
           {
             "name": "q",
@@ -17429,7 +19358,8 @@
             "description": "Text to search for",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "release notes"
           },
           {
             "name": "query",
@@ -17438,7 +19368,8 @@
             "schema": {
               "type": "string",
               "maxLength": 200
-            }
+            },
+            "example": "release notes"
           },
           {
             "name": "section",
@@ -17447,7 +19378,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "In progress"
           },
           {
             "name": "section_id",
@@ -17455,7 +19387,8 @@
             "description": "ID of the board section to match",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "301"
           },
           {
             "name": "sort",
@@ -17464,7 +19397,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "createdAt:desc"
           },
           {
             "name": "status",
@@ -17477,7 +19411,8 @@
                 "Archive",
                 "Deleted"
               ]
-            }
+            },
+            "example": "Normal"
           }
         ],
         "responses": {
@@ -17535,6 +19470,23 @@
                     "tasks",
                     "total"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "tasks": [
+                    {
+                      "id": 4201,
+                      "ticketNumber": "DEMO-42",
+                      "uniqueIndex": 42,
+                      "title": "Publish release notes",
+                      "section": "In progress",
+                      "projectId": 101,
+                      "status": "Normal",
+                      "priority": "High",
+                      "createdAt": "2026-01-15T09:30:00.000Z"
+                    }
+                  ],
+                  "total": 1
                 }
               }
             }
@@ -17583,7 +19535,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           },
           {
             "name": "task_id",
@@ -17593,7 +19546,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 4201
           },
           {
             "name": "ticket_number",
@@ -17604,7 +19558,8 @@
               "minLength": 1,
               "maxLength": 50,
               "pattern": "^[a-zA-Z0-9_-]+$"
-            }
+            },
+            "example": "DEMO-42"
           }
         ],
         "responses": {
@@ -17643,6 +19598,19 @@
                     "success",
                     "taskId",
                     "sessions"
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "taskId": 4201,
+                  "sessions": [
+                    {
+                      "sessionId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "taskId": 4201,
+                      "resumeCommand": "claude --resume session-42",
+                      "status": "Normal",
+                      "agentId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
+                    }
                   ]
                 }
               }
@@ -17696,6 +19664,11 @@
                   "resume_command": {}
                 },
                 "additionalProperties": {}
+              },
+              "example": {
+                "task_id": 4201,
+                "session_id": "session-42",
+                "status": "Active"
               }
             }
           }
@@ -17730,6 +19703,16 @@
                     "success",
                     "session"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "session": {
+                    "sessionId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "taskId": 4201,
+                    "resumeCommand": "claude --resume session-42",
+                    "status": "Normal",
+                    "agentId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
+                  }
                 }
               }
             }
@@ -17778,7 +19761,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 2147483647
-            }
+            },
+            "example": 4201
           }
         ],
         "responses": {
@@ -17811,6 +19795,16 @@
                     "success",
                     "share"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "share": {
+                    "taskId": 4201,
+                    "ticketNumber": "DEMO-42",
+                    "isPublic": true,
+                    "link": "https://example.com/demo",
+                    "shareType": "public"
+                  }
                 }
               }
             }
@@ -17865,6 +19859,9 @@
                 "required": [
                   "taskId"
                 ]
+              },
+              "example": {
+                "taskId": 4201
               }
             }
           }
@@ -17899,6 +19896,16 @@
                     "success",
                     "share"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "share": {
+                    "taskId": 4201,
+                    "ticketNumber": "DEMO-42",
+                    "isPublic": true,
+                    "link": "https://example.com/demo",
+                    "shareType": "public"
+                  }
                 }
               }
             }
@@ -17947,7 +19954,8 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 1
           },
           {
             "name": "task_id",
@@ -17957,7 +19965,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 4201
           },
           {
             "name": "ticket_number",
@@ -17966,7 +19975,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "DEMO-42"
           }
         ],
         "responses": {
@@ -17999,6 +20009,15 @@
                     "success",
                     "tree"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "tree": {
+                    "id": 101,
+                    "ticketNumber": "DEMO-42",
+                    "title": "Publish release notes",
+                    "uniqueIndex": 42
+                  }
                 }
               }
             }
@@ -18258,6 +20277,14 @@
                       "additionalProperties": {}
                     }
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "tasks": [
+                    {
+                      "id": 101
+                    }
+                  ]
                 }
               }
             }
@@ -18362,6 +20389,11 @@
                 "required": [
                   "taskId"
                 ]
+              },
+              "example": {
+                "taskId": 4201,
+                "userId": 7,
+                "reason": "Needs a product decision"
               }
             }
           }
@@ -18396,6 +20428,10 @@
                     "success",
                     "task"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "task": {}
                 }
               }
             }
@@ -18433,9 +20469,11 @@
           "name": "taskId",
           "in": "path",
           "required": true,
+          "description": "Numeric ID of the task",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "4201"
         }
       ],
       "get": {
@@ -18452,7 +20490,8 @@
             "description": "ID of the agent to match",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
           },
           {
             "name": "limit",
@@ -18460,7 +20499,8 @@
             "description": "Maximum number of items to return",
             "schema": {
               "type": "integer"
-            }
+            },
+            "example": 20
           },
           {
             "name": "offset",
@@ -18468,7 +20508,8 @@
             "description": "Number of items to skip before the first result",
             "schema": {
               "type": "integer"
-            }
+            },
+            "example": 0
           }
         ],
         "responses": {
@@ -18503,6 +20544,18 @@
                   "required": [
                     "success",
                     "activities"
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "activities": [
+                    {
+                      "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "agentId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "agentName": "Demo Agent",
+                      "runId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "type": "Comment"
+                    }
                   ]
                 }
               }
@@ -18541,9 +20594,11 @@
           "name": "teamId",
           "in": "path",
           "required": true,
+          "description": "ID of the team",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
         }
       ],
       "post": {
@@ -18679,6 +20734,14 @@
                   "title",
                   "sections"
                 ]
+              },
+              "example": {
+                "title": "Publish release notes",
+                "sections": [
+                  {
+                    "title": "Publish release notes"
+                  }
+                ]
               }
             }
           }
@@ -18745,6 +20808,15 @@
                     "tasks",
                     "message"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "team_id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                  "board": {},
+                  "sections": [],
+                  "labels": [],
+                  "tasks": [],
+                  "message": "Done"
                 }
               }
             }
@@ -18803,6 +20875,9 @@
                 "required": [
                   "entry_id"
                 ]
+              },
+              "example": {
+                "entry_id": 901
               }
             }
           }
@@ -18844,6 +20919,10 @@
                     "success",
                     "deleted"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "deleted": 1
                 }
               }
             }
@@ -18928,6 +21007,10 @@
                   "minutes"
                 ],
                 "additionalProperties": {}
+              },
+              "example": {
+                "task": "DEMO-42",
+                "minutes": 30
               }
             }
           }
@@ -18963,6 +21046,18 @@
                     "success",
                     "entry"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "entry": {
+                    "id": 101,
+                    "taskId": 4201,
+                    "userId": 7,
+                    "note": "Checked with the team.",
+                    "startedAt": "2026-01-15T09:30:00.000Z",
+                    "endedAt": "2026-01-15T09:30:00.000Z",
+                    "pausedAt": "2026-01-15T09:30:00.000Z"
+                  }
                 }
               }
             }
@@ -19022,6 +21117,9 @@
                   "task"
                 ],
                 "additionalProperties": {}
+              },
+              "example": {
+                "task": "DEMO-42"
               }
             }
           }
@@ -19057,6 +21155,18 @@
                     "success",
                     "entry"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "entry": {
+                    "id": 101,
+                    "taskId": 4201,
+                    "userId": 7,
+                    "note": "Checked with the team.",
+                    "startedAt": "2026-01-15T09:30:00.000Z",
+                    "endedAt": "2026-01-15T09:30:00.000Z",
+                    "pausedAt": "2026-01-15T09:30:00.000Z"
+                  }
                 }
               }
             }
@@ -19103,7 +21213,8 @@
             "description": "ID of the board to report on",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "101"
           },
           {
             "name": "from",
@@ -19111,7 +21222,8 @@
             "description": "Start of the date range, inclusive",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "2026-01-01"
           },
           {
             "name": "running",
@@ -19119,7 +21231,8 @@
             "description": "Set to true to return only running timers",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "true"
           },
           {
             "name": "task",
@@ -19127,7 +21240,8 @@
             "description": "Task ID or ticket number to report on",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "DEMO-42"
           },
           {
             "name": "team",
@@ -19135,7 +21249,8 @@
             "description": "ID of the team to report on",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
           },
           {
             "name": "to",
@@ -19143,7 +21258,8 @@
             "description": "End of the date range, inclusive",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "2026-01-31"
           },
           {
             "name": "user",
@@ -19151,7 +21267,8 @@
             "description": "User ID to report on, or me",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "me"
           }
         ],
         "responses": {
@@ -19293,6 +21410,31 @@
                     "success",
                     "entries"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "entries": [
+                    {
+                      "id": 101,
+                      "taskId": 4201,
+                      "userId": 7,
+                      "note": "Checked with the team.",
+                      "startedAt": "2026-01-15T09:30:00.000Z",
+                      "endedAt": "2026-01-15T09:30:00.000Z",
+                      "pausedAt": "2026-01-15T09:30:00.000Z",
+                      "userName": "Demo User",
+                      "task": {
+                        "uniqueIndex": 42,
+                        "ticketNumber": "DEMO-42",
+                        "title": "Publish release notes",
+                        "projectId": 101,
+                        "projectName": "Example project name"
+                      },
+                      "createdAt": "2026-01-15T09:30:00.000Z",
+                      "seconds": 1,
+                      "canManage": true
+                    }
+                  ]
                 }
               }
             }
@@ -19349,6 +21491,9 @@
                   "task"
                 ],
                 "additionalProperties": {}
+              },
+              "example": {
+                "task": "DEMO-42"
               }
             }
           }
@@ -19384,6 +21529,18 @@
                     "success",
                     "entry"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "entry": {
+                    "id": 101,
+                    "taskId": 4201,
+                    "userId": 7,
+                    "note": "Checked with the team.",
+                    "startedAt": "2026-01-15T09:30:00.000Z",
+                    "endedAt": "2026-01-15T09:30:00.000Z",
+                    "pausedAt": "2026-01-15T09:30:00.000Z"
+                  }
                 }
               }
             }
@@ -19516,6 +21673,24 @@
                     "success",
                     "timers"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "timers": [
+                    {
+                      "id": 101,
+                      "startedAt": "2026-01-15T09:30:00.000Z",
+                      "pausedAt": "2026-01-15T09:30:00.000Z",
+                      "elapsedSeconds": 1,
+                      "task": {
+                        "id": 101,
+                        "title": "Publish release notes",
+                        "ticketId": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                        "uniqueIndex": 42,
+                        "projectId": 101
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -19577,6 +21752,9 @@
                   "task"
                 ],
                 "additionalProperties": {}
+              },
+              "example": {
+                "task": "DEMO-42"
               }
             }
           }
@@ -19612,6 +21790,18 @@
                     "success",
                     "entry"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "entry": {
+                    "id": 101,
+                    "taskId": 4201,
+                    "userId": 7,
+                    "note": "Checked with the team.",
+                    "startedAt": "2026-01-15T09:30:00.000Z",
+                    "endedAt": "2026-01-15T09:30:00.000Z",
+                    "pausedAt": "2026-01-15T09:30:00.000Z"
+                  }
                 }
               }
             }
@@ -19671,6 +21861,9 @@
                   "task"
                 ],
                 "additionalProperties": {}
+              },
+              "example": {
+                "task": "DEMO-42"
               }
             }
           }
@@ -19797,6 +21990,25 @@
                     "success",
                     "summary"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "summary": {
+                    "enabled": true,
+                    "runningEntry": {
+                      "id": 101,
+                      "taskId": 4201,
+                      "userId": 7,
+                      "note": "Checked with the team.",
+                      "startedAt": "2026-01-15T09:30:00.000Z",
+                      "endedAt": "2026-01-15T09:30:00.000Z",
+                      "pausedAt": "2026-01-15T09:30:00.000Z"
+                    },
+                    "activeRunningEntryCount": 1,
+                    "myTotalSeconds": 1,
+                    "taskTotalSeconds": 1,
+                    "otherEntriesSeconds": 1
+                  }
                 }
               }
             }
@@ -19853,6 +22065,9 @@
                   "task"
                 ],
                 "additionalProperties": {}
+              },
+              "example": {
+                "task": "DEMO-42"
               }
             }
           }
@@ -19895,6 +22110,18 @@
                     "success",
                     "entry"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "entry": {
+                    "id": 101,
+                    "taskId": 4201,
+                    "userId": 7,
+                    "note": "Checked with the team.",
+                    "startedAt": "2026-01-15T09:30:00.000Z",
+                    "endedAt": "2026-01-15T09:30:00.000Z",
+                    "pausedAt": "2026-01-15T09:30:00.000Z"
+                  }
                 }
               }
             }
@@ -19966,6 +22193,10 @@
                 "required": [
                   "entry_id"
                 ]
+              },
+              "example": {
+                "entry_id": 901,
+                "minutes": 45
               }
             }
           }
@@ -20000,6 +22231,18 @@
                     "success",
                     "entry"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "entry": {
+                    "id": 101,
+                    "taskId": 4201,
+                    "userId": 7,
+                    "note": "Checked with the team.",
+                    "startedAt": "2026-01-15T09:30:00.000Z",
+                    "endedAt": "2026-01-15T09:30:00.000Z",
+                    "pausedAt": "2026-01-15T09:30:00.000Z"
+                  }
                 }
               }
             }
@@ -20077,6 +22320,11 @@
                     "hasToken",
                     "message"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "hasToken": true,
+                  "message": "Done"
                 }
               }
             }
@@ -20152,6 +22400,11 @@
                     "token",
                     "message"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "token": "example-token",
+                  "message": "Done"
                 }
               }
             }
@@ -20207,6 +22460,10 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SuccessResponse"
+                },
+                "example": {
+                  "success": true,
+                  "message": "Done"
                 }
               }
             }
@@ -20281,6 +22538,11 @@
                     "token",
                     "expiresAt"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "token": "example-token",
+                  "expiresAt": "2026-01-15T09:30:00.000Z"
                 }
               }
             }
@@ -20429,6 +22691,13 @@
                     "success",
                     "user"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "user": {
+                    "id": 101,
+                    "email": "demo@example.com"
+                  }
                 }
               }
             }
@@ -20483,6 +22752,9 @@
                     "type": "string"
                   }
                 }
+              },
+              "example": {
+                "displayName": "Demo User"
               }
             }
           }
@@ -20544,6 +22816,15 @@
                     "success",
                     "user"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "user": {
+                    "id": 101,
+                    "email": "demo@example.com",
+                    "displayName": "Demo User",
+                    "photoURL": "https://example.com/demo"
+                  }
                 }
               }
             }
@@ -20590,7 +22871,8 @@
             "description": "Set to true to include settings in the response",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "true"
           },
           {
             "name": "limit",
@@ -20600,7 +22882,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 100
-            }
+            },
+            "example": 20
           },
           {
             "name": "offset",
@@ -20610,7 +22893,8 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 0
           },
           {
             "name": "projectId",
@@ -20619,7 +22903,8 @@
             "schema": {
               "type": "string",
               "pattern": "^\\d+$"
-            }
+            },
+            "example": "101"
           },
           {
             "name": "sort_by",
@@ -20632,7 +22917,8 @@
                 "createdAt",
                 "lastUsedAt"
               ]
-            }
+            },
+            "example": "title"
           },
           {
             "name": "sort_order",
@@ -20644,7 +22930,8 @@
                 "asc",
                 "desc"
               ]
-            }
+            },
+            "example": "asc"
           },
           {
             "name": "visibility",
@@ -20656,7 +22943,8 @@
                 "Public",
                 "Private"
               ]
-            }
+            },
+            "example": "Public"
           }
         ],
         "responses": {
@@ -20704,6 +22992,21 @@
                     "limit",
                     "offset"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "views": [
+                    {
+                      "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "title": "Publish release notes",
+                      "slug": "weekly-status",
+                      "url": "https://example.com/demo",
+                      "visibility": "Public"
+                    }
+                  ],
+                  "total": 1,
+                  "limit": 20,
+                  "offset": 0
                 }
               }
             }
@@ -20913,6 +23216,10 @@
                   "project_id",
                   "title"
                 ]
+              },
+              "example": {
+                "project_id": 101,
+                "title": "Publish release notes"
               }
             }
           }
@@ -20947,6 +23254,16 @@
                     "success",
                     "view"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "view": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "title": "Publish release notes",
+                    "slug": "weekly-status",
+                    "url": "https://example.com/demo",
+                    "visibility": "Public"
+                  }
                 }
               }
             }
@@ -20987,9 +23304,11 @@
           "name": "viewId",
           "in": "path",
           "required": true,
+          "description": "ID of the saved view",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
         }
       ],
       "get": {
@@ -21029,6 +23348,16 @@
                     "success",
                     "view"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "view": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "title": "Publish release notes",
+                    "slug": "weekly-status",
+                    "url": "https://example.com/demo",
+                    "visibility": "Public"
+                  }
                 }
               }
             }
@@ -21218,6 +23547,9 @@
                     "type": "boolean"
                   }
                 }
+              },
+              "example": {
+                "title": "Publish release notes"
               }
             }
           }
@@ -21252,6 +23584,16 @@
                     "success",
                     "view"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "view": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "title": "Publish release notes",
+                    "slug": "weekly-status",
+                    "url": "https://example.com/demo",
+                    "visibility": "Public"
+                  }
                 }
               }
             }
@@ -21319,6 +23661,16 @@
                     "success",
                     "view"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "view": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "title": "Publish release notes",
+                    "slug": "weekly-status",
+                    "url": "https://example.com/demo",
+                    "visibility": "Public"
+                  }
                 }
               }
             }
@@ -21356,9 +23708,11 @@
           "name": "viewId",
           "in": "path",
           "required": true,
+          "description": "ID of the saved view",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
         }
       ],
       "post": {
@@ -21409,6 +23763,18 @@
                     "applied_view_id",
                     "is_default"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "view": {
+                    "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                    "title": "Publish release notes",
+                    "slug": "weekly-status",
+                    "url": "https://example.com/demo",
+                    "visibility": "Public"
+                  },
+                  "applied_view_id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                  "is_default": true
                 }
               }
             }
@@ -21455,7 +23821,8 @@
             "description": "ID of the agent to match",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
           },
           {
             "name": "project_id",
@@ -21465,7 +23832,8 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            }
+            },
+            "example": 101
           }
         ],
         "responses": {
@@ -21516,6 +23884,29 @@
                     "availableEvents",
                     "eventDefinitions",
                     "subscriptions"
+                  ]
+                },
+                "example": {
+                  "success": true,
+                  "projectId": 101,
+                  "availableEvents": [
+                    "Example available event"
+                  ],
+                  "eventDefinitions": {},
+                  "subscriptions": [
+                    {
+                      "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
+                      "projectId": 101,
+                      "url": "https://example.com/demo",
+                      "events": [
+                        "Example event"
+                      ],
+                      "active": true,
+                      "secretHint": "Example secret hint",
+                      "createdAt": "2026-01-15T09:30:00.000Z",
+                      "lastDeliveryAt": "2026-01-15T09:30:00.000Z",
+                      "lastDeliveryOk": true
+                    }
                   ]
                 }
               }
@@ -21681,6 +24072,14 @@
                     "additionalProperties": {}
                   }
                 ]
+              },
+              "example": {
+                "agent_id": "self",
+                "action": "configure",
+                "url": "https://example.com/hooks",
+                "events": [
+                  "task.assigned"
+                ]
               }
             }
           }
@@ -21742,6 +24141,10 @@
                       ]
                     }
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "scope": "agent"
                 }
               }
             }
@@ -21789,7 +24192,8 @@
             "description": "ID of the agent to match",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
           },
           {
             "name": "id",
@@ -21798,7 +24202,8 @@
             "schema": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
           }
         ],
         "responses": {
@@ -21832,6 +24237,10 @@
                     "success",
                     "deleted"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "deleted": "Example deleted"
                 }
               }
             }
@@ -21869,9 +24278,11 @@
           "name": "id",
           "in": "path",
           "required": true,
+          "description": "ID of the webhook subscription",
           "schema": {
             "type": "string"
-          }
+          },
+          "example": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
         }
       ],
       "post": {
@@ -21911,6 +24322,10 @@
                     "success",
                     "delivered"
                   ]
+                },
+                "example": {
+                  "success": true,
+                  "delivered": true
                 }
               }
             }
@@ -24137,7 +26552,8 @@
         "schema": {
           "type": "string",
           "maxLength": 256
-        }
+        },
+        "example": "create-release-notes-2026-01-15"
       }
     },
     "responses": {
