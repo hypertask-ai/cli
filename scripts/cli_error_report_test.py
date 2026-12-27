@@ -176,6 +176,9 @@ def main():
             assert json.loads(cfg.read_text())["error_reports"] is False
             result, reports, _ = run(token=None, opt_out="0")
             assert result.returncode == 7 and not reports
+            cfg.write_text('{"token": "broken')
+            result, reports, _ = run()
+            assert result.returncode == 7 and not reports
             help_result, _, _ = run("--help")
             assert "command name and error type only, no task content" in help_result.stdout
             assert "HYPERTASK_NO_ERROR_REPORTS=1" in help_result.stdout and "error_reports=false" in help_result.stdout

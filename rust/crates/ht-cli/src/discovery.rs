@@ -5,6 +5,7 @@ use clap::error::{ContextKind, ContextValue, ErrorKind};
 use ht_core::CliError;
 use serde_json::Value;
 
+use crate::commands::usage;
 use crate::{CAPABILITIES, VERSION};
 
 const CHOOSE: &str = "choose one of the valid commands listed above.";
@@ -107,6 +108,10 @@ pub fn preflight(words: &[String]) -> Result<Option<String>, CliError> {
     }
     if given.version {
         return Ok(Some(format!("hypertask {VERSION}")));
+    }
+    let is_help = given.path.is_empty() || topic.is_some();
+    if is_help && ["json", "human"].iter().all(|name| given.options.contains(name)) {
+        return Err(usage("--json and --human cannot be used together"));
     }
     if given.path.is_empty() {
         return Ok(Some(root_help(&catalog)));
@@ -691,6 +696,19 @@ mod tests {
             assert!(check(line).unwrap().unwrap().contains("Usage: hypertask raw <METHOD> <path> [body]"), "{line}");
         }
         assert!(check("--version").unwrap().unwrap().starts_with("hypertask 0."));
+    }
+
+    #[test]
+    fn help_refuses_json_and_human_together() {
+        for line in ["--help --json --human", "task list --help --json --human", "help task --human --json"] {
+            let (code, text) = refused(line);
+            assert_eq!(code, 2, "{line}");
+            assert!(text.contains("--json and --human cannot be used together"), "{line}: {text}");
+        }
+        for line in ["--help --json", "--help --human", "task list --help --json", "task list --help --human"] {
+            assert!(check(line).unwrap().unwrap().contains("Usage: hypertask"), "{line}");
+        }
+        assert_eq!(check("comment add HTPR-1 --body hi --json --human"), Ok(None));
     }
 
     #[test]

@@ -102,8 +102,19 @@ impl Config {
     /// Reads `config.json`, when it exists and parses, and the process environment.
     #[must_use]
     pub fn load(token: Option<String>, url: Option<String>) -> Self {
-        let saved = config_path().and_then(|path| SavedConfig::read(&path)).unwrap_or_default();
-        Self::resolve(&saved.0.into(), &|name| std::env::var(name).ok(), token, url)
+        let saved = config_path().map_or_else(|_| Ok(SavedConfig::default()), |path| SavedConfig::read(&path));
+        Self::from_saved(saved, &|name| std::env::var(name).ok(), token, url)
+    }
+
+    fn from_saved(
+        saved: Result<SavedConfig, CliError>,
+        env: &dyn Fn(&str) -> Option<String>,
+        token: Option<String>,
+        url: Option<String>,
+    ) -> Self {
+        let is_damaged = saved.is_err();
+        let config = Self::resolve(&saved.unwrap_or_default().0.into(), env, token, url);
+        Self { error_reports: config.error_reports && !is_damaged, ..config }
     }
 
     pub fn require_token(&self) -> Result<&SecretToken, CliError> {
@@ -308,6 +319,29 @@ mod tests {
             assert!(!error.report().contains("SECRET"), "{error:?}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         }
+    }
+
+    #[test]
+    fn a_damaged_config_turns_error_reports_off() {
+        let path = scratch("reports");
+        let error_reports = || Config::from_saved(SavedConfig::read(&path), &|_| None, None, None).error_reports;
+        assert!(error_reports());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let cases = [
+            ("{}", true),
+            (r#"{"error_reports":true}"#, true),
+            (r#"{"error_reports":false}"#, false),
+            (r#"{"error_reports":true,"#, false),
+            ("[]", false),
+            ("", false),
+        ];
+        for (text, want) in cases {
+            std::fs::write(&path, text).unwrap();
+            assert_eq!(error_reports(), want, "{text}");
+        }
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(!error_reports());
     }
 
     #[cfg(unix)]
