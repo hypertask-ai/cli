@@ -5,7 +5,7 @@ use ht_core::{Api, CliError, Query};
 use serde_json::{Map, Value, json};
 
 use super::task::{insert_text, positive_id};
-use super::{integer, usage};
+use super::{idempotency, integer, usage};
 
 const NEGATIVE_FLAGS: &str = "negative time corrections do not accept --date, --note or --timezone-offset-minutes; use time update with an entry id";
 const TOO_LARGE: &str =
@@ -123,7 +123,7 @@ enum Correction {
 
 pub fn run(api: &dyn Api, command: &TimeCommand) -> Result<Value, CliError> {
     match command {
-        TimeCommand::Start(args) => timer(api, "start", args),
+        TimeCommand::Start(args) => idempotency::create(api, "/mcp/time/start", &json!({"task": args.task})),
         TimeCommand::Stop(args) => timer(api, "stop", args),
         TimeCommand::Pause(args) => timer(api, "pause", args),
         TimeCommand::Resume(args) => timer(api, "resume", args),
@@ -171,7 +171,7 @@ fn log(api: &dyn Api, args: &LogArgs) -> Result<Value, CliError> {
         body.insert("timezone_offset_minutes".into(), offset.into());
     }
     insert_text(&mut body, "note", args.fields.note.as_deref());
-    api.post("/mcp/time/log", Some(&body.into()))
+    idempotency::create(api, "/mcp/time/log", &body.into())
 }
 
 fn update(api: &dyn Api, args: &EntryUpdate) -> Result<Value, CliError> {

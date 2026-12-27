@@ -74,7 +74,7 @@ def main():
                 result = add("--kind", kind, "--improve", "--project", "15")
                 assert result.returncode == 2, result.stderr
                 assert "--kind must be one of: question, qa, done" in result.stderr
-                assert not Handler.requests and not result.stdout, (Handler.requests, result)
+                assert not Handler.requests and json.loads(result.stdout)["kind"] == "usage", (Handler.requests, result)
                 passed += 1
 
             result = add("--kind")

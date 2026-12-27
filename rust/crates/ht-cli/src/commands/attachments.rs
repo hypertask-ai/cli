@@ -4,6 +4,7 @@ use ht_core::ids::CommentId;
 use ht_core::{Api, CliError};
 use serde_json::{Map, Value, json};
 
+use super::idempotency;
 use super::resolve::TaskRef;
 use super::usage;
 
@@ -58,7 +59,7 @@ fn upload_one(
         body.insert("comment_id".into(), id.clone().into());
     }
     body.insert("files".into(), json!([part]));
-    let mut reply = api.post("/mcp/tasks/attachments", Some(&body.into()))?;
+    let mut reply = idempotency::create(api, "/mcp/tasks/attachments", &body.into())?;
     let invalid = || CliError::Server("the server reply has no linked attachment".into());
     if reply["success"] != true {
         return Err(invalid());

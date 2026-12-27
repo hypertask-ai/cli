@@ -70,13 +70,13 @@ Exit codes are stable:
 
 Output cut short by a closed pipe, as `| head` does, exits `141`. Up to 0.2.74 an unknown command exited `1`, a missing token `2`, network and local failures `1`, and every server failure `4`.
 
-With `--json`, a failure also prints one JSON object on stdout, even when the command line itself is wrong:
+With `--json` or in a pipe, a failure also prints one JSON object on stdout, even when the command line itself is wrong:
 
 ```json
 {"success":false,"error":"unknown option: --bogus\naccepted flags: ...","kind":"usage","exitCode":2}
 ```
 
-When the server sent a JSON object, its other fields, such as `reason`, stay in that object. The readable text and the `Next:` line still go to stderr. Without `--json`, a pipe gets the server's own reply on stdout, if there was one. A person at a terminal, or `--human`, gets the server's words on stderr and no JSON. `chat listen` and `login` print progress first, so read the last line there.
+When the server sent a JSON object, its other fields, such as `reason`, stay in that object. The readable text and the `Next:` line still go to stderr. Without `--json`, a pipe gets the server's own reply on stdout instead, if there was one. A refused helper write (exit `3`) prints JSON only with `--json`. A person at a terminal, or `--human`, gets the server's words on stderr and no JSON. `chat listen` and `login` print progress first, so read the last line there.
 
 A crash prints only the command name and the CLI version, never arguments, tokens or ticket text, and exits `1`.
 
@@ -86,7 +86,7 @@ The CLI repeats any command the server answers with `429`, up to three times. It
 
 ### Retrying a create
 
-Commands that create a ticket or a comment (`task create`, `comment add`, `activity add`, `agent say`, `ai write`) send an `Idempotency-Key` header, and so do `project create-board`, `pages create` and `report create`. Other creates do not: skills, views, labels, sections, custom fields, drafts, decisions and webhooks. The server answers a repeated key with the first result for 24 hours. The CLI repeats a create that has a key on its own after a dropped connection, a `429`, or a `502` to `504`, always with the same key. If `task create`, `comment add` or `activity add` still fails that way, the `Next:` line names the key: run the same command again with `--idempotency-key <key>`. The input must be unchanged, because the server matches the key and the content together. `comment add --improve` writes new text on each run, so check `hypertask comment list <ticket>` before you repeat it.
+Commands that create a ticket or a comment (`task create`, `comment add`, `activity add`, `agent say`, `ai write`) send an `Idempotency-Key` header, and so do `project create-board`, `pages create`, `report create`, `chat reply`, `time start`, `time log`, `webhook configure`, `admin keys create`, attachment uploads, and creates of skills, views, labels, sections, custom fields, drafts and decisions. `admin agents create`, `agents create`, `agents setup`, `admin tokens mint` and `skills import` do not, because the server does not accept a key there. The server answers a repeated key with the first result for 24 hours. The CLI repeats a create that has a key on its own after a dropped connection, a `429`, or a `502` to `504`, always with the same key. If `task create`, `comment add` or `activity add` still fails that way, the `Next:` line names the key: run the same command again with `--idempotency-key <key>`. The input must be unchanged, because the server matches the key and the content together. `comment add --improve` writes new text on each run, so check `hypertask comment list <ticket>` before you repeat it.
 
 ## Release notes: native 0.2.68
 

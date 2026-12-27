@@ -5,7 +5,7 @@ use ht_core::{Api, CliError, Query};
 use serde_json::{Map, Value};
 
 use super::task::{insert_text, positive_id};
-use super::{option_list, read_file};
+use super::{idempotency, option_list, read_file};
 
 const MARKDOWN_LIMIT: usize = 2 * 1024 * 1024;
 
@@ -100,7 +100,7 @@ pub fn run(api: &dyn Api, command: &SkillsCommand) -> Result<Value, CliError> {
         SkillsCommand::Delete(args) => api.delete(&skill_path(&args.id)?),
         SkillsCommand::Create(args) => {
             let body = skill_body(&args.fields, args.scope.as_deref(), args.project.as_deref())?;
-            api.post("/mcp/skills", Some(&body))
+            idempotency::create(api, "/mcp/skills", &body)
         }
         SkillsCommand::Update(args) => {
             let body = skill_body(&args.fields, None, None)?;

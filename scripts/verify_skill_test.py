@@ -18,7 +18,7 @@ elif a in (["capabilities"], ["commands"]):
     print(json.dumps({"commands": [{"name": n} for n in names], "urlFormats": {}}))
 elif a in (["bogus-command"], ["task", "list", "--bogus"]):
     print("unknown command: bogus-command", file=sys.stderr)
-    if "--json" in sys.argv: print(json.dumps({"success": False, "error": "unknown", "kind": "usage", "exitCode": 2}))
+    print(json.dumps({"success": False, "error": "unknown", "kind": "usage", "exitCode": 2}))
     sys.exit(2)
 elif a == ["status"] and os.environ.get("HYPERTASKS_JWT_TOKEN"):
     token = os.environ["HYPERTASKS_JWT_TOKEN"]
