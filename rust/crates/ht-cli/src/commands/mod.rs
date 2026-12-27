@@ -15,6 +15,7 @@ pub mod fields;
 pub mod idempotency;
 pub mod inbox;
 pub mod labels;
+pub mod lease;
 pub mod messages;
 pub mod meta;
 pub mod pages;

@@ -109,6 +109,15 @@ class TypeRulesTest(unittest.TestCase):
             "ReleaseLeaseRequest.lease_token: no type in the spec",
         ])
 
+    def test_the_real_spec_gives_the_assign_section_and_time_requests(self):
+        text = gen.Generator(json.loads(gen.SPEC.read_text(encoding="utf-8"))).render()
+        for name, field in [
+            ("AssignRequest", "intent: Option<Intent>"), ("CreateSectionRequest", "after_section_id: Option<u64>"),
+            ("UpdateSectionRequest", "is_done: Patch<bool>"), ("UpdateSectionRequest", "auto_assign: Patch<Value>"),
+            ("LogTimeRequest", "note: Patch<String>"), ("UpdateTimeRequest", "timezone_offset_minutes: Option<i64>"),
+        ]:
+            self.assertIn(f"    pub {field},", text.split(f"pub struct {name} {{")[1].split("\n}")[0])
+
 
 if __name__ == "__main__":
     unittest.main()

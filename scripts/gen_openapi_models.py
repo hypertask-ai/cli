@@ -70,6 +70,22 @@ MODELS = [
     # The spec says `number`, but a lease lasts whole seconds.
     Model("ClaimLeaseRequest", "post", "/api/mcp/tasks/lease/claim", types={"ttl_seconds": "u64"}),
     Model("ReleaseLeaseRequest", "post", "/api/mcp/tasks/lease/release"),
+    Model("AssignRequest", "post", "/api/mcp/assignees/assign"),
+    Model("CreateSectionRequest", "post", "/api/mcp/projects/{projectId}/sections"),
+    Model(
+        "UpdateSectionRequest", "patch", "/api/mcp/projects/{projectId}/sections/{sectionId}",
+        # A user id goes out as a number, an agent id as text, and null clears the rule.
+        types={"auto_assign": "Patch<Value>"},
+    ),
+    # Start, stop, pause, resume and status all take this body.
+    Model("TimerRequest", "post", "/api/mcp/time/start"),
+    Model("LogTimeRequest", "post", "/api/mcp/time/log", types={"minutes": "i64"}),
+    Model(
+        "UpdateTimeRequest", "post", "/api/mcp/time/update",
+        # The spec says `number` for the offset, but it is whole minutes.
+        types={"entry_id": "i64", "minutes": "i64", "timezone_offset_minutes": "i64"},
+    ),
+    Model("DeleteTimeRequest", "post", "/api/mcp/time/delete", types={"entry_id": "i64"}),
     Model("CreateCommentRequest", "post", "/api/mcp/comments"),
     Model(
         "ListTasksQuery", "get", "/api/mcp/tasks",
