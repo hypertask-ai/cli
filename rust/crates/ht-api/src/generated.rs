@@ -65,7 +65,7 @@ pub struct CreateTaskRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub estimate: Option<i64>,
+    pub estimate: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub labels: Option<Vec<LabelId>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -103,7 +103,7 @@ pub struct UpdateTaskRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub estimate: Option<i64>,
+    pub estimate: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
     #[serde(rename = "sectionId", skip_serializing_if = "Option::is_none")]
