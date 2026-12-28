@@ -51,7 +51,7 @@ struct ApplyDraftRequest<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     priority: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    estimate: Option<i64>,
+    estimate: Option<u64>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -212,7 +212,7 @@ fn apply(api: &dyn Api, mut generated: Value, task: i64, mode: &str) -> Result<V
             description: (!html.is_empty()).then_some(html),
             title: generated.get("title").and_then(Value::as_str),
             priority: generated.get("priority").and_then(Value::as_i64),
-            estimate: generated.get("estimate").and_then(Value::as_i64),
+            estimate: generated.get("estimate").and_then(Value::as_u64),
         };
         api.post("/mcp/tasks/update", Some(&ht_api::body(&request)?))?;
     }
