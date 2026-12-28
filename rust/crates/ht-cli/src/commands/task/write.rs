@@ -323,7 +323,7 @@ fn details(fields: &TaskFields) -> Result<TaskDetails, CliError> {
         None => fields.description.clone(),
     };
     let content_type = (text.is_some() && fields.markdown).then_some(ContentType::Markdown);
-    let size = |text: &str| text.parse::<i64>().map_err(|_| usage(format!("invalid integer for estimate: {text}")));
+    let size = |text: &str| text.parse::<u64>().map_err(|_| usage(format!("invalid integer for estimate: {text}")));
     Ok(TaskDetails {
         description: text.map(|text| html_or_markdown(&text, fields.markdown)),
         content_type,

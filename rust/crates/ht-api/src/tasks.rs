@@ -134,7 +134,7 @@ pub struct TaskDetails {
     pub description: Option<String>,
     pub content_type: Option<ContentType>,
     pub priority: Option<u64>,
-    pub estimate: Option<i64>,
+    pub estimate: Option<u64>,
 }
 
 /// A new task. It is sent as the generated body, which also keeps the key out of the JSON.
