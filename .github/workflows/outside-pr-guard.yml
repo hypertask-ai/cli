@@ -1,10 +1,11 @@
-# pull_request_target is safe here: this workflow never checks out PR code.
-# It runs only this trusted script and reads PR metadata through the GitHub API.
+# Runs on a schedule and manual dry-run dispatch instead of pull_request_target,
+# which GitHub blocks by default on public repositories with startup_failure.
+# Never checks out PR code; reads PR metadata through the GitHub API only.
 name: Outside PR guard
 
 on:
-  pull_request_target:
-    types: [opened, reopened]
+  schedule:
+    - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
       pr_number:
@@ -22,7 +23,7 @@ on:
         required: false
 
 concurrency:
-  group: outside-pr-guard-${{ github.event.pull_request.number || github.event.inputs.pr_number || github.event.inputs.simulate_author || github.run_id }}
+  group: outside-pr-guard-${{ github.event.inputs.pr_number || github.event.inputs.simulate_author || github.event_name }}
   cancel-in-progress: false
 
 permissions:
@@ -40,34 +41,7 @@ jobs:
           script: |
             const marker = '<!-- outside-pr-guard -->';
 
-            async function run() {
-              const { owner, repo } = context.repo;
-              const base = `${owner}/${repo}`;
-              const dispatch = context.eventName === 'workflow_dispatch';
-              const inputs = context.payload.inputs || {};
-              let pr;
-
-              if (dispatch && inputs.simulate_author) {
-                const author = inputs.simulate_author;
-                const fork = inputs.simulate_fork === true || inputs.simulate_fork === 'true';
-                pr = {
-                  number: 0,
-                  user: { login: author, type: 'User' },
-                  head: { repo: { full_name: fork ? `${author}/${repo}` : base } },
-                  base: { repo: { full_name: base } },
-                };
-              } else {
-                const prNumber = context.payload.pull_request?.number || inputs.pr_number;
-                if (!prNumber) {
-                  core.setFailed('Provide pr_number or simulate_author to inspect a PR.');
-                  return;
-                }
-                // Read fresh metadata, not the potentially stale webhook payload.
-                ({ data: pr } = await github.rest.pulls.get({
-                  owner, repo, pull_number: Number(prNumber),
-                }));
-              }
-
+            async function checkPr(github, owner, repo, base, pr, closeUntrusted) {
               const login = pr.user.login;
               const head = pr.head.repo?.full_name || '(deleted fork)';
               let trusted = false;
@@ -93,8 +67,8 @@ jobs:
 
               const decision = `PR #${pr.number} by ${login} from ${head}: ${trusted ? 'trusted' : 'outside'} (${reason})`;
               core.info(decision);
-              await core.summary.addRaw(decision).write();
-              if (trusted || context.eventName !== 'pull_request_target') return;
+              await core.summary.addRaw(`${decision}\n`).write();
+              if (trusted || !closeUntrusted) return;
 
               const comments = await github.paginate(github.rest.issues.listComments, {
                 owner, repo, issue_number: pr.number,
@@ -106,6 +80,48 @@ jobs:
                 });
               }
               await github.rest.pulls.update({ owner, repo, pull_number: pr.number, state: 'closed' });
+            }
+
+            async function run() {
+              const { owner, repo } = context.repo;
+              const base = `${owner}/${repo}`;
+              const dispatch = context.eventName === 'workflow_dispatch';
+              const inputs = context.payload.inputs || {};
+
+              if (dispatch && inputs.simulate_author) {
+                const author = inputs.simulate_author;
+                const fork = inputs.simulate_fork === true || inputs.simulate_fork === 'true';
+                const pr = {
+                  number: 0,
+                  user: { login: author, type: 'User' },
+                  head: { repo: { full_name: fork ? `${author}/${repo}` : base } },
+                  base: { repo: { full_name: base } },
+                };
+                await checkPr(github, owner, repo, base, pr, false);
+                return;
+              }
+
+              if (dispatch && inputs.pr_number) {
+                const { data: pr } = await github.rest.pulls.get({
+                  owner, repo, pull_number: Number(inputs.pr_number),
+                });
+                await checkPr(github, owner, repo, base, pr, false);
+                return;
+              }
+
+              const prs = await github.paginate(github.rest.pulls.list, {
+                owner, repo, state: 'open', per_page: 100,
+              });
+              if (prs.length === 0) {
+                const msg = 'No open pull requests to inspect.';
+                core.info(msg);
+                await core.summary.addRaw(`${msg}\n`).write();
+                return;
+              }
+              const closeUntrusted = context.eventName === 'schedule';
+              for (const pr of prs) {
+                await checkPr(github, owner, repo, base, pr, closeUntrusted);
+              }
             }
 
             try {
