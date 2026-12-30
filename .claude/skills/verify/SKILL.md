@@ -22,7 +22,7 @@ There is no server to start. Launch means picking one artifact and pinning it by
    export VERIFY_HOME="$EVIDENCE_DIR/home"
    mkdir -p "$VERIFY_HOME" "$EVIDENCE_DIR/tmp"
    sha256sum "$HYPERTASK_BIN" | tee "$EVIDENCE_DIR/artifact.sha256"
-   env -i HOME="$VERIFY_HOME" PATH=/usr/bin:/bin HYPERTASK_NO_ERROR_REPORTS=1 \
+   env -i HOME="$VERIFY_HOME" PATH=/usr/bin:/bin HYPERTASK_NO_ERROR_REPORTS=1 HYPERTASK_NO_AUTO_UPDATE=1 \
      "$HYPERTASK_BIN" --version | tee "$EVIDENCE_DIR/run.env"
    ```
 
@@ -36,7 +36,7 @@ There is no server to start. Launch means picking one artifact and pinning it by
    chmod 755 "$HYPERTASK_BIN"
    ```
 
-Ready means the doctor below printed a version and a command count. Every drive runs with a fresh `HOME="$VERIFY_HOME"`, so no saved token, no inherited `HT_TOKEN` and no client config from the host leaks into the run. `HYPERTASK_NO_ERROR_REPORTS=1` stops the CLI from filing feedback tickets when a journey hits an unexpected failure.
+Ready means the doctor below printed a version and a command count. Every drive runs with a fresh `HOME="$VERIFY_HOME"`, so no saved token, no inherited `HT_TOKEN` and no client config from the host leaks into the run. `HYPERTASK_NO_ERROR_REPORTS=1` stops the CLI from filing feedback tickets when a journey hits an unexpected failure. `HYPERTASK_NO_AUTO_UPDATE=1` keeps the binary under test from replacing itself with the latest release.
 
 ## Doctor
 
@@ -47,11 +47,11 @@ One read-only check. Run it first, and again whenever a journey looks wrong. `"$
   printf 'binary=%s\n' "$HYPERTASK_BIN"
   sha256sum "$HYPERTASK_BIN"
   printf 'artifact_version=%s\n' "$(env -i HOME="$VERIFY_HOME" PATH=/usr/bin:/bin \
-    HYPERTASK_NO_ERROR_REPORTS=1 "$HYPERTASK_BIN" --version 2>&1)"
+    HYPERTASK_NO_ERROR_REPORTS=1 HYPERTASK_NO_AUTO_UPDATE=1 "$HYPERTASK_BIN" --version 2>&1)"
   printf 'repo_version=%s\n' "$(sed -n '/^\[workspace\.package\]/,/^\[workspace\.lints/s/^version = "\(.*\)"$/\1/p' "$REPO/rust/Cargo.toml")"
   printf 'scratch_config=%s\n' "$(ls "$VERIFY_HOME/.hypertask/config.json" 2>/dev/null || echo none)"
   printf 'capabilities=%s\n' "$(env -i HOME="$VERIFY_HOME" PATH=/usr/bin:/bin \
-    HYPERTASK_NO_ERROR_REPORTS=1 "$HYPERTASK_BIN" capabilities --json |
+    HYPERTASK_NO_ERROR_REPORTS=1 HYPERTASK_NO_AUTO_UPDATE=1 "$HYPERTASK_BIN" capabilities --json |
     python3 -c 'import json,sys; print(len(json.load(sys.stdin)["commands"]))')"
 } 2>&1 | tee "$EVIDENCE_DIR/doctor.txt"
 ```
@@ -74,7 +74,7 @@ drive() {
   local out="$EVIDENCE_DIR/$FEATURE"
   local status=0
   mkdir -p "$out"
-  env -i HOME="$VERIFY_HOME" PATH=/usr/bin:/bin HYPERTASK_NO_ERROR_REPORTS=1 \
+  env -i HOME="$VERIFY_HOME" PATH=/usr/bin:/bin HYPERTASK_NO_ERROR_REPORTS=1 HYPERTASK_NO_AUTO_UPDATE=1 \
     "$HYPERTASK_BIN" "$@" >"$out/$name.stdout" 2>"$out/$name.stderr" || status=$?
   printf 'exit=%s\ncommand=%s %s\n' "$status" "$HYPERTASK_BIN" "$*" >"$out/$name.exit"
 }

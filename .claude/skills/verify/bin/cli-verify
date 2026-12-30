@@ -200,7 +200,7 @@ class Run:
 
     def spawn(self, argv, token=True):
         env = {"HOME": self.home, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HYPERTASK_NO_ERROR_REPORTS": "1",
-               "HYPERTASKS_API_URL": self.api_url, **self.extra_env}
+               "HYPERTASK_NO_AUTO_UPDATE": "1", "HYPERTASKS_API_URL": self.api_url, **self.extra_env}
         env.update({name: os.environ[name] for name in ("SYSTEMROOT",) if name in os.environ})
         if token:
             env.update(HYPERTASKS_JWT_TOKEN=token if isinstance(token, str) else self.token or "")

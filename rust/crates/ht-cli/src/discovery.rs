@@ -79,7 +79,9 @@ const ROOT_GUIDE: &str = concat!(
     "    Never include task, board or comment content. The kind and the note\n",
     "    are kept on the filed ticket for our own team's agents and dropped for customer agents.\n",
     "  Error reports: unexpected failures send command name and error type only, no task content;\n",
-    "    disable with HYPERTASK_NO_ERROR_REPORTS=1 or error_reports=false in ~/.hypertask/config.json.",
+    "    disable with HYPERTASK_NO_ERROR_REPORTS=1 or error_reports=false in ~/.hypertask/config.json.\n",
+    "  Updates: a newer release installs itself in the background, tried at most once a day (not on Windows);\n",
+    "    disable with HYPERTASK_NO_AUTO_UPDATE=1.",
 );
 
 fn refuse(detail: &str, summary: &str, step: &str) -> CliError {
