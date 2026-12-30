@@ -33,7 +33,7 @@ def timed_run(name, binary):
 def run_suite(name, binary):
     arguments = OWN_ARGUMENTS.get(name, [str(binary)])
     command = [sys.executable, str(SCRIPTS / name), *arguments]
-    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "HYPERTASK_NO_AUTO_UPDATE": "1"}
     try:
         result = subprocess.run(command, cwd=SCRIPTS.parent, env=env, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True, timeout=SUITE_TIMEOUT)

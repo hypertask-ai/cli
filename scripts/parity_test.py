@@ -619,6 +619,8 @@ def main() -> int:
     parser.add_argument("--token", help="JWT for --write; defaults to HT_TOKEN or HYPERTASKS_JWT_TOKEN")
     parser.add_argument("--rust-cli", help="Rust CLI executable path")
     options = parser.parse_args()
+    # The live server names the latest release, and an older build under test would replace itself with it.
+    os.environ["HYPERTASK_NO_AUTO_UPDATE"] = "1"
     try:
         if options.architecture_only:
             architecture()

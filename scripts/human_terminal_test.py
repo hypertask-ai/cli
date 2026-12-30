@@ -119,7 +119,7 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as home:
             env = {
                 "PATH": os.environ.get("PATH", ""), "HOME": home, "TERM": "xterm-256color", "HT_TOKEN": "test-token",
-                "HYPERTASK_NO_ERROR_REPORTS": "1",
+                "HYPERTASK_NO_ERROR_REPORTS": "1", "HYPERTASK_NO_AUTO_UPDATE": "1",
             }
             command = [binary, "--api-url", f"http://127.0.0.1:{server.server_port}", "task", "list", "--project", "15"]
 

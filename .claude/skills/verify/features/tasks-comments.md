@@ -32,7 +32,7 @@ Preconditions:
 - `QA_TICKET` holds one ticket key that exists on that board.
 - The token cannot create, edit or comment. Confirm that once, in the write-refusal journey below, before trusting the rest of the run.
 
-- **Manifest.** Run `env -i HOME="$VERIFY_HOME" PATH=/usr/bin:/bin HYPERTASK_NO_ERROR_REPORTS=1 "$HYPERTASK_BIN" project manifest --project "$QA_PROJECT" --token "$HYPERTASK_QA_TOKEN" --json`. Exit 0, and the JSON contains an ordered list of columns with names and at least one transition rule. Save it as `$EVIDENCE_DIR/tasks-comments/manifest.json`.
+- **Manifest.** Run `env -i HOME="$VERIFY_HOME" PATH=/usr/bin:/bin HYPERTASK_NO_ERROR_REPORTS=1 HYPERTASK_NO_AUTO_UPDATE=1 "$HYPERTASK_BIN" project manifest --project "$QA_PROJECT" --token "$HYPERTASK_QA_TOKEN" --json`. Exit 0, and the JSON contains an ordered list of columns with names and at least one transition rule. Save it as `$EVIDENCE_DIR/tasks-comments/manifest.json`.
 - **Task list.** Run the same shape with `task list --project "$QA_PROJECT" --limit 5 --json`. Exit 0, JSON is a list of at most five tasks, and every task carries an id, a ticket key and a section name. Every task's section must appear in `manifest.json`, which is what proves the two reads agree.
 - **Rejected input.** Run the same shape with `task list --project "$QA_PROJECT" --limit abc`. Exit 2, stdout keeps the server's JSON, and the first stderr line is `hypertask: the server rejected the command input: ` followed by the reply's `detail`. Needs a build with HTPR-11017.
 - **Task get.** Run `task get "$QA_TICKET" --json`. Exit 0 and the returned ticket key equals `QA_TICKET`. Run it once more with `--fields title,section` and require exactly those two keys, which proves projection is honoured.

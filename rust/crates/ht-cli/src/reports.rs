@@ -51,7 +51,8 @@ pub fn send(words: &[String], config: &Config, error: &CliError) {
     deliver_within(&format!("{}/mcp/cli-error", config.api_url), &headers, &body.to_string(), DEADLINE).ok();
 }
 
-fn is_opt_out(value: &str) -> bool {
+#[must_use]
+pub fn is_opt_out(value: &str) -> bool {
     !value.is_empty() && value != "0"
 }
 

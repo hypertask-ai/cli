@@ -1,3 +1,4 @@
+mod auto_update;
 mod catalog;
 mod commands;
 mod completions;
@@ -262,6 +263,12 @@ fn main() -> ExitCode {
         Ok(cli) => cli,
         Err(error) => return fail(&discovery::invalid_input(&error), is_person),
     };
+    if let Command::Update(args) = &cli.command
+        && auto_update::is_worker()
+    {
+        commands::update::run(args).ok();
+        return ExitCode::SUCCESS;
+    }
     let flags = (cli.token.clone(), cli.api_url.clone());
     let is_json_first =
         matches!(cli.command, Command::Feedback(_) | Command::Comment { command: CommentCommand::Add(_) });
@@ -270,7 +277,8 @@ fn main() -> ExitCode {
     }
     let human = is_human(&cli) && !(cli.json && is_json_first);
     let reportable = !matches!(cli.command, Command::Login(_) | Command::Status);
-    match run(cli) {
+    let may_update = !skips_auto_update(&cli.command);
+    let code = match run(cli) {
         Ok(output) => output.map_or(ExitCode::SUCCESS, |output| finish(&output)),
         Err(error) => {
             let config = Config::load(flags.0, flags.1);
@@ -281,7 +289,11 @@ fn main() -> ExitCode {
             }
             code
         }
+    };
+    if may_update {
+        auto_update::start_if_due(latest_version());
     }
+    code
 }
 
 fn fail(error: &CliError, human: bool) -> ExitCode {
@@ -406,6 +418,18 @@ fn manages_token(command: &Command) -> bool {
     )
 }
 
+/// Commands that never start a background update: the update itself, and those that only describe this program.
+fn skips_auto_update(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Update(_)
+            | Command::Version
+            | Command::Capabilities { .. }
+            | Command::Completion { .. }
+            | Command::Help { .. }
+    )
+}
+
 fn is_human(cli: &Cli) -> bool {
     cli.human || (!cli.json && !is_for_programs(&cli.command) && output::is_a_person_here())
 }
@@ -496,6 +520,20 @@ mod tests {
             assert_eq!(super::run(cli).unwrap().unwrap(), CAPABILITIES);
             let text = super::run(Cli::try_parse_from(["hypertask", name]).unwrap()).unwrap().unwrap();
             assert!(text.contains("## URL formats") && text.contains("`task get`"), "{text}");
+        }
+    }
+
+    #[test]
+    fn only_commands_that_do_board_work_start_an_update() {
+        let skips = |line: &str| {
+            let words = std::iter::once("hypertask").chain(line.split_whitespace());
+            super::skips_auto_update(&Cli::try_parse_from(words).unwrap().command)
+        };
+        for line in ["update", "update --check", "version", "capabilities", "completion bash", "help features"] {
+            assert!(skips(line), "{line}");
+        }
+        for line in ["status", "task list --project 15", "raw GET /mcp/hello"] {
+            assert!(!skips(line), "{line}");
         }
     }
 

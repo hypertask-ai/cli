@@ -367,6 +367,8 @@ curl -fsSL https://raw.githubusercontent.com/hypertask-ai/cli/main/scripts/insta
 hypertask --version
 ```
 
+On Linux and macOS the CLI keeps itself current. When a server reply names a newer release, a command that has already printed its result starts `hypertask update` in the background, at most once every 24 hours. That update checks the published SHA-256 checksum before it replaces the program, prints nothing, and changes nothing when it fails. The time of the last attempt is in `~/.hypertask/last-auto-update-check`. Set `HYPERTASK_NO_AUTO_UPDATE=1` to turn it off, for example to pin a version. On Windows, download new releases yourself.
+
 Windows x64 binaries are available from [GitHub Releases](https://github.com/hypertask-ai/cli/releases). The npm v2 installer source is under `npm/`; each release publishes it when the `NPM_TRUSTED_PUBLISHING` repository variable is `true` and the version in `npm/package.json` is new.
 
 From 0.2.74, each release file has a GitHub build attestation. It proves that a workflow in this repository produced the file, which a checksum alone cannot. The installer does not check it. To check a downloaded file yourself with the GitHub CLI:
