@@ -49,7 +49,7 @@ Preconditions:
 
 ## Gotchas
 
-- `status --json` writes its JSON to stdout and still exits nonzero: 10 for a missing or refused token, 8 when the API cannot be reached. With `--json` the same object also carries `success`, `error`, `kind` and `exitCode`. Reading the JSON without the exit code hides a failed login.
+- `status --json` writes its JSON to stdout and still exits nonzero: 10 for a missing or refused token, 8 when the API cannot be reached. The same object, piped or with `--json`, also carries `success`, `error`, `kind` and `exitCode`. Reading the JSON without the exit code hides a failed login.
 - `login --token` stores the token even when the API is unreachable, and still exits 0. That is deliberate; only `hypertask status` confirms the credential works.
 - `login --json` on 0.2.68 exits 2, because that build has no device flow. Check `artifact_version` before calling it a regression.
 - The stub sleeps about ten seconds across its four modes, because it asserts the real poll interval. Give it a timeout of 120 seconds.

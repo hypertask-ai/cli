@@ -14,7 +14,7 @@ hypertask capabilities --json
 
 `hypertask capabilities --check` compares that catalog with the commands the binary accepts, in both directions. It prints `{"ok":true,"drift":[]}`, or lists each difference and exits 1. `cargo test` runs the same check, so a new command, option, alias or argument needs its entry in `src/capabilities.json` before CI passes.
 
-A person at a terminal gets aligned tables and plain text. Pipes, scripts and agents get JSON, unchanged. `--json` always prints JSON and `--human` always prints readable text, piped or not. The readable views leave out some fields and cut long titles; use `--json` for everything.
+A person at a terminal gets aligned tables and plain text. Pipes, scripts and agents get the server's JSON, unchanged on success; see [Failure contract](#failure-contract) for errors. `--json` always prints JSON and `--human` always prints readable text, piped or not. The readable views leave out some fields and cut long titles; use `--json` for everything.
 
 Known coding agents (Claude Code, Codex, Gemini, Antigravity, Cursor, or any tool that sets `AI_AGENT`) get JSON even on a terminal. Set `HYPERTASK_OUTPUT=json` to keep JSON on your own terminal. `raw`, `agent` and `messages` print JSON unless you pass `--human`. Colour appears only on a terminal, and `NO_COLOR=1` or `CLICOLOR=0` turns it off.
 
@@ -70,19 +70,23 @@ Exit codes are stable:
 
 Output cut short by a closed pipe, as `| head` does, exits `141`. Up to 0.2.74 an unknown command exited `1`, a missing token `2`, network and local failures `1`, and every server failure `4`.
 
-With `--json` or in a pipe, a failure also prints one JSON object on stdout, even when the command line itself is wrong:
+With `--json` or in a pipe, a failure prints one JSON object on stdout, even when the command line itself is wrong:
 
 ```json
 {"success":false,"error":"unknown option: --bogus\naccepted flags: ...","kind":"usage","exitCode":2}
 ```
 
-When the server sent a JSON object, its other fields, such as `reason`, stay in that object. The readable text and the `Next:` line still go to stderr. Without `--json`, a pipe gets the server's own reply on stdout instead, if there was one. A refused helper write (exit `3`) prints JSON only with `--json`. A person at a terminal, or `--human`, gets the server's words on stderr and no JSON. `chat listen` and `login` print progress first, so read the last line there.
+When the server sent a JSON object, its other fields, such as `reason`, stay in that object. The readable text and the `Next:` line still go to stderr. A pipe gets the same object as `--json`. A refused helper write (exit `3`) prints JSON only with `--json`. A person at a terminal, or `--human`, gets the server's words on stderr and no JSON. `chat listen` and `login` print progress first, so read the last line there.
 
 A crash prints only the command name and the CLI version, never arguments, tokens or ticket text, and exits `1`.
 
 ### Rate limits
 
 The CLI repeats any command the server answers with `429`, up to three times. It waits as long as `Retry-After` asks, at most 65 seconds, or 5 seconds when the header is missing. It adds up to one second at random so parallel commands do not all return together. A command that stays limited can take over three minutes before it exits `6`.
+
+### Previewing a create
+
+`hypertask task create ... --dry-run` has the server check the input and return what it would create under `would`. It creates no task and uploads no attachments.
 
 ### Retrying a create
 
@@ -312,7 +316,7 @@ hypertask time update 119 --minutes 25 --note "Corrected"
 hypertask time delete 119
 ```
 
-Entry IDs are available from `hypertask time report`. `time edit` is an alias for `time update`.
+Entry IDs are available from `hypertask time report`. Its `--board` and `--user` take a numeric id (`--user` also takes `me`), and `--from` and `--to` take `YYYY-MM-DD` or an ISO 8601 timestamp; anything else exits `2` before a request is sent. `time edit` is an alias for `time update`.
 
 Positive `time log` requests accept `--note <text>`, `--date <YYYY-MM-DD>` and
 `--timezone-offset-minutes <n>` (the same local-date offset convention as

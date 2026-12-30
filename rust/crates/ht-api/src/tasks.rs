@@ -152,6 +152,8 @@ pub struct CreateTaskRequest {
     pub parent_task_id: Option<TaskId>,
     pub labels: Vec<LabelId>,
     pub assignee: Vec<i64>,
+    /// Checks the input on the server without creating a task.
+    pub dry_run: bool,
     pub idempotency_key: String,
 }
 
@@ -174,6 +176,7 @@ impl From<CreateTaskRequest> for generated::CreateTaskRequest {
             compose: request.compose.then_some(true),
             prompt: request.prompt,
             custom_instructions: request.custom_instructions,
+            dry_run: request.dry_run.then_some(true),
         }
     }
 }
@@ -507,6 +510,7 @@ mod tests {
             parent_task_id: None,
             labels: Vec::new(),
             assignee: Vec::new(),
+            dry_run: false,
             idempotency_key: "key-1".into(),
         };
         assert_eq!(body(&request).unwrap(), json!({"project_id": 15, "title": "Fix it"}));
@@ -514,9 +518,10 @@ mod tests {
         request.details.content_type = Some(ContentType::Markdown);
         request.details.priority = Some(0);
         request.assignee = vec![6];
+        request.dry_run = true;
         let want = json!({
             "project_id": 15, "title": "Fix it", "content_type": "markdown",
-            "priority": 0, "assignee": [6], "compose": true
+            "priority": 0, "assignee": [6], "compose": true, "dry_run": true
         });
         assert_eq!(body(&request).unwrap(), want);
     }

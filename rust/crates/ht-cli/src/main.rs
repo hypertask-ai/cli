@@ -256,17 +256,17 @@ fn main() -> ExitCode {
     match discovery::preflight(&words) {
         Ok(None) => {}
         Ok(Some(page)) => return finish(&page),
-        Err(error) => return fail(&error, json, is_person),
+        Err(error) => return fail(&error, is_person),
     }
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
-        Err(error) => return fail(&discovery::invalid_input(&error), json, is_person),
+        Err(error) => return fail(&discovery::invalid_input(&error), is_person),
     };
     let flags = (cli.token.clone(), cli.api_url.clone());
     let is_json_first =
         matches!(cli.command, Command::Feedback(_) | Command::Comment { command: CommentCommand::Add(_) });
     if cli.json && cli.human && !is_json_first {
-        return fail(&commands::usage("--json and --human cannot be used together"), json, false);
+        return fail(&commands::usage("--json and --human cannot be used together"), false);
     }
     let human = is_human(&cli) && !(cli.json && is_json_first);
     let reportable = !matches!(cli.command, Command::Login(_) | Command::Status);
@@ -275,7 +275,7 @@ fn main() -> ExitCode {
         Err(error) => {
             let config = Config::load(flags.0, flags.1);
             let error = if human { auth::explain_rejection(error, &config, latest_version()) } else { error };
-            let code = fail(&error, json, human);
+            let code = fail(&error, human);
             if reportable {
                 reports::send(&words, &config, &error);
             }
@@ -284,16 +284,18 @@ fn main() -> ExitCode {
     }
 }
 
-fn fail(error: &CliError, json: bool, human: bool) -> ExitCode {
-    if human {
-        writeln!(io::stderr(), "{}", error.readable_report()).ok();
-        return ExitCode::from(error.exit_code());
-    }
-    if let Some(text) = error.render(json || error.stdout().is_none()) {
+fn fail(error: &CliError, human: bool) -> ExitCode {
+    let (stdout, stderr) = failure_output(error, human);
+    if let Some(text) = stdout {
         emit(&text);
     }
-    writeln!(io::stderr(), "{}", error.report()).ok();
+    writeln!(io::stderr(), "{stderr}").ok();
     ExitCode::from(error.exit_code())
+}
+
+/// The stdout and stderr of a failure. A pipe gets the same JSON object as `--json`; a person gets no JSON.
+fn failure_output(error: &CliError, human: bool) -> (Option<String>, String) {
+    if human { (None, error.readable_report()) } else { (error.render(true), error.report()) }
 }
 
 fn run(cli: Cli) -> Result<Option<String>, CliError> {
@@ -458,6 +460,7 @@ fn status(api: &dyn Api, config: &Config, path: &Path, human: bool) -> Result<St
 mod tests {
     use clap::error::ErrorKind;
     use clap::{CommandFactory, Parser};
+    use ht_core::CliError;
     use serde_json::Value;
 
     use super::{CAPABILITIES, Cli, Command, discovery, output};
@@ -513,6 +516,19 @@ mod tests {
         let report = error.report();
         assert!(report.starts_with("hypertask: authentication token is missing\nNext: "), "{report}");
         assert!(report.contains("https://app.hypertask.ai/agents"), "{report}");
+    }
+
+    #[test]
+    fn a_failure_outside_a_terminal_is_one_envelope_with_its_kind_and_exit_code() {
+        let body = r#"{"success":false,"error":"Task not found","code":"not_found"}"#;
+        let missing = CliError::from_status(404, "Task not found").with_stdout(body);
+        let (stdout, stderr) = super::failure_output(&missing, false);
+        let want = concat!(
+            r#"{"success":false,"error":"the requested item was not found (HTTP 404: Task not found)","#,
+            r#""kind":"not_found","exitCode":4,"code":"not_found"}"#
+        );
+        assert_eq!((stdout.as_deref(), stderr), (Some(want), missing.report()));
+        assert_eq!(super::failure_output(&missing, true), (None, missing.readable_report()));
     }
 
     #[test]

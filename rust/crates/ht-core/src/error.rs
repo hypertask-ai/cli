@@ -139,7 +139,7 @@ impl CliError {
         self.with_stderr(text)
     }
 
-    /// The server's own reply, which goes to stdout even when the command fails.
+    /// The server's own reply, whose fields join the JSON failure on stdout.
     #[must_use]
     pub fn stdout(&self) -> Option<&str> {
         if let Self::Detailed(detail) = self { detail.stdout.as_deref() } else { None }

@@ -84,6 +84,8 @@ pub struct CreateArgs {
         help = "Attach local file or http(s) URL after task is created (repeatable)"
     )]
     attach: Vec<String>,
+    #[arg(long, help = "Check the input on the server without creating the task or uploading attachments")]
+    dry_run: bool,
     #[command(flatten)]
     key: KeyArg,
 }
@@ -169,6 +171,7 @@ pub fn create(api: &dyn Api, args: &CreateArgs) -> Result<Value, CliError> {
         parent_task_id,
         labels: identifiers(&labels),
         assignee,
+        dry_run: args.dry_run,
         idempotency_key: key.as_str().to_owned(),
     };
     submit(api, args, &request).map_err(|error| error.with_retry_step(&key.retry_step()))
@@ -181,7 +184,7 @@ fn submit(api: &dyn Api, args: &CreateArgs, request: &CreateTaskRequest) -> Resu
     }
     let reply = decode(status, &text)?;
     let attach = option_list(&args.attach);
-    if attach.is_empty() {
+    if attach.is_empty() || args.dry_run {
         return with_task_link(reply);
     }
     let created = Reply::<CreateTaskResponse>::parse(reply)?;
@@ -508,6 +511,19 @@ mod tests {
             refused(&["create", "--project", "15", "--title", "T"], &[(403, r#"{"error":"Forbidden"}"#)]),
             (5, 1)
         );
+    }
+
+    #[test]
+    fn a_dry_run_creates_and_uploads_nothing() {
+        let preview = r#"{"success":true,"dry_run":true,"valid":true,"would":{"project_id":15,"title":"T"}}"#;
+        let body = json!({"project_id": 15, "title": "T", "dry_run": true});
+        let plain = ["create", "--project", "15", "--title", "T", "--dry-run"];
+        let attached = [&plain[..], &["--attach", "https://example.test/a.png"][..]].concat();
+        for args in [&plain[..], &attached[..]] {
+            let (result, calls) = run(args, &[(200, preview)]);
+            assert_eq!(calls, [post("/mcp/tasks/create", body.clone())], "{args:?}");
+            assert_eq!(result.unwrap(), serde_json::from_str::<serde_json::Value>(preview).unwrap());
+        }
     }
 
     #[test]
