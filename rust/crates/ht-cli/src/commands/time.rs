@@ -200,9 +200,9 @@ fn is_iso_time(text: &str) -> bool {
     };
     let (clock, fraction) = clock.split_once('.').map_or((clock, None), |(clock, part)| (clock, Some(part)));
     let fields: Vec<&str> = clock.split(':').collect();
-    let is_clock = match fields.as_slice() {
-        &[hour, minute] => fraction.is_none() && is_hour_minute(hour, minute),
-        &[hour, minute, second] => is_hour_minute(hour, minute) && digits(second, 2).is_some_and(|value| value < 60),
+    let is_clock = match *fields.as_slice() {
+        [hour, minute] => fraction.is_none() && is_hour_minute(hour, minute),
+        [hour, minute, second] => is_hour_minute(hour, minute) && digits(second, 2).is_some_and(|value| value < 60),
         _ => false,
     };
     is_clock
