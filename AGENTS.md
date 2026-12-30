@@ -52,4 +52,4 @@ Say in your PR which implementation you covered. A fix in one implementation onl
 
 ## Output for people and for programs
 
-A terminal gets readable text; a pipe gets the server's exact JSON. The switch is `is_for_a_person` in `rust/crates/ht-cli/src/output.rs`, and `scripts/human_terminal_test.py` proves both sides on a real pseudo-terminal. An agent that runs on a terminal should set `HYPERTASK_OUTPUT=json` or pass `--json`. Lists get their columns from `LISTS` in `output/views.rs`; every other reply uses the general layout.
+A terminal gets readable text; a pipe gets the server's exact JSON, or on failure the same JSON object as `--json`. The switch is `is_for_a_person` in `rust/crates/ht-cli/src/output.rs`, and `scripts/human_terminal_test.py` proves both sides on a real pseudo-terminal. An agent that runs on a terminal should set `HYPERTASK_OUTPUT=json` or pass `--json`. Lists get their columns from `LISTS` in `output/views.rs`; every other reply uses the general layout.

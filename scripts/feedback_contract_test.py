@@ -109,10 +109,7 @@ def main() -> None:
                     assert rejected.returncode == 2, (rejected.returncode, rejected.stderr)
                     assert f"hypertask feedback: {message}\n" in rejected.stderr, rejected.stderr
                     printed = json.loads(rejected.stdout)
-                    if flags:
-                        assert (printed["kind"], printed["exitCode"]) == ("usage", 2) and message in printed["error"], printed
-                    else:
-                        assert printed == Handler.response, printed
+                    assert (printed["kind"], printed["exitCode"]) == ("usage", 2) and message in printed["error"], printed
                     assert "Filed" not in rejected.stdout and "Added to" not in rejected.stdout
 
             for status, code, message in ((404, 4, "Feedback is not enabled for this account"),

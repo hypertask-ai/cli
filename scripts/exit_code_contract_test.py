@@ -53,11 +53,12 @@ def envelope(result, code, kind):
 def check(run, base, home):
     for status, (code, kind) in STATUSES.items():
         call = ("--api-url", base, "raw", "POST", f"/mcp/status/{status}", "{}")
-        failure = envelope(run("--json", *call), code, kind)
+        flagged = run("--json", *call)
+        failure = envelope(flagged, code, kind)
         assert failure["reason"] == "fixture_reason" and f"HTTP {status}" in failure["error"], failure
         plain = run(*call)
-        assert plain.returncode == code and "Next:" in plain.stderr, plain
-        assert json.loads(plain.stdout) == {"success": False, "error": "fixture failure", "reason": "fixture_reason"}, plain
+        envelope(plain, code, kind)
+        assert (plain.stdout, plain.stderr) == (flagged.stdout, flagged.stderr) and "Next:" in plain.stderr, (plain, flagged)
 
     for words, message in ((("--json", "task", "list", "--bogus"), "unknown option: --bogus"),
                            (("task", "list", "--bogus", "--json"), "unknown option: --bogus"),
@@ -75,6 +76,8 @@ def check(run, base, home):
     for words, token, code, kind in ((("tsk", "list"), TOKEN, 2, "usage"), (("task", "list", "--bogus"), TOKEN, 2, "usage"),
                                      (("task", "list", "--limit"), TOKEN, 2, "usage"),
                                      (("time", "log", "HTPR-1", "abc"), TOKEN, 2, "usage"),
+                                     (("time", "report", "--board", "15x"), TOKEN, 2, "usage"),
+                                     (("time", "report", "--from", "last week"), TOKEN, 2, "usage"),
                                      (offline, TOKEN, 8, "network"), (("task", "list"), None, 10, "auth")):
         plain = run(*words, token=token)
         envelope(plain, code, kind)

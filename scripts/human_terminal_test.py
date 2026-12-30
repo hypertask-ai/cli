@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that a person at a terminal gets readable text while pipes and agents keep the exact JSON."""
+"""Check that a person at a terminal gets readable text while pipes and agents get JSON."""
 import fcntl
 import json
 import os
@@ -83,7 +83,7 @@ def on_terminal(command: list[str], env: dict[str, str]) -> str:
 
 
 def check_failures(binary: str, base: str, env: dict[str, str]) -> None:
-    for status, (code, body, words) in FAILURES.items():
+    for status, (code, _, words) in FAILURES.items():
         command = [binary, "--api-url", f"{base}/{status}", "task", "list", "--project", "15"]
         human = subprocess.run([*command, "--human"], env=env, capture_output=True, text=True, timeout=30)
         for failed in (run_on_terminal(command, env), (human.returncode, human.stdout, human.stderr)):
@@ -92,8 +92,8 @@ def check_failures(binary: str, base: str, env: dict[str, str]) -> None:
             assert all(word in failed[2] for word in words), failed
             assert "required access" not in failed[2] and ("Keep the current token" in failed[2]) == (status == "403"), failed
         piped = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
-        assert (piped.returncode, piped.stdout) == (code, body + "\n"), piped
         code_json, shown, _ = run_on_terminal([*command, "--json"], env)
+        assert (piped.returncode, piped.stdout) == (code, shown), (piped, shown)
         envelope = json.loads(shown)
         assert (code_json, envelope["exitCode"], envelope["success"]) == (code, code, False), envelope
     for words, pointer in POINTERS.items():

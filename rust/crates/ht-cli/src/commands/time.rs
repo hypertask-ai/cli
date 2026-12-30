@@ -7,7 +7,7 @@ use ht_core::{Api, CliError, Query};
 use serde_json::Value;
 
 use super::task::positive_id;
-use super::{idempotency, integer, usage};
+use super::{idempotency, integer, positive, usage};
 
 const NEGATIVE_FLAGS: &str = "negative time corrections do not accept --date, --note or --timezone-offset-minutes; use time update with an entry id";
 const TOO_LARGE: &str =
@@ -100,9 +100,9 @@ pub struct ReportArgs {
     task: Option<String>,
     #[arg(long, value_name = "id|me", help = "Filter by numeric user id or \"me\"")]
     user: Option<String>,
-    #[arg(long, value_name = "date", help = "Filter from date")]
+    #[arg(long, value_name = "date", help = "Filter from date (YYYY-MM-DD or an ISO 8601 timestamp)")]
     from: Option<String>,
-    #[arg(long, value_name = "date", help = "Filter to date")]
+    #[arg(long, value_name = "date", help = "Filter to date (YYYY-MM-DD or an ISO 8601 timestamp)")]
     to: Option<String>,
     #[arg(long, help = "Only include running timers")]
     running: bool,
@@ -125,19 +125,99 @@ pub fn run(api: &dyn Api, command: &TimeCommand) -> Result<Value, CliError> {
         TimeCommand::Update(args) => update(api, args),
         TimeCommand::Delete(args) => delete_entry(api, positive_id(&args.entry, "entry-id")?),
         TimeCommand::Running => api.get("/mcp/time/running"),
-        TimeCommand::Report(args) => {
-            let mut path = Query::new("/mcp/time/report");
-            path.add_opt("board", args.board.as_deref())
-                .add_opt("task", args.task.as_deref())
-                .add_opt("user", args.user.as_deref())
-                .add_opt("from", args.from.as_deref())
-                .add_opt("to", args.to.as_deref());
-            if args.running {
-                path.add("running", "1");
-            }
-            api.get(path.as_str())
-        }
+        TimeCommand::Report(args) => api.get(report_path(args)?.as_str()),
     }
+}
+
+/// The server ignores a filter it cannot read and then reports every entry, so a bad one is refused here.
+fn report_path(args: &ReportArgs) -> Result<Query, CliError> {
+    let board = args.board.as_deref().map(|text| row_id(text, "board")).transpose()?;
+    let user = args.user.as_deref().map(user_filter).transpose()?;
+    let from = args.from.as_deref().map(|text| date_filter(text, "from")).transpose()?;
+    let to = args.to.as_deref().map(|text| date_filter(text, "to")).transpose()?;
+    let mut path = Query::new("/mcp/time/report");
+    path.add_opt("board", board.as_deref())
+        .add_opt("task", args.task.as_deref())
+        .add_opt("user", user.as_deref())
+        .add_opt("from", from)
+        .add_opt("to", to);
+    if args.running {
+        path.add("running", "1");
+    }
+    Ok(path)
+}
+
+/// A positive id that fits the server's 32-bit columns.
+fn row_id(text: &str, flag: &str) -> Result<String, CliError> {
+    let id = positive(text, &format!("--{flag}"))?;
+    i32::try_from(id).map(|id| id.to_string()).map_err(|_| usage(format!("--{flag} must be at most {}", i32::MAX)))
+}
+
+fn user_filter(text: &str) -> Result<String, CliError> {
+    if text.trim() == "me" {
+        return Ok("me".to_owned());
+    }
+    row_id(text, "user").map_err(|_| usage(format!("--user must be \"me\" or a user id from 1 to {}", i32::MAX)))
+}
+
+fn date_filter<'a>(text: &'a str, flag: &str) -> Result<&'a str, CliError> {
+    let text = text.trim();
+    if is_iso_date(text) {
+        return Ok(text);
+    }
+    Err(usage(format!(
+        "--{flag} must be a date like 2026-12-31 or a timestamp like 2026-12-31T09:00:00Z, not {text:?}"
+    )))
+}
+
+/// `YYYY-MM-DD`, or that day with `THH:MM`, optional seconds and fraction, and an optional `Z` or `+HH:MM` offset.
+fn is_iso_date(text: &str) -> bool {
+    let (day, time) = text.split_once('T').map_or((text, None), |(day, time)| (day, Some(time)));
+    is_calendar_day(day) && time.is_none_or(is_iso_time)
+}
+
+fn is_calendar_day(text: &str) -> bool {
+    let fields: Vec<&str> = text.split('-').collect();
+    let &[year, month, day] = fields.as_slice() else { return false };
+    let (Some(year), Some(month), Some(day)) = (digits(year, 4), digits(month, 2), digits(day, 2)) else {
+        return false;
+    };
+    let is_leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let last = match month {
+        2 if is_leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => return false,
+    };
+    (1..=last).contains(&day)
+}
+
+fn is_iso_time(text: &str) -> bool {
+    let (clock, offset) = match text.strip_suffix('Z') {
+        Some(clock) => (clock, None),
+        None => text.split_once(['+', '-']).map_or((text, None), |(clock, offset)| (clock, Some(offset))),
+    };
+    let (clock, fraction) = clock.split_once('.').map_or((clock, None), |(clock, part)| (clock, Some(part)));
+    let fields: Vec<&str> = clock.split(':').collect();
+    let is_clock = match *fields.as_slice() {
+        [hour, minute] => fraction.is_none() && is_hour_minute(hour, minute),
+        [hour, minute, second] => is_hour_minute(hour, minute) && digits(second, 2).is_some_and(|value| value < 60),
+        _ => false,
+    };
+    is_clock
+        && fraction.is_none_or(|part| (1..=9).contains(&part.len()) && digits(part, part.len()).is_some())
+        && offset.is_none_or(|offset| offset.split_once(':').is_some_and(|(hour, minute)| is_hour_minute(hour, minute)))
+}
+
+fn is_hour_minute(hour: &str, minute: &str) -> bool {
+    digits(hour, 2).is_some_and(|value| value < 24) && digits(minute, 2).is_some_and(|value| value < 60)
+}
+
+/// The number in a field of exactly `width` ASCII digits.
+fn digits(text: &str, width: usize) -> Option<u32> {
+    let is_exact = text.len() == width && text.bytes().all(|byte| byte.is_ascii_digit());
+    if is_exact { text.parse().ok() } else { None }
 }
 
 fn timer(api: &dyn Api, action: &str, args: &TaskArg) -> Result<Value, CliError> {
@@ -272,9 +352,51 @@ mod tests {
 
     #[test]
     fn report_passes_its_filters() {
-        let args = ["report", "--board", "15", "--task", "HTPR-1", "--user", "me", "--from", "a", "--to", "b"];
-        let calls = sent(&[&args[..], &["--running"][..]].concat(), &[]);
-        assert_eq!(calls[0].1, "/mcp/time/report?board=15&task=HTPR-1&user=me&from=a&to=b&running=1");
+        let dates = ["--from", "2026-12-01", "--to", "2026-12-31"];
+        let args = ["report", "--board", "15", "--task", "HTPR-1", "--user", "me", "--running"];
+        let calls = sent(&[&args[..], &dates[..]].concat(), &[]);
+        let want = "/mcp/time/report?board=15&task=HTPR-1&user=me&from=2026-12-01&to=2026-12-31&running=1";
+        assert_eq!(calls, [(Method::Get, want.to_owned(), None)]);
+        assert_eq!(sent(&["report", "--user", "2147483647"], &[])[0].1, "/mcp/time/report?user=2147483647");
+        assert_eq!(sent(&["report"], &[])[0].1, "/mcp/time/report");
+    }
+
+    #[test]
+    fn report_refuses_a_bad_filter_before_http() {
+        let cases: [(&str, &[&str]); 4] = [
+            ("--board", &["15x", "abc", "0", "-1", "1.5", "2147483648", ""]),
+            ("--user", &["15x", "Me", "0", "2147483648", ""]),
+            ("--from", &["last week", "31/12/2026", "2026-02-30", "2026-13-01", "2026-1-1", "+026-01-01", ""]),
+            ("--to", &["tomorrow", "2025-02-29", "2026-12-31T", "2026-12-31T25:00Z", "2026-12-31T09:00:00+1", "é"]),
+        ];
+        for (flag, values) in cases {
+            for value in values {
+                let (result, calls) = run(&["report", &format!("{flag}={value}")], &[]);
+                let error = result.unwrap_err();
+                assert_eq!((error.exit_code(), calls.len()), (2, 0), "{flag}={value}");
+                assert!(error.message().starts_with(&format!("{flag} must be ")), "{}", error.message());
+            }
+        }
+    }
+
+    #[test]
+    fn report_dates_are_days_or_timestamps() {
+        for date in [
+            "2026-12-31",
+            "2024-02-29",
+            "2000-02-29",
+            "2026-12-31T09:00",
+            "2026-12-31T09:00Z",
+            "2026-12-31T09:00:00",
+            "2026-12-31T09:00:00.123Z",
+            "2026-12-31T09:00:00+01:00",
+            "2026-12-31T09:00:00-05:30",
+        ] {
+            assert!(super::is_iso_date(date), "{date}");
+        }
+        for date in ["1900-02-29", "2026-04-31", "2026-12-31T09:00.5Z", "2026-12-31T09:00:00.Z", "2026-12-31 09:00"] {
+            assert!(!super::is_iso_date(date), "{date}");
+        }
     }
 
     #[test]

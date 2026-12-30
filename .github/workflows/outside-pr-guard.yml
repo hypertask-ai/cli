@@ -22,7 +22,7 @@ on:
         required: false
 
 concurrency:
-  group: outside-pr-guard-${{ github.event.pull_request.number || inputs.pr_number || inputs.simulate_author || github.run_id }}
+  group: outside-pr-guard-${{ github.event.pull_request.number || github.event.inputs.pr_number || github.event.inputs.simulate_author || github.run_id }}
   cancel-in-progress: false
 
 permissions:

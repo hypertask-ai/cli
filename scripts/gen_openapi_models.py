@@ -59,6 +59,7 @@ MODELS = [
     Model(
         "CreateTaskRequest", "post", "/api/mcp/tasks/create",
         types={"labels": "Vec<LabelId>", "assignee": "Vec<i64>"},
+        extra={"dry_run": "bool"},
     ),
     Model(
         "UpdateTaskRequest", "post", "/api/mcp/tasks/update",
