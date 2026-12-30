@@ -249,6 +249,7 @@ impl From<UpdateTaskRequest> for generated::UpdateTaskRequest {
             pull_request_url: request.pull_request_url,
             add_labels: non_empty(request.add_labels),
             remove_labels: non_empty(request.remove_labels),
+            dry_run: None,
         }
     }
 }

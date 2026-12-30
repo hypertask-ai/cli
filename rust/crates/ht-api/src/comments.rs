@@ -53,6 +53,7 @@ impl From<AddCommentRequest> for CreateCommentRequest {
             has_attachments: request.has_attachments.then_some(true),
             reply_to_comment_id: None,
             reply_to_invocation_id: None,
+            dry_run: None,
         }
     }
 }

@@ -6398,6 +6398,11 @@
                       ],
                       "additionalProperties": false
                     }
+                  },
+                  "dry_run": {
+                    "default": false,
+                    "description": "Check the request and preview the result without saving anything",
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -9603,20 +9608,24 @@
           {
             "name": "project",
             "in": "query",
-            "description": "ID of the board to match",
+            "description": "Alias of project_id",
             "schema": {
-              "type": "string"
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
             },
-            "example": "101"
+            "example": 101
           },
           {
             "name": "projectId",
             "in": "query",
-            "description": "ID of the board",
+            "description": "Alias of project_id",
             "schema": {
-              "type": "string"
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
             },
-            "example": "101"
+            "example": 101
           },
           {
             "name": "project_id",
@@ -9632,11 +9641,19 @@
           {
             "name": "state",
             "in": "query",
-            "description": "Match items in this state",
+            "description": "Match items in this state. Without waiting_on: all, unread, read or waiting. With waiting_on: waiting, answered or no-question",
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "all",
+                "unread",
+                "read",
+                "waiting",
+                "answered",
+                "no-question"
+              ]
             },
-            "example": "waiting"
+            "example": "all"
           },
           {
             "name": "task_id",
@@ -9654,10 +9671,11 @@
             "in": "query",
             "description": "ID of the user to match",
             "schema": {
-              "type": "string",
-              "pattern": "^\\d+$"
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
             },
-            "example": "7"
+            "example": 7
           },
           {
             "name": "waiting_on",
@@ -17290,6 +17308,11 @@
                   "custom_instructions": {
                     "description": "Extra instructions for Task Writer when compose is true.",
                     "type": "string"
+                  },
+                  "dry_run": {
+                    "default": false,
+                    "description": "Check the request and preview the result without saving anything",
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -20168,7 +20191,8 @@
                       "type": "integer"
                     },
                     "partial": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "description": "True when more tasks matched than the search examined, so results and total may be incomplete"
                     },
                     "boardId": {
                       "type": "integer"
@@ -20918,6 +20942,11 @@
                     "description": "The parent task ID to update the task as a sub-task of.",
                     "type": "number",
                     "maximum": 2147483647
+                  },
+                  "dry_run": {
+                    "default": false,
+                    "description": "Check the request and preview the result without saving anything",
+                    "type": "boolean"
                   }
                 }
               },
@@ -21974,16 +22003,27 @@
             "in": "query",
             "description": "ID of the board to report on",
             "schema": {
-              "type": "string"
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
             },
-            "example": "101"
+            "example": 101
           },
           {
             "name": "from",
             "in": "query",
-            "description": "Start of the date range, inclusive",
+            "description": "Start of the date range, inclusive, as an ISO 8601 date or datetime",
             "schema": {
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              ]
             },
             "example": "2026-01-01"
           },
@@ -21992,9 +22032,9 @@
             "in": "query",
             "description": "Set to true to return only running timers",
             "schema": {
-              "type": "string"
+              "type": "boolean"
             },
-            "example": "true"
+            "example": true
           },
           {
             "name": "task",
@@ -22017,9 +22057,18 @@
           {
             "name": "to",
             "in": "query",
-            "description": "End of the date range, inclusive",
+            "description": "End of the date range, inclusive, as an ISO 8601 date or datetime",
             "schema": {
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              ]
             },
             "example": "2026-01-31"
           },
@@ -22028,7 +22077,17 @@
             "in": "query",
             "description": "User ID to report on, or me",
             "schema": {
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                {
+                  "type": "string",
+                  "const": "me"
+                }
+              ]
             },
             "example": "me"
           }
@@ -26685,7 +26744,15 @@
         "type": "object",
         "properties": {
           "id": {
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Notification ID. A Blocked by you row has a string ID: a minus sign and the task ID"
           },
           "type": {
             "type": "string"
@@ -26695,6 +26762,10 @@
           },
           "seen": {
             "type": "boolean"
+          },
+          "waitingOnSynthetic": {
+            "type": "boolean",
+            "description": "True on Blocked by you rows, which come from a waiting task instead of a stored notification"
           },
           "userId": {
             "type": "integer"
