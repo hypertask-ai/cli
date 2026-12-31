@@ -65,6 +65,7 @@ MODELS = [
         # The server detaches a task from its parent on null.
         types={"labels": "Vec<LabelId>", "assignee": "Vec<i64>", "parent_task_id": "Patch<TaskId>"},
         extra={"pull_request_url": "String", "add_labels": "Vec<LabelId>", "remove_labels": "Vec<LabelId>"},
+        skip=("section_id",),
     ),
     Model("FollowTaskRequest", "post", "/api/mcp/tasks/follow", types={"taskId": "TaskId"}),
     # The spec says `number`, but a lease lasts whole seconds.

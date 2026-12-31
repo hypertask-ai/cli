@@ -9800,6 +9800,34 @@
                             "splitsNoImportant",
                             "showImportantSplit"
                           ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "success": {
+                              "type": "boolean",
+                              "const": true
+                            },
+                            "blockers": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/components/schemas/BlockerItemSummary"
+                              },
+                              "description": "Tickets waiting on the person or agent named by waiting_on"
+                            },
+                            "total": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2147483647,
+                              "description": "Number of blockers returned"
+                            }
+                          },
+                          "required": [
+                            "success",
+                            "blockers",
+                            "total"
+                          ],
+                          "description": "Returned when waiting_on is set"
                         }
                       ]
                     }
@@ -20947,6 +20975,12 @@
                     "default": false,
                     "description": "Check the request and preview the result without saving anything",
                     "type": "boolean"
+                  },
+                  "section_id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647,
+                    "description": "Alias of sectionId"
                   }
                 }
               },
@@ -25906,6 +25940,118 @@
             "type": "string"
           }
         }
+      },
+      "BlockerItemSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 2147483647,
+            "description": "Task ID"
+          },
+          "ticketNumber": {
+            "description": "Ticket number, such as HTPR-1234",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Link to the ticket in the app"
+          },
+          "title": {
+            "type": "string",
+            "description": "Ticket title"
+          },
+          "projectId": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 2147483647,
+            "description": "Board ID"
+          },
+          "boardTitle": {
+            "type": "string",
+            "description": "Board title"
+          },
+          "section": {
+            "type": "string",
+            "description": "Title of the column the ticket is in"
+          },
+          "priority": {
+            "description": "Priority name, or null when none is set",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "waitingSince": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the ticket was marked as waiting"
+          },
+          "blockerCommentId": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 2147483647
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ID of the comment that holds the question"
+          },
+          "question": {
+            "description": "Question to answer, read from that comment",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recommendation": {
+            "description": "Recommended answer, read from that comment",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "answered",
+              "no-question"
+            ],
+            "description": "Whether the question still needs an answer"
+          }
+        },
+        "required": [
+          "id",
+          "ticketNumber",
+          "url",
+          "title",
+          "projectId",
+          "boardTitle",
+          "section",
+          "priority",
+          "waitingSince",
+          "blockerCommentId",
+          "question",
+          "recommendation",
+          "state"
+        ]
       },
       "BoardAccessRequest": {
         "type": "object",
