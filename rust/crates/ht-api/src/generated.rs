@@ -123,8 +123,6 @@ pub struct UpdateTaskRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dry_run: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub section_id: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub pull_request_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub add_labels: Option<Vec<LabelId>>,
