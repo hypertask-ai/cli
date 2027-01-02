@@ -4880,7 +4880,7 @@
                     "description": "Numeric ID of the board"
                   },
                   "intent": {
-                    "description": "assign: idempotent add — assigns if not already assigned; if already assigned, no-op. unassign: remove this user from assignees.",
+                    "description": "assign: idempotent add \u2014 assigns if not already assigned; if already assigned, no-op. unassign: remove this user from assignees.",
                     "type": "string",
                     "enum": [
                       "assign",
@@ -6887,7 +6887,7 @@
                 ]
               },
               "example": {
-                "emoji": "👍",
+                "emoji": "\ud83d\udc4d",
                 "active": true
               }
             }
@@ -6952,7 +6952,7 @@
                   "changed": true,
                   "reaction": {
                     "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
-                    "emoji": "👍",
+                    "emoji": "\ud83d\udc4d",
                     "userId": 7,
                     "createdAt": "2026-01-15T09:30:00.000Z",
                     "isAgent": true
@@ -6960,7 +6960,7 @@
                   "reactions": [
                     {
                       "id": "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b",
-                      "emoji": "👍",
+                      "emoji": "\ud83d\udc4d",
                       "userId": 7,
                       "createdAt": "2026-01-15T09:30:00.000Z",
                       "isAgent": true
@@ -11288,80 +11288,15 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "section": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "section_not": {
-                      "description": "Task list and search only: column titles to leave out.",
-                      "anyOf": [
-                        {
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        {
-                          "type": "array",
-                          "items": {
-                            "type": "string",
-                            "minLength": 1
-                          }
-                        }
-                      ]
-                    },
-                    "label": {
-                      "anyOf": [
-                        {
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        {
-                          "type": "array",
-                          "items": {
-                            "type": "string",
-                            "minLength": 1
-                          }
-                        }
-                      ]
-                    },
-                    "assignee": {
-                      "anyOf": [
-                        {
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        {
-                          "type": "integer",
-                          "minimum": -2147483648,
-                          "maximum": 2147483647
-                        }
-                      ]
-                    },
                     "status": {
                       "type": "string",
                       "minLength": 1
-                    },
-                    "has_pr": {
-                      "type": "string",
-                      "enum": [
-                        "red",
-                        "failing",
-                        "checks_red",
-                        "true",
-                        "yes",
-                        "false",
-                        "no",
-                        "none",
-                        "open",
-                        "green",
-                        "passing",
-                        "merged"
-                      ]
                     }
                   },
                   "additionalProperties": false
                 },
                 "example": {
-                  "section": "In progress"
+                  "status": "Normal"
                 }
               }
             }
@@ -21468,7 +21403,7 @@
                       ],
                       "additionalProperties": false
                     },
-                    "description": "Workflow columns left to right: intake → committed → building → verify → done. Use domain-specific titles, not phases, unless the user asked for a phased roadmap."
+                    "description": "Workflow columns left to right: intake \u2192 committed \u2192 building \u2192 verify \u2192 done. Use domain-specific titles, not phases, unless the user asked for a phased roadmap."
                   },
                   "description": {
                     "description": "Optional board description (HTML if product requires)",
@@ -21499,7 +21434,7 @@
                     }
                   },
                   "tasks": {
-                    "description": "Starter tasks, often 100–250+ for large sources. Each needs exactly one of section_index or section_title, plus priority and estimate unless the user opted out. Leave Shipped empty unless work is done. The list is flat; add subtasks later with create_task and parent_task_id.",
+                    "description": "Starter tasks, often 100\u2013250+ for large sources. Each needs exactly one of section_index or section_title, plus priority and estimate unless the user opted out. Leave Shipped empty unless work is done. The list is flat; add subtasks later with create_task and parent_task_id.",
                     "maxItems": 500,
                     "type": "array",
                     "items": {
@@ -21542,7 +21477,7 @@
                           "maximum": 4
                         },
                         "estimate": {
-                          "description": "Relative size: 0 = no size, 2 = XS … 6 = XL. Omit if the user declined estimates.",
+                          "description": "Relative size: 0 = no size, 2 = XS \u2026 6 = XL. Omit if the user declined estimates.",
                           "type": "integer",
                           "minimum": 0,
                           "maximum": 6
@@ -24960,7 +24895,7 @@
                     "required": [
                       "agent_id"
                     ],
-                    "additionalProperties": {}
+                    "additionalProperties": false
                   },
                   {
                     "type": "object",
@@ -24985,7 +24920,7 @@
                       "project_id",
                       "url"
                     ],
-                    "additionalProperties": {}
+                    "additionalProperties": false
                   }
                 ]
               },
