@@ -14719,12 +14719,18 @@
             "in": "query",
             "description": "Time range covered by the report",
             "schema": {
-              "type": [
-                "string",
-                "null"
+              "type": "string",
+              "enum": [
+                "1d",
+                "7d",
+                "14d",
+                "30d",
+                "3m",
+                "6m",
+                "12m"
               ]
             },
-            "example": "7d"
+            "example": "1d"
           }
         ],
         "responses": {
